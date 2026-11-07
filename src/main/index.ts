@@ -1,9 +1,13 @@
-import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, protocol, screen, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, net, protocol, screen, shell, type WebContents } from 'electron'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { HOME_URL, sanitizeBounds } from './browserModel.ts'
 import { createBrowserPane, type BrowserPane } from './browserPane.ts'
 import { sanitizeVideoCommand } from './videoModel.ts'
+import { createDownloader } from './downloader.ts'
+import { createSongDownload, type SongDownload } from './songDownload.ts'
 import { createVideoRemote, type VideoRemote } from './videoRemote.ts'
 import { serveCover } from './covers.ts'
 import { describeSongs, type KnownMap } from './describe.ts'
@@ -39,6 +43,17 @@ let browser: BrowserPane | null = null
 /** Reads and controls the video that plays in the browser view. */
 let video: VideoRemote | null = null
 let thumbar: ThumbarController | null = null
+/** The downloader while it saves a song, so quitting can stop it. */
+let songProcess: ChildProcess | null = null
+/** Saves the song of the video the browser shows. */
+let songs: SongDownload | null = null
+
+/** Stops the downloader and what it started (its program starts a second process), so no download outlives the app. */
+function stopSongDownload(): void {
+  const pid = songProcess?.pid
+  if (pid === undefined) return
+  spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+}
 /** Set once the program is really leaving, so closing the window no longer hides it in the tray. */
 let quitting = false
 
@@ -451,6 +466,53 @@ app.whenReady().then(async () => {
     const clean = sanitizeVideoCommand(command)
     if (fromMainWindow(event.sender) && clean !== null) video?.command(clean)
   })
+  const downloader = createDownloader({
+    folder: path.join(app.getPath('userData'), 'downloader'),
+    // Only a development run (never the installed program) may take the helper from a test address.
+    base: app.isPackaged ? undefined : process.env['BRITA_TEST_DOWNLOADER_URL'] || undefined,
+    fetchBytes: async (url) => {
+      const response = await net.fetch(url)
+      if (!response.ok) throw new Error(`${url} answered ${response.status}`)
+      return new Uint8Array(await response.arrayBuffer())
+    },
+    run: (exe, args) => new Promise((resolve, reject) => {
+      execFile(exe, [...args], { timeout: 120000, windowsHide: true }, (error, stdout) => (error === null ? resolve(stdout) : reject(error)))
+    }),
+    report: (state) => {
+      if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send('downloader:state', state)
+    },
+  })
+  void downloader.find()
+  ipcMain.handle('downloader:state', () => downloader.state())
+  ipcMain.handle('downloader:get', (event) => (fromMainWindow(event.sender) ? downloader.download() : undefined))
+  ipcMain.handle('downloader:update', (event) => (fromMainWindow(event.sender) ? downloader.update() : undefined))
+  // Only the app check may put a script in front of the helper's arguments (so a stand-in can play the helper); the installed program never does.
+  const testScript = app.isPackaged ? undefined : process.env['BRITA_TEST_DOWNLOADER_SCRIPT']
+  songs = createSongDownload({
+    helper: () => downloader.exePath(),
+    // Only the app check may name the page address itself (its test site is not on YouTube); the installed program never does.
+    currentUrl: () => (app.isPackaged ? undefined : process.env['BRITA_TEST_VIDEO_URL']) || browser?.state().url || '',
+    musicFolder: () => folders[0] ?? null,
+    tempFolder: path.join(app.getPath('userData'), 'downloader', 'tmp'),
+    start: (exe, args, onLine) => new Promise((resolve, reject) => {
+      const child = spawn(exe, testScript === undefined ? [...args] : [testScript, ...args], { windowsHide: true })
+      songProcess = child
+      let stderr = ''
+      child.stderr.setEncoding('utf8')
+      child.stderr.on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-20000) })
+      createInterface({ input: child.stdout.setEncoding('utf8') }).on('line', onLine)
+      child.once('error', (error) => { songProcess = null; reject(error) })
+      child.once('close', (code) => { songProcess = null; resolve({ code, stderr }) })
+    }),
+    report: (state) => {
+      if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send('song-download:state', state)
+    },
+    saved: () => {
+      if (mainWindow !== null && !mainWindow.isDestroyed()) void refresh(mainWindow.webContents)
+    },
+  })
+  ipcMain.handle('song-download:state', () => songs?.state() ?? { kind: 'idle', canSave: false })
+  ipcMain.handle('song-download:start', (event) => (fromMainWindow(event.sender) ? songs?.download() : undefined))
   ipcMain.handle('browser:state', () => browser?.state() ?? { url: '', canGoBack: false, canGoForward: false, loading: false })
   ipcMain.handle('app:version', () => app.getVersion())
   ipcMain.handle('update:state', () => updates.state())
@@ -469,6 +531,7 @@ app.whenReady().then(async () => {
   browser = createBrowserPane(window, {
     home: testHome ?? HOME_URL,
     onState: (state) => {
+      songs?.pageChanged()
       if (!window.isDestroyed()) window.webContents.send('browser:state', state)
     },
   })
@@ -487,6 +550,7 @@ app.whenReady().then(async () => {
 })
 
 app.on('will-quit', () => {
+  stopSongDownload()
   globalShortcut.unregisterAll()
   watcher.close()
 })

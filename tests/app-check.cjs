@@ -620,6 +620,175 @@ async function checkDownloadPage(page, window) {
   }
 }
 
+// Step 21: the downloader helper. A local site stands in for GitHub and serves a copy of node.exe as "yt-dlp.exe"
+// (it reports a version with --version). The check never clicks "Update downloader", because the stand-in would start with -U.
+const helperDir = path.join(base, 'userData', 'downloader')
+const helperText = `document.querySelector('.dl-helper-text')?.textContent ?? ''`
+const helperButton = `document.querySelector('.dl-helper .btn')?.textContent ?? ''`
+
+function startHelperSite() {
+  const site = { mode: 'good', hits: [], version: '' }
+  let nodeExe = null
+  const findNode = () => {
+    if (nodeExe !== null) return nodeExe
+    nodeExe = require('node:child_process').execFileSync('where', ['node'], { encoding: 'utf8' }).split(/\r?\n/)[0].trim()
+    site.version = require('node:child_process').execFileSync(nodeExe, ['--version'], { encoding: 'utf8' }).trim()
+    return nodeExe
+  }
+  site.server = http.createServer((request, response) => {
+    site.hits.push(request.url)
+    if (site.mode === 'offline') {
+      request.socket.destroy()
+      return
+    }
+    const exe = fs.readFileSync(findNode())
+    if (request.url.endsWith('/SHA2-256SUMS')) {
+      const sum = site.mode === 'bad-sum' ? '1'.repeat(64) : require('node:crypto').createHash('sha256').update(exe).digest('hex')
+      response.writeHead(200, { 'Content-Type': 'text/plain' })
+      response.end(`${sum}  yt-dlp.exe\n${'0'.repeat(64)}  yt-dlp_x86.exe\n`)
+      return
+    }
+    if (request.url.endsWith('/yt-dlp.exe')) {
+      response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': exe.length })
+      response.end(exe)
+      return
+    }
+    response.writeHead(404)
+    response.end()
+  })
+  site.server.on('error', (error) => console.error('The helper test site could not start', error))
+  site.server.listen(HELPER_PORT, '127.0.0.1')
+  return site
+}
+
+async function checkDownloader(page) {
+  const site = helperSite
+  try {
+    await page(`${downloadLink}.click()`)
+    report(await waitFor(page, `document.querySelector('.dl-helper') !== null`, 3000), 'the Download page has a strip for the downloader')
+    report((await page(`document.querySelector('.dl-song')`)) === null, 'without the downloader there is no "Download this song" strip')
+    report((await page(helperButton)) === 'Get the downloader' && /fetched once/.test(await page(helperText)), 'the strip offers "Get the downloader" first')
+    report(site.hits.length === 0 && !fs.existsSync(path.join(helperDir, 'yt-dlp.exe')), 'nothing is fetched before the click', site.hits.join(' '))
+
+    site.mode = 'bad-sum'
+    await page(`document.querySelector('.dl-helper .btn').click()`)
+    report(await waitFor(page, `/fingerprint/.test(${helperText})`, 15000), 'a file with a wrong fingerprint is refused with a plain message')
+    report(!fs.existsSync(path.join(helperDir, 'yt-dlp.exe')) && (fs.existsSync(helperDir) ? fs.readdirSync(helperDir).length === 0 : true), 'the refused file is not kept')
+    report((await page(helperButton)) === 'Get the downloader', 'after a refusal the button still says "Get the downloader"')
+
+    site.mode = 'offline'
+    await page(`document.querySelector('.dl-helper .btn').click()`)
+    report(await waitFor(page, `/internet connection/.test(${helperText})`, 15000), 'no connection gives a plain message')
+
+    site.mode = 'good'
+    site.hits.length = 0
+    await page(`document.querySelector('.dl-helper .btn').click()`)
+    report(await waitFor(page, `/Downloader ready/.test(${helperText})`, 30000), 'with the right file the strip says the downloader is ready')
+    report((await page(helperText)).includes(site.version.replace(/^v/, '')) || (await page(helperText)).includes(site.version), 'the strip shows the version the helper reports', `${await page(helperText)} | ${site.version}`)
+    report((await page(helperButton)) === 'Update downloader', 'the button now says "Update downloader"')
+    report(fs.existsSync(path.join(helperDir, 'yt-dlp.exe')) && fs.readdirSync(helperDir).length === 1, 'the helper is saved in the data folder and no temporary file is left')
+    report(site.hits.length === 2 && site.hits[0].endsWith('/SHA2-256SUMS') && site.hits[1].endsWith('/yt-dlp.exe'), 'it fetched the checksum file and the helper, nothing else', site.hits.join(' '))
+  } finally {
+    await page(clickNav('All songs'))
+  }
+}
+
+// Step 22: "Download this song". The stand-in helper (tests/fake-ytdlp.cjs) plays yt-dlp; the page address is named by the check
+// (the app accepts that only in a development run), because the local test site is not on YouTube.
+const songText = `(document.querySelector('.dl-song .dl-helper-text')?.textContent ?? '')`
+const songButton = `document.querySelector('.dl-song .btn')`
+const songLog = path.join(base, 'fake-ytdlp.log')
+const songGate = path.join(base, 'fake-ytdlp.gate')
+const songTitle = 'Fake Tune ÄÖ 日本'
+
+const loggedStarts = () => (fs.existsSync(songLog) ? fs.readFileSync(songLog, 'utf8').split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line)) : [])
+
+async function checkSongDownload(page) {
+  const downloads = path.join(fs.realpathSync.native(music), 'Downloads')
+  const tempFolder = path.join(base, 'userData', 'downloader', 'tmp')
+  const reload = () => page(`window.brita.moveBrowser('reload')`)
+  const watchLink = 'https://www.youtube.com/watch?v=jNQXAC9IVRw'
+  try {
+    await page(`${downloadLink}.click()`)
+    report(await waitFor(page, `document.querySelector('.dl-song') !== null`, 5000), 'with the downloader there, the page shows the "Download this song" strip')
+
+    process.env.BRITA_TEST_VIDEO_URL = 'https://www.youtube.com/results?search_query=cats'
+    await reload()
+    report(await waitFor(page, `/Open a single YouTube video/.test(${songText})`, 5000), 'on a search page the strip asks for a single video')
+    report((await page(`${songButton}.disabled`)) === true, 'on a search page the button is off')
+
+    process.env.BRITA_TEST_VIDEO_URL = `${watchLink}&list=PLtest&index=2&t=5s`
+    await reload()
+    report(await waitFor(page, `/Save the sound of this video/.test(${songText})`, 5000), 'on a video page the strip offers to save its sound')
+    report((await page(`${songButton}.disabled`)) === false && (await page(`${songButton}.textContent`)) === 'Download this song', 'on a video page the button "Download this song" is on')
+    report(loggedStarts().length === 0 && !fs.existsSync(downloads), 'nothing runs and no folder is made before the click', String(loggedStarts().length))
+
+    // A slow run: the strip shows title and progress, a second click does nothing, and the song lands in Downloads.
+    process.env.BRITA_FAKE_YTDLP = 'slow'
+    await page(`${songButton}.click()`)
+    report(await waitFor(page, `${songText}.includes(${JSON.stringify(songTitle)}) && ${songText}.includes('40%')`, 15000), 'while saving, the strip shows the title and the progress', await page(songText))
+    report((await page(`${songButton}.disabled`)) === true && (await page(`document.querySelector('.dl-bar-fill')?.style.width`)) === '40%', 'while saving, the button is off and the bar shows 40%')
+    await page(`${songButton}.click()`)
+    await sleep(500)
+    report(loggedStarts().length === 1, 'a second click while saving starts nothing more', String(loggedStarts().length))
+    fs.writeFileSync(songGate, 'go')
+    report(await waitFor(page, `/^Saved/.test(${songText})`, 15000), 'when it is done the strip says the song was saved', await page(songText))
+    report((await page(songText)).includes(songTitle) && (await page(songText)).includes('Downloads'), 'the message names the song and the playlist Downloads')
+    const saved = path.join(downloads, `${songTitle}.m4a`)
+    report(fs.existsSync(saved) && fs.readdirSync(downloads).length === 1, 'one file is in the folder Downloads inside the music folder', fs.existsSync(downloads) ? fs.readdirSync(downloads).join(', ') : 'no folder')
+    report(fs.existsSync(tempFolder), 'the helper has its own folder for unfinished files')
+
+    const args = loggedStarts()[0]
+    const flag = (name) => args[args.indexOf(name) + 1]
+    report(args[args.length - 1] === watchLink && args[args.length - 2] === '--', 'the helper got only the clean video address, after "--"', args.slice(-2).join(' '))
+    report(args.includes('home:' + downloads) && args.includes('temp:' + tempFolder), 'the helper was told to save into Downloads and to keep unfinished files in its own folder')
+    report(args.includes('--no-playlist') && args.includes('--no-overwrites') && flag('-f') === 'bestaudio[ext=m4a]' && flag('--encoding') === 'utf-8', 'one video, M4A audio, never overwriting, UTF-8 output')
+
+    // The new song shows up in the playlist Downloads by itself.
+    report(await waitFor(page, `${sidebar}.includes('Downloads')`, 10000), 'the playlist Downloads appears in the sidebar')
+    await page(clickNav('Downloads'))
+    report(await waitFor(page, `${titles}.includes(${JSON.stringify(songTitle)})`, 10000), 'the saved song is in the playlist Downloads', (await page(titles)).join(', '))
+    await page(clickSong(songTitle))
+    report(await waitFor(page, `${nowTitle} === ${JSON.stringify(songTitle)}`, 8000), 'the saved song plays like any other song')
+    await pressWhen(page, 'Pause')
+
+    // A second press: the file stays, nothing is written again.
+    await page(`${downloadLink}.click()`)
+    await waitFor(page, `document.querySelector('.dl-song') !== null`, 5000)
+    process.env.BRITA_FAKE_YTDLP = 'ok'
+    const before = fs.statSync(saved).mtimeMs
+    await page(`${songButton}.click()`)
+    report(await waitFor(page, `/already in the playlist Downloads/.test(${songText})`, 15000), 'saving the same song again says it is already there', await page(songText))
+    report(fs.readdirSync(downloads).length === 1 && fs.statSync(saved).mtimeMs === before, 'the second press did not write or overwrite anything')
+
+    // A failure shows its reason in plain words.
+    process.env.BRITA_FAKE_YTDLP = 'fail'
+    await page(`${songButton}.click()`)
+    report(await waitFor(page, `/not available/.test(${songText})`, 15000), 'a failed run shows the reason in plain words', await page(songText))
+    report((await page(`${songButton}.disabled`)) === false && fs.readdirSync(downloads).length === 1, 'after a failure the button is on again and nothing was saved')
+
+    // A new page clears the old message.
+    process.env.BRITA_TEST_VIDEO_URL = 'https://youtu.be/AAAAAAAAAAA'
+    await reload()
+    report(await waitFor(page, `/Save the sound of this video/.test(${songText})`, 5000), 'a new page clears the old message')
+  } finally {
+    delete process.env.BRITA_TEST_VIDEO_URL
+    delete process.env.BRITA_FAKE_YTDLP
+    await page(clickNav('All songs'))
+  }
+}
+
+async function checkDownloaderAfterRestart(page) {
+  const site = helperSite
+  try {
+    await page(`${downloadLink}.click()`)
+    report(await waitFor(page, `/Downloader ready/.test(${helperText})`, 10000), 'after a restart the downloader is found by itself')
+    report((await page(helperButton)) === 'Update downloader' && site.hits.length === 0, 'after a restart nothing was fetched and the button offers "Update downloader"', site.hits.join(' '))
+  } finally {
+    await page(clickNav('All songs'))
+  }
+}
+
 // Step 9: the "Playing next" panel.
 const queueRows = `[...document.querySelectorAll('.queue-row .queue-song')].map((row) => row.textContent)`
 
@@ -2648,6 +2817,8 @@ async function firstStart(page) {
   await guard('drag and drop', () => checkDragAndDrop(page, window0))
   await guard('settings page', () => checkSettingsPage(page, window0))
   await guard('download page', () => checkDownloadPage(page, window0))
+  await guard('downloader', () => checkDownloader(page))
+  await guard('download this song', () => checkSongDownload(page))
   await guard('thumbnail buttons', () => checkThumbar(page, window0))
   await guard('mini player', () => checkMiniPlayer(page, window0))
   await guard('tray', () => checkTray(page, window0))
@@ -2684,6 +2855,7 @@ async function run(window, started) {
     await guard('remembered choices', () => checkRememberedChoices(page))
     await guard('window position', () => checkWindowRestored())
     await guard('remembered history', () => checkRememberedHistory(page))
+    await guard('downloader after restart', () => checkDownloaderAfterRestart(page))
     await guard('thumbnail buttons after restart', () => checkThumbarAfterRestart())
     await guard('mini player after restart', () => checkMiniAfterRestart(page, window))
     await guard('tray after restart', () => checkTrayAfterRestart(page, window))
@@ -2781,6 +2953,7 @@ function removeQuietly(target) {
 }
 
 function finish(code) {
+  helperSite?.server.close()
   // The first start leaves its data for the restart; the last one cleans up.
   if (again || code !== 0) {
     for (const folder of [music, big, second, path.join(base, 'outside.mp3'), base]) removeQuietly(folder)
@@ -2795,6 +2968,14 @@ const startedAt = Date.now()
 // Step 20: the Download page must never reach youtube.com in a check. Its start page is a closed local port, and the check loads its own test site into the view.
 // The app ignores this setting in the installed program.
 process.env.BRITA_TEST_BROWSER_HOME = 'http://127.0.0.1:49999/'
+// Step 21: the downloader helper comes from this local site, not from GitHub (also ignored by the installed program).
+const HELPER_PORT = 49998
+process.env.BRITA_TEST_DOWNLOADER_URL = `http://127.0.0.1:${HELPER_PORT}/release`
+const helperSite = startHelperSite()
+// Step 22: a stand-in script plays yt-dlp (the app allows it only in a development run); nothing here reaches YouTube.
+process.env.BRITA_TEST_DOWNLOADER_SCRIPT = path.join(__dirname, 'fake-ytdlp.cjs')
+process.env.BRITA_FAKE_YTDLP_LOG = songLog
+process.env.BRITA_FAKE_YTDLP_GATE = songGate
 // BRITA_MAIN points the check at the packed program (`dist/win-unpacked/resources/app.asar/out/main/index.js`) instead of `out/`.
 require(process.env.BRITA_MAIN ?? path.join(__dirname, '../out/main/index.js'))
 

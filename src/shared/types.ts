@@ -157,6 +157,23 @@ export type VideoCommand =
   | { type: 'seek'; seconds: number }
   | { type: 'volume'; volume: number }
 
+/** The download helper (yt-dlp) in the app's data folder. */
+export type DownloaderState =
+  | { kind: 'missing' }
+  | { kind: 'working'; what: 'download' | 'update' }
+  | { kind: 'ready'; version: string }
+  | { kind: 'error'; message: string; version: string | null }
+
+/** Saving the song of the video the browser shows (one at a time). */
+export type SongDownloadState =
+  /** `canSave` is true while the browser shows a single video (the main process decides; the page only shows it). */
+  | { kind: 'idle'; canSave: boolean }
+  /** `percent` is null until the helper knows the size. */
+  | { kind: 'working'; title: string | null; percent: number | null }
+  /** `already` is true when the song was in Downloads before, so nothing was written. */
+  | { kind: 'done'; name: string; already: boolean }
+  | { kind: 'error'; message: string }
+
 export interface BritaApi {
   /** The remembered library, at once. The fresh one follows through onLibrary. */
   loadLibrary(): Promise<Library>
@@ -210,6 +227,18 @@ export interface BritaApi {
   controlVideo(command: VideoCommand): void
   /** The video in the browser, about twice a second while there is one; null when there is none. */
   onVideo(listener: (state: VideoState | null) => void): () => void
+  /** Where the download helper stands. Later changes arrive through onDownloader. */
+  downloaderState(): Promise<DownloaderState>
+  /** Fetches the helper from its official address and checks its fingerprint. Only the person's click starts this. */
+  getDownloader(): Promise<void>
+  /** Lets the helper update itself. Only the person's click starts this. */
+  updateDownloader(): Promise<void>
+  onDownloader(listener: (state: DownloaderState) => void): () => void
+  /** Where saving a song stands. Later changes arrive through onSongDownload. */
+  songDownloadState(): Promise<SongDownloadState>
+  /** Saves the audio of the video the browser shows into the playlist Downloads, as M4A. Only the person's click starts this; the address is the browser's own. */
+  downloadSong(): Promise<void>
+  onSongDownload(listener: (state: SongDownloadState) => void): () => void
   browserState(): Promise<BrowserState>
   onBrowser(listener: (state: BrowserState) => void): () => void
   /** Tells the tray menu, the taskbar and the mini player whether music plays and which song is loaded. */

@@ -1,0 +1,130 @@
+// Rules for saving a song with the downloader. Plain functions, so they can be tested without Electron or the helper.
+import type { SongDownloadState } from '../shared/types.ts'
+
+export const DOWNLOADS_FOLDER = 'Downloads'
+
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
+const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'])
+
+/**
+ * The one address the helper may be started with: a single YouTube video, rebuilt from its id, so playlist,
+ * time and any other parameters of the page address never reach the helper. Null for anything else.
+ */
+export function videoLink(address: unknown): string | null {
+  if (typeof address !== 'string') return null
+  let url: URL
+  try {
+    url = new URL(address)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+  const host = url.hostname.toLowerCase()
+  let id: string | null = null
+  if (host === 'youtu.be') id = url.pathname.split('/')[1] ?? null
+  else if (YOUTUBE_HOSTS.has(host)) {
+    if (url.pathname === '/watch') id = url.searchParams.get('v')
+    else id = /^\/(?:shorts|live|embed)\/([^/]+)/.exec(url.pathname)?.[1] ?? null
+  }
+  if (id === null || !VIDEO_ID.test(id)) return null
+  return `https://www.youtube.com/watch?v=${id}`
+}
+
+export const PROGRESS_TAG = 'BRITA-PROGRESS'
+export const TITLE_TAG = 'BRITA-TITLE'
+export const FILE_TAG = 'BRITA-FILE'
+
+/**
+ * The helper's arguments (a list, never a shell string). One video only, the M4A audio stream YouTube offers (no
+ * conversion, so no ffmpeg), Windows-safe file names, never overwriting, unfinished files in `temp` and the finished
+ * file moved into `home`. Config files and the cache of the helper are ignored. The link comes last, after `--`.
+ */
+export function downloadArgs(home: string, temp: string, link: string): string[] {
+  return [
+    '--ignore-config', '--no-playlist', '--no-warnings', '--no-cache-dir', '--no-mtime',
+    // Without this the helper prints titles in the PC's old code page and umlauts or symbols arrive as "?" (proven on the real helper).
+    '--encoding', 'utf-8',
+    '-f', 'bestaudio[ext=m4a]',
+    '--windows-filenames', '--trim-filenames', '120',
+    '--no-overwrites',
+    '-P', `home:${home}`, '-P', `temp:${temp}`,
+    '-o', '%(title)s.%(ext)s',
+    '--newline', '--progress',
+    '--progress-template', `download:${PROGRESS_TAG}|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s`,
+    '--print', `before_dl:${TITLE_TAG}|%(title)s`,
+    '--print', `after_move:${FILE_TAG}|%(filepath)s`,
+    '--', link,
+  ]
+}
+
+export type OutputEvent =
+  | { kind: 'title'; title: string }
+  | { kind: 'progress'; percent: number | null }
+  | { kind: 'file'; file: string }
+
+function numberOrNull(text: string | undefined): number | null {
+  if (text === undefined) return null
+  const value = Number(text)
+  return text.trim() !== '' && Number.isFinite(value) && value >= 0 ? value : null
+}
+
+/** Reads one line the helper printed. Lines that are not ours (anything else it says) give null. */
+export function parseOutputLine(line: string): OutputEvent | null {
+  const clean = line.replace(/\r$/, '')
+  if (clean.startsWith(`${TITLE_TAG}|`)) return { kind: 'title', title: clean.slice(TITLE_TAG.length + 1).trim() }
+  if (clean.startsWith(`${FILE_TAG}|`)) {
+    const file = clean.slice(FILE_TAG.length + 1).trim()
+    return file === '' ? null : { kind: 'file', file }
+  }
+  if (!clean.startsWith(`${PROGRESS_TAG}|`)) return null
+  const [status, done, total, estimate] = clean.slice(PROGRESS_TAG.length + 1).split('|')
+  if (status === 'finished') return { kind: 'progress', percent: 100 }
+  const size = numberOrNull(total) ?? numberOrNull(estimate)
+  const have = numberOrNull(done)
+  if (size === null || size === 0 || have === null) return { kind: 'progress', percent: null }
+  return { kind: 'progress', percent: Math.min(99, Math.floor((have / size) * 100)) }
+}
+
+export const SONG_MESSAGES = {
+  noHelper: 'Get the downloader first.',
+  notAVideo: 'Open a single YouTube video first. Search pages, playlists and other sites cannot be saved.',
+  noMusicFolder: 'Add a music folder first. Saved songs go into a playlist called Downloads inside it.',
+  folderGone: 'The music folder is not available right now. Connect its drive and try again.',
+  busy: 'A song is being saved already. Wait until it is done.',
+  noM4a: 'YouTube offers no M4A audio for this video, so nothing was saved.',
+  unavailable: 'This video is not available (private, removed or blocked in your country).',
+  ageOrLogin: 'YouTube wants a sign-in for this video (age limit or a bot check), so it cannot be saved.',
+  network: 'The song could not be fetched. Check your internet connection and try again.',
+  blocked: 'YouTube refused the download. Press "Update downloader" and try again.',
+  noStart: 'The downloader could not be started. Press "Update downloader" or get it again.',
+  noFile: 'The downloader finished but no song file appeared. Press "Update downloader" and try again.',
+  generic: 'The song could not be saved. Press "Update downloader" and try again; YouTube changes often.',
+} as const
+
+/** The last line the helper marked as an error, without its prefix; null if there is none. */
+export function lastError(stderr: string): string | null {
+  const lines = stderr.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.startsWith('ERROR:'))
+  const last = lines[lines.length - 1]
+  return last === undefined ? null : last.replace(/^ERROR:\s*/, '')
+}
+
+/** A plain-words reason from what the helper said when it failed. */
+export function failureMessage(stderr: string): string {
+  const error = lastError(stderr) ?? stderr
+  if (/requested format is not available|no video formats|format.*not available/i.test(error)) return SONG_MESSAGES.noM4a
+  if (/sign in|confirm your age|not a bot|log in|login required/i.test(error)) return SONG_MESSAGES.ageOrLogin
+  if (/private video|unavailable|has been removed|available in your country|made this video available|blocked it|who has blocked|copyright|terminated/i.test(error)) return SONG_MESSAGES.unavailable
+  if (/http error 403|http error 429|too many requests|forbidden/i.test(error)) return SONG_MESSAGES.blocked
+  if (/getaddrinfo|unable to download|timed out|timeout|connection|network|urlopen|name resolution|ssl/i.test(error)) return SONG_MESSAGES.network
+  return SONG_MESSAGES.generic
+}
+
+/** The name the person sees for a saved file: the file name without its folder and ending. */
+export function songName(file: string): string {
+  const name = file.split(/[\\/]/).pop() ?? file
+  return name.replace(/\.[A-Za-z0-9]{1,5}$/, '')
+}
+
+export function idle(canSave: boolean): SongDownloadState {
+  return { kind: 'idle', canSave }
+}

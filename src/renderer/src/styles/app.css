@@ -83,6 +83,12 @@
 .browse-address { flex: 1; min-width: 0; padding: 7px 9px; background: var(--bg); color: var(--text-2); border: 1px solid var(--border); border-radius: var(--rad-sm); font-size: 14px; }
 .browse-address:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; color: var(--text); }
 .browse-address[aria-invalid="true"] { border-color: var(--err); }
+.dl-helper { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--bg); }
+.dl-helper-text { flex: 1; min-width: 0; margin: 0; font-size: 14px; color: var(--text-2); }
+.dl-helper-text.warn { color: var(--warn); }
+.dl-helper .btn { padding: 6px 12px; font-size: 13px; }
+.dl-bar { flex: none; width: 160px; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+.dl-bar-fill { height: 100%; background: var(--accent); transition: width 0.3s linear; }
 .browse-box { flex: 1; min-height: 0; background: var(--bg); }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .browse-btn .spin { animation: none; } }

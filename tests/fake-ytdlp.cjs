@@ -1,0 +1,37 @@
+// A stand-in for yt-dlp in the app check. The check's "helper" is a copy of node.exe, so the app starts it as
+// `node fake-ytdlp.cjs <the helper's real arguments>` (the app allows that script only in a development run).
+// BRITA_FAKE_YTDLP picks what it does: "ok" saves a song, "fail" says the video is unavailable, "slow" waits for the gate file first.
+// BRITA_FAKE_YTDLP_LOG gets one line with the arguments of every start. It never touches the network.
+const fs = require('node:fs')
+const path = require('node:path')
+const { makeMp3 } = require('./make-audio.cjs')
+
+const args = process.argv.slice(2)
+fs.appendFileSync(process.env.BRITA_FAKE_YTDLP_LOG, `${JSON.stringify(args)}\n`)
+
+const mode = process.env.BRITA_FAKE_YTDLP ?? 'ok'
+const home = args.find((arg) => arg.startsWith('home:'))?.slice('home:'.length)
+const title = 'Fake Tune ÄÖ 日本'
+
+async function main() {
+  if (mode === 'fail') {
+    process.stderr.write('WARNING: nothing\nERROR: [youtube] jNQXAC9IVRw: Video unavailable\n')
+    process.exit(1)
+  }
+  process.stdout.write(`BRITA-TITLE|${title}\n`)
+  process.stdout.write('BRITA-PROGRESS|downloading|400|1000|NA\n')
+  if (mode === 'slow') {
+    const gate = process.env.BRITA_FAKE_YTDLP_GATE
+    while (!fs.existsSync(gate)) await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  process.stdout.write('BRITA-PROGRESS|finished|1000|1000|NA\n')
+  const file = path.join(home, `${title}.m4a`)
+  // The real helper never overwrites: a file that exists stays as it is, and the path is printed all the same.
+  if (!fs.existsSync(file)) fs.writeFileSync(file, makeMp3({ title }))
+  process.stdout.write(`BRITA-FILE|${file}\n`)
+}
+
+main().catch((error) => {
+  process.stderr.write(`ERROR: ${error.message}\n`)
+  process.exit(2)
+})
