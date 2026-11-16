@@ -161,7 +161,8 @@ export type VideoCommand =
 export type DownloaderState =
   | { kind: 'missing' }
   | { kind: 'working'; what: 'download' | 'update' }
-  | { kind: 'ready'; version: string }
+  /** `note` tells the result of the last update ("up to date" or "updated from ..."). */
+  | { kind: 'ready'; version: string; note?: string }
   | { kind: 'error'; message: string; version: string | null }
 
 /** Saving the song of the video the browser shows (one at a time). */

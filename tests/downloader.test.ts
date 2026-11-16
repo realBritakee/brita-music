@@ -176,7 +176,18 @@ test('update runs only -U and then reads the new version', async (t) => {
   r.calls.length = 0
   await d.update()
   assert.deepEqual(r.calls.map((c) => c.args), [['-U'], ['--version']])
-  assert.deepEqual(d.state(), { kind: 'ready', version: '2026.03.17' })
+  assert.deepEqual(d.state(), { kind: 'ready', version: '2026.03.17', note: 'Already the newest version.' })
+})
+
+test('an update that changes the version says so', async (t) => {
+  const r = await rig()
+  t.after(() => rm(r.folder, { recursive: true, force: true }))
+  const d = createDownloader(r.deps)
+  await d.download()
+  const run = r.deps.run
+  r.deps.run = async (file, args) => (args[0] === '--version' && r.calls.some((c) => c.args[0] === '-U') ? '2026.12.01\n' : run(file, args))
+  await d.update()
+  assert.deepEqual(d.state(), { kind: 'ready', version: '2026.12.01', note: 'Updated from 2026.03.17.' })
 })
 
 test('a failed update keeps the old version on offer', async (t) => {

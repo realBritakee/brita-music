@@ -108,7 +108,7 @@ export function createDownloader(deps: DownloaderDeps): Downloader {
     }
     const version = await versionOf(exe)
     if (version === null) set({ kind: 'error', message: MESSAGES.updateFailed, version: before })
-    else set({ kind: 'ready', version })
+    else set({ kind: 'ready', version, note: version === before ? 'Already the newest version.' : `Updated from ${before ?? 'an older version'}.` })
   }
 
   return {

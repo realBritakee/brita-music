@@ -64,7 +64,7 @@ function HelperStrip({ helper }: { helper: DownloaderState }) {
   const version = helper.kind === 'ready' ? helper.version : helper.kind === 'error' ? helper.version : null
   const text = (): string => {
     if (helper.kind === 'working') return helper.what === 'download' ? 'Getting the downloader…' : 'Updating the downloader…'
-    if (helper.kind === 'ready') return `Downloader ready, version ${helper.version}.`
+    if (helper.kind === 'ready') return `Downloader ready, version ${helper.version}.${helper.note === undefined ? '' : ` ${helper.note}`}`
     if (helper.kind === 'error') return helper.message
     return 'To save songs, Brita Music needs a small helper program, the downloader. It is fetched once from its official page.'
   }
