@@ -1,5 +1,7 @@
 import { Menu, session, WebContentsView, type BrowserWindow, type Session } from 'electron'
 import { activeAfterClose, isAllowedAddress, MAX_TABS, neighbourTab, resolveTypedAddress, type Bounds } from './browserModel.ts'
+import type { MediaList } from './mediaList.ts'
+import { watchMedia } from './mediaWatch.ts'
 import type { SavedPages } from './savedPages.ts'
 import { MAX_PINNED, pageTitle } from './savedPagesModel.ts'
 import type { BookmarkAction, BrowserState, BrowserTabAction, SavedPage } from '../shared/types.ts'
@@ -30,7 +32,11 @@ export interface BrowserPaneOptions {
   home(): string
   /** Bookmarks, pinned tabs and history. */
   pages: SavedPages
+  /** The video and audio files the pages load. */
+  media: MediaList
   onState(state: BrowserState): void
+  /** The person clicked into a web page. */
+  onPageClick(): void
 }
 
 interface Tab {
@@ -133,7 +139,12 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     contents.on('page-title-updated', (_event, title) => {
       tab.title = title
       options.pages.retitle(contents.getURL(), title)
+      options.media.retitle(tab.id, contents.getURL(), title)
       publish()
+    })
+    // A click into the page. Focus alone would not do: a page that only loads takes it too.
+    contents.on('input-event', (_event, input) => {
+      if (input.type === 'mouseDown') options.onPageClick()
     })
     contents.on('media-started-playing', () => {
       takeOver(tab).catch((error: unknown) => console.error('Could not hand the player bar to a tab', error))
@@ -156,7 +167,9 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
   /** A new view at the right end of the tab list; it loads nothing yet. */
   function createTab(title: string, pinned: SavedPage | null): Tab {
     if (!locked) {
-      lockSession(session.fromPartition(BROWSER_PARTITION))
+      const ses = session.fromPartition(BROWSER_PARTITION)
+      lockSession(ses)
+      watchMedia(ses, options.media, (id) => tabs.find((tab) => !tab.view.webContents.isDestroyed() && tab.view.webContents.id === id)?.id ?? null)
       locked = true
     }
     const view = new WebContentsView({

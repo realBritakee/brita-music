@@ -68,7 +68,7 @@ export function DownloadsPage() {
       </header>
       {gone && <p className="message warn" role="alert">That file is not there any more. It may have been moved or deleted.</p>}
       {items.length === 0
-        ? <p className="muted transfer-empty">Nothing here yet. Open a YouTube video in the Browser and press “Download this song”.</p>
+        ? <p className="muted transfer-empty">Nothing here yet. Open a page in the Browser and use the download button in the address bar.</p>
         : <ul className="transfer-list">{items.map((item) => <Entry key={item.id} item={item} onShown={(found) => setGone(!found)} />)}</ul>}
     </div>
   )

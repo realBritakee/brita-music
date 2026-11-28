@@ -34,12 +34,13 @@ export default defineConfig({
   preload: {},
   renderer: {
     plugins: [react(), strictContentPolicy()],
-    // Two pages: the player and the mini player (which never loads the music code).
+    // Three pages: the player, the mini player and the download menu (the last two never load the music code).
     build: {
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'src/renderer/index.html'),
           mini: resolve(__dirname, 'src/renderer/mini.html'),
+          media: resolve(__dirname, 'src/renderer/media.html'),
         },
       },
     },

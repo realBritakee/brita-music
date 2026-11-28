@@ -1,0 +1,125 @@
+// The media files found in the Browser page, kept by tab until the person clears the list or the app closes.
+import type { MediaGroup, MediaItem } from '../shared/types.ts'
+import { mediaKey, safeFileName, type FoundMedia } from './mediaModel.ts'
+
+/** A page that loads endless files must not fill the memory. */
+const MAX_ENTRIES = 300
+
+export interface MediaPage {
+  tabId: number
+  url: string
+  title: string
+}
+
+export interface MediaEntry extends MediaItem {
+  tabId: number
+  /** The page the file was found on. */
+  pageUrl: string
+  key: string
+  /** The person typed the name, or the server gave it, so a late page title does not replace it. */
+  fixedName: boolean
+}
+
+export interface MediaList {
+  /** Adds a file, or refreshes the address of one that is listed already. Returns the new entry's id, or null. */
+  add(found: FoundMedia, page: MediaPage): number | null
+  /** A page told its title after its files were found. */
+  retitle(tabId: number, pageUrl: string, title: string): void
+  rename(id: number, name: string): void
+  setThumbnail(id: number, thumbnail: string): void
+  get(id: number): MediaEntry | undefined
+  all(): MediaEntry[]
+  count(): number
+  clear(): void
+  /** The entries grouped by tab, in the order the tabs first delivered something. */
+  groups(): MediaGroup[]
+}
+
+export function createMediaList(onChange: () => void): MediaList {
+  let entries: MediaEntry[] = []
+  let titles = new Map<number, string>()
+  let nextId = 1
+
+  /** The wanted name, or with a number behind it when another entry has it already. */
+  function freeName(wanted: string, ext: string, except: number): string {
+    const taken = new Set(entries.filter((entry) => entry.ext === ext && entry.id !== except).map((entry) => entry.name.toLowerCase()))
+    let name = wanted
+    for (let number = 2; taken.has(name.toLowerCase()); number++) name = `${wanted} (${number})`
+    return name
+  }
+
+  const find = (id: number): MediaEntry | undefined => entries.find((entry) => entry.id === id)
+  const pageName = (title: string, kind: string): string => safeFileName(title) || kind
+
+  function add(found: FoundMedia, page: MediaPage): number | null {
+    const key = mediaKey(found)
+    const listed = entries.find((entry) => entry.key === key)
+    if (listed !== undefined) {
+      // A newer address carries a newer access token.
+      listed.url = found.url
+      return null
+    }
+    if (entries.length >= MAX_ENTRIES) return null
+    const id = nextId++
+    titles.set(page.tabId, page.title)
+    entries.push({
+      id,
+      key,
+      kind: found.kind,
+      ext: found.ext,
+      url: found.url,
+      size: found.size,
+      name: freeName(found.serverName ?? pageName(page.title, found.kind), found.ext, id),
+      thumbnail: null,
+      tabId: page.tabId,
+      pageUrl: page.url,
+      fixedName: found.serverName !== null,
+    })
+    onChange()
+    return id
+  }
+
+  return {
+    add,
+    retitle(tabId, pageUrl, title) {
+      const mine = entries.filter((entry) => entry.tabId === tabId && entry.pageUrl === pageUrl)
+      if (mine.length === 0 || title.trim() === '') return
+      titles.set(tabId, title)
+      for (const entry of mine) {
+        if (!entry.fixedName) entry.name = freeName(pageName(title, entry.kind), entry.ext, entry.id)
+      }
+      onChange()
+    },
+    rename(id, name) {
+      const entry = find(id)
+      const safe = safeFileName(name)
+      if (entry === undefined || safe === '') return
+      entry.name = freeName(safe, entry.ext, id)
+      entry.fixedName = true
+      onChange()
+    },
+    setThumbnail(id, thumbnail) {
+      const entry = find(id)
+      if (entry === undefined) return
+      entry.thumbnail = thumbnail
+      onChange()
+    },
+    get: find,
+    all: () => [...entries],
+    count: () => entries.length,
+    clear() {
+      entries = []
+      titles = new Map()
+      onChange()
+    },
+    groups() {
+      const groups = new Map<number, MediaGroup>()
+      for (const { id, kind, ext, url, size, name, thumbnail, tabId } of entries) {
+        const group = groups.get(tabId) ?? { tabId, title: titles.get(tabId) || 'Tab', items: [] }
+        group.items.push({ id, kind, ext, url, size, name, thumbnail })
+        groups.set(tabId, group)
+      }
+      return [...groups.values()]
+    },
+  }
+}

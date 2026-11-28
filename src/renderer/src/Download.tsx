@@ -1,74 +1,37 @@
-import { ArrowLeft, ArrowRight, History as HistoryIcon, RotateCw, Star } from 'lucide-react'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { BrowserState, DownloaderState, SongDownloadState } from '../../shared/types'
+import { ArrowLeft, ArrowRight, Download, History as HistoryIcon, RotateCw, Star } from 'lucide-react'
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
+import type { BrowserState, MediaGroup } from '../../shared/types'
 import { BookmarkBar, HistoryList, TabBar } from './BrowserBars'
-import { helperInstalled, helperStripShown } from './downloaderText'
+import { useSong } from './SongStrips'
 import { useMainState } from './useMainState'
 
 const NOT_STARTED: BrowserState = { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: [], activeTab: 0, bookmarks: [] }
 
-const HELPER_NOT_READ: DownloaderState = { kind: 'missing' }
-const SONG_NOT_READ: SongDownloadState = { kind: 'idle', canSave: false }
+const NO_GROUPS: MediaGroup[] = []
+const readMedia = () => window.brita.mediaList()
+const followMedia = (listener: (groups: MediaGroup[]) => void) => window.brita.onMedia(listener)
 
-const readHelper = () => window.brita.downloaderState()
-const followHelper = (listener: (state: DownloaderState) => void) => window.brita.onDownloader(listener)
-const readSong = () => window.brita.songDownloadState()
-const followSong = (listener: (state: SongDownloadState) => void) => window.brita.onSongDownload(listener)
-
-/** The strip under the helper strip: saves the song of the video on the page into the playlist Downloads. */
-function SongStrip({ helper }: { helper: DownloaderState }) {
-  const song = useMainState(SONG_NOT_READ, readSong, followSong, 'the song download state')
-  if (!helperInstalled(helper)) return null
-
-  const working = song.kind === 'working'
-  // This video is in the list already, so pressing again would add nothing.
-  const listed = working || song.kind === 'waiting'
-  // The main process decides whether the page shows a video. After a result the button stays usable; the main process checks again when it is pressed.
+/** Opens the floating download menu under this button. The number says how many things can be saved. */
+function DownloadButton() {
+  const groups = useMainState(NO_GROUPS, readMedia, followMedia, 'the found media')
+  const song = useSong()
   const onVideo = song.kind !== 'idle' || song.canSave
-  const percent = song.kind === 'working' ? song.percent : null
-  const text = (): string => {
-    if (song.kind === 'waiting') return 'Waiting for its turn. The Downloads page shows the list.'
-    if (song.kind === 'working') return `Saving ${song.title === null ? 'the song' : `"${song.title}"`}${percent === null ? '…' : `… ${percent}%`}`
-    if (song.kind === 'done') return song.already ? `"${song.name}" is already in the playlist Downloads.` : `Saved "${song.name}" to the playlist Downloads.`
-    if (song.kind === 'error') return song.message
-    return onVideo ? 'Save the sound of this video as an M4A song in the playlist Downloads.' : 'Open a single YouTube video to save its song.'
+  const count = groups.reduce((sum, group) => sum + group.items.length, onVideo ? 1 : 0)
+  const toggle = (event: MouseEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    window.brita.toggleMediaMenu({ right: Math.round(rect.right), top: Math.round(rect.bottom) + 6 })
   }
-  const start = () => {
-    window.brita.downloadSong().catch((error: unknown) => console.error('Saving the song failed', error))
-  }
-
   return (
-    <div className="dl-helper dl-song" role="status">
-      <p className={`dl-helper-text${song.kind === 'error' ? ' warn' : ''}`}>{text()}</p>
-      {working && <div className="dl-bar" aria-hidden><div className="dl-bar-fill" style={{ width: `${percent ?? 0}%` }} /></div>}
-      <button type="button" className="btn btn-primary" disabled={listed || !onVideo || helper.kind !== 'ready'} onClick={start}>
-        Download this song
-      </button>
-    </div>
+    <button type="button" className={`browse-btn media-button${count > 0 ? ' on' : ''}`} aria-label="Download menu" title={count > 0 ? `Download (${count} found)` : 'Download'} onClick={toggle}>
+      <Download className="i" aria-hidden />
+      {count > 0 && <span className="media-count">{count}</span>}
+    </button>
   )
 }
 
-/** The strip above the browser, only while the helper program that saves songs is missing or broken. It updates itself. */
-function HelperStrip({ helper }: { helper: DownloaderState }) {
-  if (!helperStripShown(helper)) return null
-  const working = helper.kind === 'working'
-  const text = (): string => {
-    if (helper.kind === 'working') return 'Getting the downloader…'
-    if (helper.kind === 'error') return helper.message
-    return 'To save songs, Brita Music needs a small helper program, the downloader. It is fetched once from its official page.'
-  }
-  const get = () => {
-    window.brita.getDownloader().catch((error: unknown) => console.error('Getting the downloader failed', error))
-  }
-
-  return (
-    <div className="dl-helper" role="status">
-      <p className={`dl-helper-text${helper.kind === 'error' ? ' warn' : ''}`}>{text()}</p>
-      <button type="button" className="btn btn-secondary" disabled={working} onClick={get}>
-        Get the downloader
-      </button>
-    </div>
-  )
+/** A click anywhere else on the page closes the download menu. */
+function closeMenuOutside(event: MouseEvent) {
+  if (event.target instanceof Element && event.target.closest('.media-button') === null) window.brita.closeMediaMenu()
 }
 
 /**
@@ -117,7 +80,6 @@ export function DownloadPage() {
   // What the person is typing; null while the bar just shows the page the view is on.
   const [typed, setTyped] = useState<string | null>(null)
   const [refused, setRefused] = useState(false)
-  const helper = useMainState(HELPER_NOT_READ, readHelper, followHelper, 'the downloader state')
 
   const open = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -153,7 +115,7 @@ export function DownloadPage() {
   }, [])
 
   return (
-    <section className="browse" aria-label="Browser">
+    <section className="browse" aria-label="Browser" onMouseDown={closeMenuOutside}>
       <TabBar state={state} onPick={() => setHistory(false)} />
       <div className="browse-bar">
         <button type="button" className="browse-btn" aria-label="Back" title="Back" disabled={!state.canGoBack} onClick={() => window.brita.moveBrowser('back')}>
@@ -183,10 +145,9 @@ export function DownloadPage() {
         <button type="button" className={`browse-btn${history ? ' on' : ''}`} aria-label="History" aria-pressed={history} title="History" onClick={() => setHistory(!history)}>
           <HistoryIcon className="i" aria-hidden />
         </button>
+        <DownloadButton />
       </div>
       <BookmarkBar bookmarks={state.bookmarks} onOpen={openSaved} />
-      <HelperStrip helper={helper} />
-      <SongStrip helper={helper} />
       {refused && <p className="message warn" role="alert">That is not a web address. Use one that starts with http or https, or just type a name.</p>}
       {history ? <HistoryList onOpen={openSaved} /> : <ViewBox />}
     </section>

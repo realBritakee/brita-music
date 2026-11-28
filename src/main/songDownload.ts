@@ -1,6 +1,7 @@
 import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { DownloadItem, SongDownloadState } from '../shared/types.ts'
+import type { FileProgress, FileRequest, FileTransfer } from './fileDownload.ts'
 import { DEFAULT_DOWNLOADS_AT_ONCE } from '../shared/choices.ts'
 import { DOWNLOADS_FOLDER, downloadArgs, failureMessage, idle, nameFromPageTitle, parseOutputLine, percentOf, SONG_MESSAGES, songName, videoLink } from './songDownloadModel.ts'
 
@@ -30,6 +31,17 @@ export interface SongDownloadDeps {
   reportList(items: DownloadItem[]): void
   /** A new song was written; the library should look again. */
   saved(): void
+  /** Starts saving a found media file. */
+  startFile(request: FileRequest, report: (progress: FileProgress) => void): FileTransfer
+}
+
+/** A found media file to save. `folder` is the Downloads folder it goes into; null means the music one. */
+export interface FileJobRequest {
+  url: string
+  referer: string
+  name: string
+  ext: string
+  folder: string | null
 }
 
 export interface SongDownload {
@@ -37,6 +49,8 @@ export interface SongDownload {
   list(): DownloadItem[]
   /** Adds the video the browser shows to the list. Only the person's click starts this. Resolves when that download has ended. */
   download(): Promise<void>
+  /** Adds a found media file to the list. It shares the places with the songs. Resolves when it has ended. */
+  addFile(request: FileJobRequest): Promise<void>
   /** Stops a waiting or running download and takes it off the list. */
   cancel(id: number): void
   clearFinished(): void
@@ -57,7 +71,9 @@ interface Job {
   /** The title the helper reported, or null before that. */
   title: string | null
   file: string | null
-  running: RunningHelper | null
+  running: { stop(): void } | null
+  /** Set for a found media file; a song of a video has none. */
+  source: FileRequest | null
   cancelled: boolean
   /** Tells whoever added the job that it is over. */
   settle(): void
@@ -148,8 +164,9 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
 
     let ended: { code: number | null; stderr: string }
     try {
-      job.running = deps.start(exe, downloadArgs(job.home, temp, job.link), (line) => read(job, line))
-      ended = await job.running.ended
+      const helper = deps.start(exe, downloadArgs(job.home, temp, job.link), (line) => read(job, line))
+      job.running = helper
+      ended = await helper.ended
     } catch (error) {
       console.error('The downloader could not be started', error)
       return failed(SONG_MESSAGES.noStart)
@@ -201,11 +218,38 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     if (outcome.status === 'done' && !outcome.already) deps.saved()
   }
 
+  /** Saves a found media file. Returns how it ended, or null if the person cancelled it. */
+  async function workFile(job: Job, source: FileRequest): Promise<Outcome | null> {
+    const transfer = deps.startFile(source, (progress) => {
+      if (job.cancelled) return
+      Object.assign(job.item, progress)
+      publish()
+    })
+    job.running = transfer
+    return transfer.ended
+  }
+
+  function finishFile(job: Job, outcome: Outcome): void {
+    Object.assign(job.item, { status: outcome.status, speed: null, eta: null })
+    if (outcome.status === 'failed') {
+      job.item.message = outcome.message
+      return
+    }
+    job.file = outcome.file
+    job.item.already = outcome.already
+    job.item.name = path.basename(outcome.file)
+    if (job.item.total !== null) job.item.received = job.item.total
+    if (!outcome.already) deps.saved()
+  }
+
   async function run(job: Job): Promise<void> {
     const temp = path.join(deps.tempFolder, String(job.item.id))
     try {
-      const outcome = await work(job, temp)
-      if (outcome !== null) finish(job, outcome)
+      const outcome = job.source === null ? await work(job, temp) : await workFile(job, job.source)
+      if (outcome !== null && !job.cancelled) {
+        if (job.source === null) finish(job, outcome)
+        else finishFile(job, outcome)
+      }
     } catch (error) {
       console.error('A download broke off', error)
       finish(job, failed(SONG_MESSAGES.generic))
@@ -249,9 +293,39 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
         title: null,
         file: null,
         running: null,
+        source: null,
         cancelled: false,
         settle: resolve,
       })
+      pump()
+      publish()
+    })
+  }
+
+  function addFile(request: FileJobRequest): Promise<void> {
+    const music = deps.musicFolder()
+    const folder = request.folder ?? (music === null ? null : path.join(music, DOWNLOADS_FOLDER))
+    if (jobs.some((job) => job.link === request.url && isActive(job.item))) return Promise.resolve()
+    jobs = jobs.filter((job) => job.link !== request.url)
+    const name = `${request.name}.${request.ext}`
+    return new Promise<void>((resolve) => {
+      const job: Job = {
+        item: newItem(nextId++, name),
+        link: request.url,
+        home: folder ?? '',
+        title: null,
+        file: null,
+        running: null,
+        source: folder === null ? null : { url: request.url, referer: request.referer, folder, name: request.name, ext: request.ext },
+        cancelled: false,
+        settle: resolve,
+      }
+      jobs.push(job)
+      if (folder === null) {
+        // An audio file has nowhere to go without a music folder.
+        Object.assign(job.item, { status: 'failed', message: SONG_MESSAGES.noMusicFolder })
+        resolve()
+      }
       pump()
       publish()
     })
@@ -274,6 +348,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     state,
     list,
     download,
+    addFile,
     cancel,
     clearFinished() {
       jobs = jobs.filter((job) => isActive(job.item))

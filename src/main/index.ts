@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, net, protocol, screen, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, net, protocol, screen, session, shell, type WebContents } from 'electron'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import type { Adblock } from './adblock.ts'
 import { startAdblock } from './adblockSetup.ts'
@@ -7,8 +7,13 @@ import { existsSync, rmSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { HOME_URL, sanitizeBounds, sanitizeTabAction } from './browserModel.ts'
-import { createBrowserPane, type BrowserPane } from './browserPane.ts'
+import { BROWSER_PARTITION, createBrowserPane, type BrowserPane } from './browserPane.ts'
 import { openSavedPages } from './savedPages.ts'
+import { startFileDownload } from './fileDownload.ts'
+import { createMediaList } from './mediaList.ts'
+import { createMediaMenu, type MediaMenu } from './mediaMenu.ts'
+import { sanitizeMediaAction } from './mediaActions.ts'
+import { isAllowedAddress } from '../shared/address.ts'
 import { sanitizeBookmarkAction } from './savedPagesModel.ts'
 import { sanitizeVideoCommand } from './videoModel.ts'
 import { createDownloader } from './downloader.ts'
@@ -54,6 +59,8 @@ let songs: SongDownload | null = null
 let adblock: Adblock | null = null
 /** The start page chosen in the settings; '' means YouTube. */
 let homePage = ''
+/** The floating download menu over the Browser page. */
+let mediaMenu: MediaMenu | null = null
 
 /** Stops a downloader and what it started (its program starts a second process), so no download outlives the app or a cancel. */
 function stopProcessTree(child: ChildProcess): void {
@@ -459,12 +466,56 @@ app.whenReady().then(async () => {
     for (const open of BrowserWindow.getAllWindows()) open.webContents.send('update:state', state)
   })
   const fromMainWindow = (sender: WebContents): boolean => mainWindow !== null && sender === mainWindow.webContents
+  /** The main window or the floating download menu: both are the app's own pages. */
+  const fromUi = (sender: WebContents): boolean => fromMainWindow(sender) || sender === mediaMenu?.contents()
+  const toUi = (channel: string, value: unknown): void => {
+    if (mainWindow === null || mainWindow.isDestroyed()) return
+    mainWindow.webContents.send(channel, value)
+    mediaMenu?.contents()?.send(channel, value)
+  }
+  const media = createMediaList(() => toUi('media:list', media.groups()))
+  const videosFolder = () => path.join(app.getPath('videos'), 'Brita Music')
+  const saveMedia = (id: number): void => {
+    const entry = media.get(id)
+    if (entry === undefined) return
+    void songs?.addFile({
+      url: entry.url,
+      referer: `${new URL(isAllowedAddress(entry.pageUrl) ? entry.pageUrl : entry.url).origin}/`,
+      name: entry.name,
+      ext: entry.ext,
+      // Videos go to the Windows Videos folder, sound into the playlist Downloads.
+      folder: entry.kind === 'video' ? videosFolder() : null,
+    })
+  }
+  ipcMain.handle('media:list', (event) => (fromUi(event.sender) ? media.groups() : []))
+  ipcMain.on('media:action', (event, value: unknown) => {
+    const action = sanitizeMediaAction(value)
+    if (!fromUi(event.sender) || action === null) return
+    if (!('id' in action)) {
+      if (action.type === 'clear') media.clear()
+      else for (const entry of media.all()) saveMedia(entry.id)
+    } else if (action.type === 'download') saveMedia(action.id)
+    else if (action.type === 'rename') media.rename(action.id, action.name)
+    else {
+      const address = media.get(action.id)?.url
+      if (address !== undefined) clipboard.writeText(address).catch((error: unknown) => console.error('Could not copy the address', error))
+    }
+  })
+  ipcMain.on('media-menu:toggle', (event, anchor: unknown) => {
+    const { right, top } = (anchor ?? {}) as Record<string, unknown>
+    if (fromMainWindow(event.sender) && Number.isFinite(right) && Number.isFinite(top)) mediaMenu?.toggle(Math.round(right as number), Math.round(top as number))
+  })
+  ipcMain.on('media-menu:close', (event) => {
+    if (fromUi(event.sender)) mediaMenu?.close()
+  })
   ipcMain.on('browser:place', (event, bounds: unknown) => {
     const clean = sanitizeBounds(bounds)
     if (fromMainWindow(event.sender) && clean !== null) browser?.place(clean)
   })
   ipcMain.on('browser:hide', (event) => {
-    if (fromMainWindow(event.sender)) browser?.hide()
+    if (!fromMainWindow(event.sender)) return
+    mediaMenu?.close()
+    browser?.hide()
   })
   ipcMain.on('browser:move', (event, move: unknown) => {
     if (!fromMainWindow(event.sender)) return
@@ -497,14 +548,12 @@ app.whenReady().then(async () => {
     run: (exe, args) => new Promise((resolve, reject) => {
       execFile(exe, [...args], { timeout: 120000, windowsHide: true }, (error, stdout) => (error === null ? resolve(stdout) : reject(error)))
     }),
-    report: (state) => {
-      if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send('downloader:state', state)
-    },
+    report: (state) => toUi('downloader:state', state),
   })
   // The helper keeps itself up to date: once at every start, silently, like the app's own update check.
   void downloader.find().then(() => downloader.update())
   ipcMain.handle('downloader:state', () => downloader.state())
-  ipcMain.handle('downloader:get', (event) => (fromMainWindow(event.sender) ? downloader.download() : undefined))
+  ipcMain.handle('downloader:get', (event) => (fromUi(event.sender) ? downloader.download() : undefined))
   // Only the app check may put a script in front of the helper's arguments (so a stand-in can play the helper); the installed program never does.
   const testScript = app.isPackaged ? undefined : process.env['BRITA_TEST_DOWNLOADER_SCRIPT']
   const tempFolder = path.join(app.getPath('userData'), 'downloader', 'tmp')
@@ -514,10 +563,9 @@ app.whenReady().then(async () => {
   } catch (error) {
     console.error('Could not remove old unfinished downloads', error)
   }
-  const toMainWindow = (channel: string, value: unknown): void => {
-    if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, value)
-  }
   songs = createSongDownload({
+    // The browser's own session, so a file behind a login of that site is handed out.
+    startFile: (request, report) => startFileDownload((url, init) => session.fromPartition(BROWSER_PARTITION).fetch(url, { ...init, referrerPolicy: 'unsafe-url' }), request, report),
     helper: () => downloader.exePath(),
     // Only the app check may name the page address itself (its test site is not on YouTube); the installed program never does.
     currentUrl: () => (app.isPackaged ? undefined : process.env['BRITA_TEST_VIDEO_URL']) || browser?.state().url || '',
@@ -539,14 +587,14 @@ app.whenReady().then(async () => {
       })
       return { ended, stop: () => stopProcessTree(child) }
     },
-    report: (state) => toMainWindow('song-download:state', state),
-    reportList: (items) => toMainWindow('downloads:list', items),
+    report: (state) => toUi('song-download:state', state),
+    reportList: (items) => toUi('downloads:list', items),
     saved: () => {
       if (mainWindow !== null && !mainWindow.isDestroyed()) void refresh(mainWindow.webContents)
     },
   })
   ipcMain.handle('song-download:state', () => songs?.state() ?? { kind: 'idle', canSave: false })
-  ipcMain.handle('song-download:start', (event) => (fromMainWindow(event.sender) ? songs?.download() : undefined))
+  ipcMain.handle('song-download:start', (event) => (fromUi(event.sender) ? songs?.download() : undefined))
   ipcMain.handle('downloads:list', () => songs?.list() ?? [])
   ipcMain.on('downloads:cancel', (event, id: unknown) => {
     if (fromMainWindow(event.sender) && typeof id === 'number') songs?.cancel(id)
@@ -593,10 +641,21 @@ app.whenReady().then(async () => {
   browser = createBrowserPane(window, {
     home: () => homePage || (testHome ?? HOME_URL),
     pages: savedPages,
+    media,
     onState: (state) => {
       songs?.pageChanged()
       if (!window.isDestroyed()) window.webContents.send('browser:state', state)
     },
+    onPageClick: () => mediaMenu?.close(),
+  })
+  mediaMenu = createMediaMenu(window, {
+    preload: path.join(__dirname, '../preload/index.js'),
+    load(contents) {
+      const devUrl = process.env['ELECTRON_RENDERER_URL']
+      if (devUrl) void contents.loadURL(`${devUrl}/media.html`)
+      else void contents.loadFile(path.join(__dirname, '../renderer/media.html'))
+    },
+    onClose: () => undefined,
   })
   video = createVideoRemote(() => browser?.contents() ?? null, (state) => {
     if (!window.isDestroyed()) window.webContents.send('video:state', state)

@@ -147,6 +147,32 @@ export interface Visit extends SavedPage {
   at: number
 }
 
+export type MediaKind = 'video' | 'audio'
+
+/** A media file found in the Browser page. `name` is the file name without extension. */
+export interface MediaItem {
+  id: number
+  kind: MediaKind
+  ext: string
+  url: string
+  size: number | null
+  name: string
+  /** A small picture of the page as a data address, or null. */
+  thumbnail: string | null
+}
+
+/** The files one tab delivered. */
+export interface MediaGroup {
+  tabId: number
+  title: string
+  items: MediaItem[]
+}
+
+export type MediaAction =
+  | { type: 'download' | 'copy'; id: number }
+  | { type: 'rename'; id: number; name: string }
+  | { type: 'download-all' | 'clear' }
+
 /** `toggle` is the star: it adds or removes the bookmark of the shown page. */
 export type BookmarkAction = { type: 'toggle' } | { type: 'remove'; url: string }
 
@@ -316,6 +342,14 @@ export interface BritaApi {
   clearDownloads(): void
   /** Opens Windows Explorer with the saved song selected. False if the file is gone. */
   showDownload(id: number): Promise<boolean>
+  /** The media files found in the Browser page, grouped by tab. Later changes arrive through onMedia. */
+  mediaList(): Promise<MediaGroup[]>
+  onMedia(listener: (groups: MediaGroup[]) => void): () => void
+  /** Saves, renames or copies a found file, saves all of them, or empties the list. */
+  mediaAction(action: MediaAction): void
+  /** Opens the floating download menu with its right top corner at this place in the window, or closes it. */
+  toggleMediaMenu(anchor: { right: number; top: number }): void
+  closeMediaMenu(): void
   browserState(): Promise<BrowserState>
   onBrowser(listener: (state: BrowserState) => void): () => void
   /** Tells the tray menu, the taskbar and the mini player whether music plays and which song is loaded. */

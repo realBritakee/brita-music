@@ -32,6 +32,9 @@ let chosen = music
 if (!again && !secondCopy) fs.rmSync(base, { recursive: true, force: true })
 fs.mkdirSync(base, { recursive: true })
 app.setPath('userData', path.join(base, 'userData'))
+// Found videos are saved into the Windows Videos folder; the check points that at its own folder.
+fs.mkdirSync(path.join(base, 'Videos'), { recursive: true })
+app.setPath('videos', path.join(base, 'Videos'))
 
 // Step 15: the check cannot click a real tray icon, so it watches the icons the app makes (and the menu each one gets).
 const trays = []
@@ -979,7 +982,28 @@ function startHelperSite() {
   return site
 }
 
-async function checkDownloader(page) {
+// The downloader rows now live in the floating download menu, a view of its own over the Browser page.
+const menuView = () => window0.contentView.children.find((child) => child.webContents !== undefined && !child.webContents.isDestroyed() && child.webContents.getURL().includes('media.html'))
+
+/** The download menu's page; opens the menu first when it is closed. */
+async function openMediaMenu(page) {
+  if (menuView() === undefined) await page(`document.querySelector('.media-button').click()`)
+  await until(() => menuView() !== undefined && !menuView().webContents.isLoading(), 5000)
+  const contents = menuView().webContents
+  await until(() => contents.executeJavaScript(`document.querySelector('.media') !== null`), 5000)
+  return contents
+}
+
+/** Runs expressions about the downloader rows in the menu and everything else in the main window. */
+function withMenu(page) {
+  return async (expression) => {
+    if (!expression.includes('dl-')) return page(expression)
+    return (await openMediaMenu(page)).executeJavaScript(expression)
+  }
+}
+
+async function checkDownloader(mainPage) {
+  const page = withMenu(mainPage)
   const site = helperSite
   try {
     await page(`${browserLink}.click()`)
@@ -1022,7 +1046,8 @@ const songTitle = 'Fake Tune ÄÖ 日本'
 
 const loggedStarts = () => (fs.existsSync(songLog) ? fs.readFileSync(songLog, 'utf8').split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line)) : [])
 
-async function checkSongDownload(page) {
+async function checkSongDownload(mainPage) {
+  const page = withMenu(mainPage)
   const downloads = path.join(fs.realpathSync.native(music), 'Downloads')
   const tempFolder = path.join(base, 'userData', 'downloader', 'tmp')
   const reload = () => page(`window.brita.moveBrowser('reload')`)
@@ -1104,7 +1129,8 @@ const entryInfos = `[...document.querySelectorAll('.transfer-info')].map((item) 
 const totalLine = `(document.querySelector('.transfer-total')?.textContent ?? '')`
 const cancelEntry = (index) => `document.querySelectorAll('.transfer')[${index}].querySelector('.transfer-cancel').click()`
 
-async function checkDownloadsPage(page) {
+async function checkDownloadsPage(mainPage) {
+  const page = withMenu(mainPage)
   const downloads = path.join(fs.realpathSync.native(music), 'Downloads')
   const tempFolder = path.join(base, 'userData', 'downloader', 'tmp')
   const videos = ['bbbbbbbbbb1', 'bbbbbbbbbb2', 'bbbbbbbbbb3', 'bbbbbbbbbb4']
@@ -1173,7 +1199,136 @@ async function checkDownloadsPage(page) {
   }
 }
 
-async function checkDownloaderAfterRestart(page) {
+// Download menu: a local site with two "episodes", each a video file, a tiny ad file and a preview picture.
+const MEDIA_PORT = 49995
+const videosFolder = path.join(base, 'Videos', 'Brita Music')
+
+async function startMediaSite() {
+  const referers = []
+  const film = Buffer.alloc(900 * 1024, 1)
+  const picture = makePng()
+  const server = http.createServer((request, response) => {
+    const route = request.url.split('?')[0]
+    if (route.endsWith('.mp4')) {
+      referers.push(request.headers.referer ?? '')
+      const body = route === '/ad.mp4' ? film.subarray(0, 2000) : film.subarray(0, film.length - (route === '/ep2.mp4' ? 1024 : 0))
+      response.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': body.length, 'Cache-Control': 'no-store' })
+      response.end(body)
+      return
+    }
+    if (route === '/thumb.png') {
+      response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': picture.length })
+      response.end(picture)
+      return
+    }
+    const episode = /^\/ep(\d)$/.exec(route)?.[1]
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    response.end(episode === undefined
+      ? '<title>Nothing here</title><p>no media</p>'
+      : `<title>Episode ${episode}</title><meta property="og:image" content="/thumb.png"><body><video src="/ep${episode}.mp4" preload="auto"></video><video src="/ad.mp4" preload="auto"></video></body>`)
+  })
+  await new Promise((resolve) => server.listen(MEDIA_PORT, '127.0.0.1', resolve))
+  return { server, referers, root: `http://127.0.0.1:${MEDIA_PORT}`, size: film.length }
+}
+
+const mediaCount = `(document.querySelector('.media-count')?.textContent ?? '')`
+
+async function checkMediaMenu(page, window) {
+  const site = await startMediaSite()
+  const { clipboard } = require('electron')
+  const copiedBefore = await clipboard.readText()
+  const filesNow = () => (fs.existsSync(videosFolder) ? fs.readdirSync(videosFolder).sort() : [])
+  const openTab = async (route) => {
+    const before = tabViews(window).length
+    await page(`document.querySelector('.tab-new').click()`)
+    await until(() => tabViews(window).length > before, 3000)
+    const contents = tabViews(window).at(-1).webContents
+    await sleep(500)
+    await until(() => !contents.isLoading(), 5000)
+    await contents.loadURL(`${site.root}${route}`)
+    return contents
+  }
+  try {
+    await page(`window.brita.clearDownloads()`)
+    await page(`window.brita.mediaAction({ type: 'clear' })`)
+    await page(`${browserLink}.click()`)
+    await waitFor(page, `document.querySelector('.media-button') !== null`, 3000)
+    report(menuView() === undefined, 'the download menu is closed at first')
+    report(await waitFor(page, `${mediaCount} === ''`, 3000), 'with nothing found the button shows no number', await page(mediaCount))
+
+    await openTab('/ep1')
+    const second = await openTab('/ep2')
+    report(await waitFor(page, `${mediaCount} === '2'`, 8000), 'the videos of two tabs are found, the tiny ad file is not counted', await page(mediaCount))
+
+    const menu = await openMediaMenu(page)
+    const area = menuView().getBounds()
+    const [width] = window.getContentSize()
+    report(area.x > width / 3 && area.x + area.width <= width && window.contentView.children.at(-1) === menuView(), 'the menu floats at the right, above the web page', JSON.stringify(area))
+    const inMenu = (expression) => menu.executeJavaScript(expression)
+    const names = `[...document.querySelectorAll('.media-name')].map((item) => item.textContent).join('|')`
+    const heads = `[...document.querySelectorAll('.media-group h2')].map((item) => item.textContent).join('|')`
+    const infos = `[...document.querySelectorAll('.media-info')].map((item) => item.textContent).join('|')`
+    report((await inMenu(heads)) === 'Episode 1|Episode 2', 'the files are grouped by tab', await inMenu(heads))
+    report((await inMenu(names)) === 'Episode 1.mp4|Episode 2.mp4', 'each is named after its page', await inMenu(names))
+    report((await inMenu(infos)) === 'MP4 · 900 KB|MP4 · 899 KB', 'with type and size', await inMenu(infos))
+    report(await until(() => inMenu(`document.querySelectorAll('.media-thumb img').length === 2`), 5000), 'and the picture of the page')
+
+    await second.loadURL(`${site.root}/other`)
+    await sleep(500)
+    report((await inMenu(names)) === 'Episode 1.mp4|Episode 2.mp4', 'a tab going to another page keeps its found file')
+
+    await inMenu(`document.querySelector('.media-pencil').click()`)
+    await until(() => inMenu(`document.querySelector('.media-rename input') !== null`), 3000)
+    await inMenu(`(() => { const input = document.querySelector('.media-rename input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'My film'); input.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await sleep(100)
+    await inMenu(`document.querySelector('.media-rename').requestSubmit()`)
+    report(await until(async () => (await inMenu(names)) === 'My film.mp4|Episode 2.mp4', 3000), 'the pencil renames a file', await inMenu(names))
+
+    await inMenu(`document.querySelector('.media-copy').click()`)
+    report(await until(async () => (await clipboard.readText()) === `${site.root}/ep1.mp4`, 3000), '"Copy URL" copies the address of the file')
+    report(filesNow().length === 0, 'nothing is saved before a click on Download')
+
+    site.referers.length = 0
+    await inMenu(`document.querySelector('.media-all').click()`)
+    report(await until(() => filesNow().join('|') === 'Episode 2.mp4|My film.mp4', 10000), '"Download all" saves both into Videos\\Brita Music with their names', filesNow().join(', '))
+    report(fs.statSync(path.join(videosFolder, 'My film.mp4')).size === site.size, 'the file is whole')
+    report(site.referers.length === 2 && site.referers.every((referer) => referer === `${site.root}/`), 'the site is told which page asked', site.referers.join(' '))
+    report(await until(async () => (await inMenu(infos)).split('|').every((text) => text.endsWith('Saved')), 5000), 'the menu says they are saved', await inMenu(infos))
+    report((await page(`window.brita.downloadsList().then((items) => items.map((item) => item.name + ' ' + item.status).sort().join(', '))`)) === 'Episode 2.mp4 done, My film.mp4 done', 'both are on the Downloads page')
+
+    await inMenu(`document.querySelector('.media-save').click()`)
+    report(await until(async () => (await inMenu(infos)).startsWith('MP4 · 900 KB · Already saved'), 5000), 'saving one again says it is already there', await inMenu(infos))
+    report(filesNow().length === 2, 'and writes nothing more')
+
+    await page(`document.querySelector('.browse-address').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`)
+    report(await until(() => menuView() === undefined, 3000), 'a click elsewhere closes the menu')
+    await openMediaMenu(page)
+    const shownTab = tabViews(window).find((view) => view !== menuView() && view.getVisible()).webContents
+    shownTab.sendInputEvent({ type: 'mouseDown', x: 5, y: 5, button: 'left', clickCount: 1 })
+    shownTab.sendInputEvent({ type: 'mouseUp', x: 5, y: 5, button: 'left', clickCount: 1 })
+    report(await until(() => menuView() === undefined, 3000), 'a click into the web page closes it too')
+    await openMediaMenu(page)
+    menuView().webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+    report(await until(() => menuView() === undefined, 3000), 'Escape closes it too')
+    await page(`[...document.querySelectorAll('.tab-close')].at(-1).click()`)
+    const again = await openMediaMenu(page)
+    report((await again.executeJavaScript(names)) === 'My film.mp4|Episode 2.mp4', 'closing a tab keeps its found file in the list')
+    await again.executeJavaScript(`document.querySelector('.media-clear').click()`)
+    report(await until(() => again.executeJavaScript(`document.querySelectorAll('.media-item').length === 0 && document.querySelector('.media-empty') !== null`), 3000), '"Clear list" empties the menu')
+    report(await waitFor(page, `${mediaCount} === ''`, 3000), 'and the number on the button')
+    await page(clickNav('All songs'))
+    report(await until(() => menuView() === undefined, 3000), 'leaving the Browser page closes the menu')
+  } finally {
+    await clipboard.writeText(copiedBefore)
+    await page(`window.brita.clearDownloads()`)
+    await page(clickNav('All songs'))
+    site.server.closeAllConnections()
+    site.server.close()
+  }
+}
+
+async function checkDownloaderAfterRestart(mainPage) {
+  const page = withMenu(mainPage)
   const site = helperSite
   try {
     await page(`${browserLink}.click()`)
@@ -3217,6 +3372,7 @@ async function firstStart(page) {
   await guard('download this song', () => checkSongDownload(page))
   await guard('the downloads page', () => checkDownloadsPage(page))
   await guard('bookmarks, pins and history', () => checkSavedPages(page, window0))
+  await guard('download menu', () => checkMediaMenu(page, window0))
   await guard('thumbnail buttons', () => checkThumbar(page, window0))
   await guard('mini player', () => checkMiniPlayer(page, window0))
   await guard('tray', () => checkTray(page, window0))

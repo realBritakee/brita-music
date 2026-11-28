@@ -71,6 +71,7 @@ async function rig(): Promise<Rig> {
     report: (state) => states.push(state),
     reportList: (items) => lists.push(items),
     saved: () => { saved.count += 1 },
+    startFile: () => ({ ended: Promise.resolve(null), stop: () => undefined }),
   }
   return { music, downloads: path.join(music, 'Downloads'), deps, states, lists, starts, saved, script, over }
 }
