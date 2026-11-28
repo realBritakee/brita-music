@@ -72,7 +72,20 @@ class WatchedWindow extends electron.BrowserWindow {
 // Electron's own module cannot be changed, so the app is handed a copy of it whose Tray and BrowserWindow are the watched ones.
 const Module = require('node:module')
 const loadModule = Module._load
-const watched = { Tray: WatchedTray, BrowserWindow: WatchedWindow }
+// Step 28: a native right-click menu would stay open and block the check, so it is only noted, with its entries.
+const popups = []
+const WatchedMenu = new Proxy(electron.Menu, {
+  get(target, name) {
+    if (name !== 'buildFromTemplate') return Reflect.get(target, name)
+    return (template) => {
+      const menu = target.buildFromTemplate(template)
+      menu.popup = () => popups.push(menu)
+      return menu
+    }
+  },
+})
+
+const watched = { Tray: WatchedTray, BrowserWindow: WatchedWindow, Menu: WatchedMenu }
 const watchedElectron = new Proxy(electron, { get: (target, name) => (name in watched ? watched[name] : target[name]) })
 Module._load = function (request, ...rest) {
   const loaded = loadModule.call(this, request, ...rest)
@@ -463,7 +476,7 @@ function silentWav() {
   return Buffer.concat([header, Buffer.alloc(samples, 128)])
 }
 
-async function startTestSite() {
+async function startTestSite(port = 0) {
   const seen = []
   const clip = silentWav()
   const server = http.createServer((request, response) => {
@@ -478,7 +491,7 @@ async function startTestSite() {
       <a id="blocked" href="file:///C:/Windows/win.ini">a file on the PC</a>
       <video id="v" src="/clip.wav" loop></video></body>`)
   })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
   return { server, seen, port: server.address().port }
 }
 
@@ -647,6 +660,154 @@ async function checkDownloadPage(page, window) {
     report(await until(() => view.getVisible(), 3000), 'the browser view comes back with the page')
     report(contents.getURL() === `${root}/` && window.contentView.children.filter((child) => child.webContents !== undefined).length === 1, 'it is the same view on the same page, not a new one', contents.getURL())
   } finally {
+    await page(clickNav('All songs'))
+    site.server.close()
+  }
+}
+
+// Step 28: bookmarks, pinned tabs, history and the start page. The test site keeps one port, so that the saved
+// addresses still work after the restart.
+const PAGES_PORT = 49996
+const browserFile = path.join(base, 'userData', 'browser.json')
+const visitsFile = path.join(base, 'userData', 'visits.json')
+const savedBecomes = (file, test) => until(() => fs.existsSync(file) && test(JSON.parse(fs.readFileSync(file, 'utf8'))), 5000)
+
+const tabViews = (window) => window.contentView.children.filter((child) => child.webContents !== undefined)
+const addressIs = (url) => `document.querySelector('.browse-address').value === ${JSON.stringify(url)}`
+const tabTitles = `[...document.querySelectorAll('.tab-title')].map((tab) => tab.textContent)`
+const bookmarkTitles = `[...document.querySelectorAll('.bm-open')].map((item) => item.textContent)`
+const historyUrls = `[...document.querySelectorAll('.history-url')].map((item) => item.textContent)`
+const rightClick = (selector) => `document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`
+
+/** Right-clicks a tab and returns the entries of the menu the app made, or null. */
+async function tabMenu(page, selector) {
+  popups.length = 0
+  await page(rightClick(selector))
+  return (await until(() => popups.length === 1, 3000)) ? popups[0].items : null
+}
+
+async function setStartPage(page, text) {
+  await page(`(() => { const input = document.getElementById('setting-home-page'); input.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(text)}); input.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+  await sleep(100)
+  await page(`document.getElementById('setting-home-page').form.requestSubmit()`)
+}
+
+async function checkSavedPages(page, window) {
+  const site = await startTestSite(PAGES_PORT)
+  const root = `http://127.0.0.1:${PAGES_PORT}`
+  try {
+    await page(`${browserLink}.click()`)
+    await until(() => tabViews(window).length > 0, 5000)
+    // Start with one tab, whatever the checks before left open.
+    while ((await page(`document.querySelectorAll('.tab').length`)) > 1) {
+      await page(`[...document.querySelectorAll('.tab-close')].at(-1).click()`)
+      await sleep(300)
+    }
+    const first = tabViews(window)[0].webContents
+    await sleep(500)
+    await until(() => !first.isLoading(), 5000)
+    await first.loadURL(`${root}/`)
+    await waitFor(page, `${addressIs(`${root}/`)} && document.querySelector('.tab.on .tab-title').textContent === 'Test site /'`, 5000)
+    report(await page(`document.querySelector('.bm-bar') === null`), 'there is no bookmark bar while there are no bookmarks')
+    const areaBefore = tabViews(window)[0].getBounds()
+
+    await page(press('Bookmark this page'))
+    report(await waitFor(page, `JSON.stringify(${bookmarkTitles}) === '["Test site /"]'`, 3000), 'the star adds the page to the bookmark bar', String(await page(bookmarkTitles)))
+    report(await waitFor(page, `${button('Remove bookmark')}?.getAttribute('aria-pressed') === 'true'`, 3000), 'the star is lit for a bookmarked page')
+    report(await until(() => tabViews(window)[0].getBounds().y > areaBefore.y, 3000), 'the web page makes room for the bar')
+    report(await savedBecomes(browserFile, (data) => data.bookmarks.length === 1 && data.bookmarks[0].url === `${root}/`), 'the bookmark is saved')
+
+    await first.loadURL(`${root}/two`)
+    report(await waitFor(page, `${button('Bookmark this page')}?.getAttribute('aria-pressed') === 'false' && ${addressIs(`${root}/two`)}`, 5000), 'the star is not lit on another page')
+    await waitFor(page, `document.querySelector('.tab.on .tab-title').textContent === 'Test site /two'`, 5000)
+    await page(press('Bookmark this page'))
+    await waitFor(page, `document.querySelectorAll('.bm').length === 2`, 3000)
+    await page(`document.querySelector('.bm-open').click()`)
+    report(await waitFor(page, addressIs(`${root}/`), 5000), 'a click on a bookmark opens its page')
+    await page(press('Remove bookmark Test site /two'))
+    report(await waitFor(page, `document.querySelectorAll('.bm').length === 1`, 3000), 'the cross on a bookmark removes it')
+
+    // A second tab gets pinned and moves to the far left.
+    await page(`document.querySelector('.tab-new').click()`)
+    await until(() => tabViews(window).length === 2, 3000)
+    const second = tabViews(window)[1].webContents
+    await sleep(500)
+    await until(() => !second.isLoading(), 5000)
+    await second.loadURL(`${root}/two`)
+    await waitFor(page, `document.querySelector('.tab.on .tab-title').textContent === 'Test site /two'`, 5000)
+    let items = await tabMenu(page, '.tab.on')
+    report(items?.map((item) => item.label).join(', ') === 'Pin tab, Close tab', 'a right-click on a tab offers "Pin tab" and "Close tab"', items?.map((item) => item.label).join(', '))
+    items?.[0].click()
+    report(await waitFor(page, `document.querySelector('.tab').classList.contains('pinned')`, 3000), 'the pinned tab moves to the far left')
+    report(await page(`JSON.stringify(${tabTitles}) === '["Test site /two","Test site /"]' && document.querySelector('.tab.pinned .tab-close') === null`), 'it is marked as pinned and has no close button', String(await page(tabTitles)))
+    report(await savedBecomes(browserFile, (data) => data.pinned.length === 1 && data.pinned[0].url === `${root}/two`), 'the pinned tab is saved')
+    second.sendInputEvent({ type: 'keyDown', keyCode: 'W', modifiers: ['control'] })
+    await sleep(800)
+    report((await page(`document.querySelectorAll('.tab').length`)) === 2, 'Ctrl+W does not close a pinned tab')
+    items = await tabMenu(page, '.tab.pinned')
+    report(items?.[0].label === 'Unpin tab' && items[1].enabled === false, 'its menu offers "Unpin tab", and "Close tab" is off')
+
+    await page(press('History'))
+    report(await waitFor(page, `document.querySelector('.history') !== null && document.querySelector('.browse-box') === null`, 3000), 'the History button shows the list in place of the web page')
+    report(await until(() => tabViews(window).every((view) => !view.getVisible()), 3000), 'the browser views are hidden behind it')
+    await waitFor(page, `document.querySelectorAll('.history-item').length >= 2`, 3000)
+    const urls = await page(historyUrls)
+    report(urls[0] === `${root}/two` && urls.includes(`${root}/`) && new Set(urls).size === urls.length, 'the history lists visited pages, newest first, each once', urls.slice(0, 4).join(' '))
+    report(await page(`document.querySelector('.history-title').textContent === 'Test site /two'`), 'with their titles')
+    await page(`[...document.querySelectorAll('.history-item')].find((item) => item.querySelector('.history-url').textContent === ${JSON.stringify(`${root}/`)}).click()`)
+    report(await waitFor(page, `document.querySelector('.history') === null && ${addressIs(`${root}/`)}`, 5000), 'a click on an entry opens the page and closes the list')
+    report(await until(() => tabViews(window).filter((view) => view.getVisible()).length === 1, 3000), 'the web page is back')
+
+    await openSettings(page)
+    await setStartPage(page, 'two words')
+    report(await waitFor(page, `${formError} === 'That is not a web address.'`, 3000), 'words are refused as a start page', await page(formError))
+    await setStartPage(page, `${root}/start`)
+    report(await waitForSavedSettings({ homePage: `${root}/start` }) && (await page(formError)) === '', 'a web address is saved as the start page')
+    await closeSettings(page)
+    await page(`${browserLink}.click()`)
+    await waitFor(page, `document.querySelector('.tab-new') !== null`, 3000)
+    await page(`document.querySelector('.tab-new').click()`)
+    report(await waitFor(page, addressIs(`${root}/start`), 5000), 'a new tab opens the chosen start page')
+  } finally {
+    await closeSettings(page)
+    await page(clickNav('All songs'))
+    site.server.close()
+  }
+}
+
+async function checkSavedPagesAfterRestart(page, window) {
+  const site = await startTestSite(PAGES_PORT)
+  const root = `http://127.0.0.1:${PAGES_PORT}`
+  try {
+    await page(`${browserLink}.click()`)
+    report(await waitFor(page, addressIs(`${root}/start`), 5000), 'after a restart the chosen start page opens')
+    report(await waitFor(page, `document.querySelectorAll('.tab').length === 2 && document.querySelector('.tab').classList.contains('pinned') && document.querySelector('.tab-title').textContent === 'Test site /two'`, 3000), 'the pinned tab is back at the far left', String(await page(tabTitles)))
+    report(tabViews(window)[0].webContents.getURL() === '' && !site.seen.some((line) => line.endsWith('/two')), 'its page is not loaded before it is clicked')
+    report(await page(`JSON.stringify(${bookmarkTitles}) === '["Test site /"]'`), 'the bookmark is back in the bar', String(await page(bookmarkTitles)))
+    await page(`document.querySelector('.tab-title').click()`)
+    report(await waitFor(page, addressIs(`${root}/two`), 5000), 'clicking it opens the address it was pinned with')
+
+    await page(press('History'))
+    report(await waitFor(page, `${historyUrls}.includes(${JSON.stringify(`${root}/`)})`, 3000), 'the history is still there')
+    await page(`document.querySelector('.history-clear').click()`)
+    report(await waitFor(page, `document.querySelectorAll('.history-item').length === 0 && document.querySelector('.history-empty') !== null`, 3000), '"Clear history" empties the list')
+    report(await savedBecomes(visitsFile, (data) => data.visits.length === 0), 'and the saved history')
+    await page(press('History'))
+    await waitFor(page, `document.querySelector('.browse-box') !== null`, 3000)
+
+    // Leave one ordinary tab, no bookmark and the standard start page for the checks that follow.
+    const items = await tabMenu(page, '.tab.pinned')
+    items?.[0].click()
+    report(await waitFor(page, `document.querySelector('.tab.pinned') === null`, 3000), '"Unpin tab" makes it an ordinary tab')
+    await page(`document.querySelector('.tab-close').click()`)
+    await page(press('Remove bookmark Test site /'))
+    report(await savedBecomes(browserFile, (data) => data.pinned.length === 0 && data.bookmarks.length === 0), 'unpinning and removing are saved')
+    await openSettings(page)
+    await setStartPage(page, '')
+    report(await waitForSavedSettings({ homePage: '' }), 'an empty field goes back to the standard start page')
+    await closeSettings(page)
+  } finally {
+    await closeSettings(page)
     await page(clickNav('All songs'))
     site.server.close()
   }
@@ -2411,7 +2572,7 @@ async function checkSettingsPage(page, window) {
     return {
       title: document.querySelector('.settings h1')?.textContent,
       selects: document.querySelectorAll('.settings select').length,
-      above: ['setting-start', 'setting-restart', 'setting-shuffle', 'setting-repeat', 'setting-close', 'setting-adblock'].every(above),
+      above: ['setting-start', 'setting-restart', 'setting-shuffle', 'setting-repeat', 'setting-close', 'setting-adblock', 'setting-home-page'].every(above),
       gearOn: [...document.querySelectorAll('.s-link')].find((item) => item.textContent === 'Settings')?.classList.contains('on') === true,
       listsOn: document.querySelectorAll('.s-item.on').length,
       dataPath: document.querySelector('.data-path')?.textContent ?? '',
@@ -3055,6 +3216,7 @@ async function firstStart(page) {
   await guard('downloader', () => checkDownloader(page))
   await guard('download this song', () => checkSongDownload(page))
   await guard('the downloads page', () => checkDownloadsPage(page))
+  await guard('bookmarks, pins and history', () => checkSavedPages(page, window0))
   await guard('thumbnail buttons', () => checkThumbar(page, window0))
   await guard('mini player', () => checkMiniPlayer(page, window0))
   await guard('tray', () => checkTray(page, window0))
@@ -3092,6 +3254,7 @@ async function run(window, started) {
     await guard('window position', () => checkWindowRestored())
     await guard('remembered history', () => checkRememberedHistory(page))
     await guard('downloader after restart', () => checkDownloaderAfterRestart(page))
+    await guard('bookmarks, pins and history after restart', () => checkSavedPagesAfterRestart(page, window))
     await guard('ad blocking after restart', () => checkAdblockAfterRestart(page, window))
     await guard('thumbnail buttons after restart', () => checkThumbarAfterRestart())
     await guard('mini player after restart', () => checkMiniAfterRestart(page, window))

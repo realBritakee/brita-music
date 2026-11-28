@@ -1,7 +1,9 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { DEFAULT_DOWNLOADS_AT_ONCE, DEFAULT_RESTART_AFTER, DOWNLOADS_AT_ONCE_CHOICES, RESTART_CHOICES } from '../shared/choices.ts'
-import type { Library, Play, Settings } from '../shared/types.ts'
+import { startPageFrom } from '../shared/address.ts'
+import type { Library, Play, SavedPage, Settings, Visit } from '../shared/types.ts'
+import { MAX_BOOKMARKS, MAX_PINNED, sanitizePages, sanitizeVisits } from './savedPagesModel.ts'
 
 /** What was true about a file when its details were read. A changed stamp means: read again. */
 export interface Stamp {
@@ -117,6 +119,30 @@ export function saveHistory(file: string, plays: Play[]): Promise<void> {
   return writeJson(file, { plays })
 }
 
+/** The bookmarks and pinned tabs of the Browser page. */
+export interface BrowserPages {
+  bookmarks: SavedPage[]
+  pinned: SavedPage[]
+}
+
+export async function loadBrowserPages(file: string): Promise<BrowserPages> {
+  const data = (await readJson(file)) as Record<string, unknown> | null
+  return { bookmarks: sanitizePages(data?.bookmarks, MAX_BOOKMARKS), pinned: sanitizePages(data?.pinned, MAX_PINNED) }
+}
+
+export function saveBrowserPages(file: string, pages: BrowserPages): Promise<void> {
+  return writeJson(file, pages)
+}
+
+export async function loadVisits(file: string): Promise<Visit[]> {
+  const data = (await readJson(file)) as Record<string, unknown> | null
+  return sanitizeVisits(data?.visits)
+}
+
+export function saveVisits(file: string, visits: Visit[]): Promise<void> {
+  return writeJson(file, { visits })
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   volume: 1,
   muted: false,
@@ -131,6 +157,7 @@ export const DEFAULT_SETTINGS: Settings = {
   closeToTray: false,
   adBlock: true,
   downloadsAtOnce: DEFAULT_DOWNLOADS_AT_ONCE,
+  homePage: '',
 }
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -160,6 +187,7 @@ export function sanitizeSettings(data: unknown): Settings {
     // On unless it was switched off, so a file from an older version gets it too.
     adBlock: raw.adBlock !== false,
     downloadsAtOnce: DOWNLOADS_AT_ONCE_CHOICES.find((count) => count === raw.downloadsAtOnce) ?? DEFAULT_DOWNLOADS_AT_ONCE,
+    homePage: (typeof raw.homePage === 'string' ? startPageFrom(raw.homePage) : null) ?? '',
   }
 }
 

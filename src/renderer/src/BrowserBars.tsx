@@ -1,0 +1,101 @@
+// The rows around the browser view: tabs, bookmarks and the history list.
+import { Pin, Plus, Trash2, X } from 'lucide-react'
+import { useEffect, useState, type MouseEvent } from 'react'
+import type { BrowserState, SavedPage, Visit } from '../../shared/types'
+
+/**
+ * The open tabs and a button for a new one. Pinned tabs are small, come first and have no close button.
+ * A right-click opens the menu with "Pin tab" or "Unpin tab".
+ */
+export function TabBar({ state, onPick }: { state: BrowserState; onPick(): void }) {
+  const menu = (id: number) => (event: MouseEvent) => {
+    event.preventDefault()
+    window.brita.tabBrowser({ type: 'menu', id })
+  }
+  return (
+    <div className="tab-bar">
+      {state.tabs.map((tab) => (
+        <div key={tab.id} className={`tab${tab.pinned ? ' pinned' : ''}${tab.id === state.activeTab ? ' on' : ''}`} onContextMenu={menu(tab.id)}>
+          <button
+            type="button"
+            className="tab-title"
+            aria-current={tab.id === state.activeTab ? 'page' : undefined}
+            title={`${tab.title} (right-click to ${tab.pinned ? 'unpin' : 'pin'})`}
+            onClick={() => { onPick(); window.brita.tabBrowser({ type: 'select', id: tab.id }) }}
+          >
+            {tab.pinned && <Pin className="i tab-pin" aria-hidden />}
+            {tab.title}
+          </button>
+          {!tab.pinned && (
+            <button type="button" className="tab-close" aria-label={`Close tab ${tab.title}`} title="Close tab (Ctrl+W)" onClick={() => window.brita.tabBrowser({ type: 'close', id: tab.id })}>
+              <X className="i" aria-hidden />
+            </button>
+          )}
+        </div>
+      ))}
+      <button type="button" className="tab-new" aria-label="New tab" title="New tab (Ctrl+T)" onClick={() => { onPick(); window.brita.tabBrowser({ type: 'new' }) }}>
+        <Plus className="i" aria-hidden />
+      </button>
+    </div>
+  )
+}
+
+/** The bookmarks under the address bar. It is not there while there are none. */
+export function BookmarkBar({ bookmarks, onOpen }: { bookmarks: SavedPage[]; onOpen(url: string): void }) {
+  if (bookmarks.length === 0) return null
+  return (
+    <div className="bm-bar" role="group" aria-label="Bookmarks">
+      {bookmarks.map((page) => (
+        <div key={page.url} className="bm">
+          <button type="button" className="bm-open" title={`${page.title}\n${page.url}`} onClick={() => onOpen(page.url)}>
+            {page.title}
+          </button>
+          <button type="button" className="bm-remove" aria-label={`Remove bookmark ${page.title}`} title="Remove bookmark" onClick={() => window.brita.bookmarkBrowser({ type: 'remove', url: page.url })}>
+            <X className="i" aria-hidden />
+          </button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+const visitedAt = (at: number): string => new Date(at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+
+/** The visited pages, newest first. It takes the place of the web page while it is open. */
+export function HistoryList({ onOpen }: { onOpen(url: string): void }) {
+  const [visits, setVisits] = useState<Visit[] | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    window.brita.browserHistory().then((list) => { if (alive) setVisits(list) }).catch((error: unknown) => console.error('Could not read the history', error))
+    return () => { alive = false }
+  }, [])
+
+  const clear = () => {
+    window.brita.clearBrowserHistory().then(() => setVisits([])).catch((error: unknown) => console.error('Could not clear the history', error))
+  }
+
+  return (
+    <div className="history" role="region" aria-label="History">
+      <div className="history-head">
+        <h2>History</h2>
+        <button type="button" className="btn btn-secondary btn-small history-clear" disabled={visits === null || visits.length === 0} onClick={clear}>
+          <Trash2 className="i" aria-hidden />
+          Clear history
+        </button>
+      </div>
+      {visits?.length === 0 && <p className="muted history-empty">No pages visited yet.</p>}
+      <ul className="history-list">
+        {visits?.map((visit) => (
+          <li key={visit.url}>
+            <button type="button" className="history-item" onClick={() => onOpen(visit.url)}>
+              <span className="history-title">{visit.title}</span>
+              <span className="history-url">{visit.url}</span>
+              <span className="history-time">{visitedAt(visit.at)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}

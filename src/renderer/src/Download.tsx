@@ -1,10 +1,11 @@
-import { ArrowLeft, ArrowRight, Plus, RotateCw, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, History as HistoryIcon, RotateCw, Star } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { BrowserState, DownloaderState, SongDownloadState } from '../../shared/types'
+import { BookmarkBar, HistoryList, TabBar } from './BrowserBars'
 import { helperInstalled, helperStripShown } from './downloaderText'
 import { useMainState } from './useMainState'
 
-const NOT_STARTED: BrowserState = { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: [], activeTab: 0 }
+const NOT_STARTED: BrowserState = { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: [], activeTab: 0, bookmarks: [] }
 
 const HELPER_NOT_READ: DownloaderState = { kind: 'missing' }
 const SONG_NOT_READ: SongDownloadState = { kind: 'idle', canSave: false }
@@ -70,53 +71,12 @@ function HelperStrip({ helper }: { helper: DownloaderState }) {
   )
 }
 
-/** The open tabs, each with its own close button, and a button for a new one. */
-function TabBar({ state }: { state: BrowserState }) {
-  return (
-    <div className="tab-bar">
-      {state.tabs.map((tab) => (
-        <div key={tab.id} className={`tab${tab.id === state.activeTab ? ' on' : ''}`}>
-          <button type="button" className="tab-title" aria-current={tab.id === state.activeTab ? 'page' : undefined} title={tab.title} onClick={() => window.brita.tabBrowser({ type: 'select', id: tab.id })}>
-            {tab.title}
-          </button>
-          <button type="button" className="tab-close" aria-label={`Close tab ${tab.title}`} title="Close tab (Ctrl+W)" onClick={() => window.brita.tabBrowser({ type: 'close', id: tab.id })}>
-            <X className="i" aria-hidden />
-          </button>
-        </div>
-      ))}
-      <button type="button" className="tab-new" aria-label="New tab" title="New tab (Ctrl+T)" onClick={() => window.brita.tabBrowser({ type: 'new' })}>
-        <Plus className="i" aria-hidden />
-      </button>
-    </div>
-  )
-}
-
 /**
- * The Browser page: a toolbar and an empty box. The real browser view (youtube.com) is a separate native view
- * that the main window lays over the box, so this page tells it where the box is and hides it when the page closes.
+ * The empty box the real browser view lies over. The view is a separate native view of the main window, so this
+ * tells it where the box is, and hides it when the box goes away (another page, or the history list).
  */
-export function DownloadPage() {
+function ViewBox() {
   const box = useRef<HTMLDivElement>(null)
-  const [state, setState] = useState<BrowserState>(NOT_STARTED)
-  // What the person is typing; null while the bar just shows the page the view is on.
-  const [typed, setTyped] = useState<string | null>(null)
-  const [refused, setRefused] = useState(false)
-  const helper = useMainState(HELPER_NOT_READ, readHelper, followHelper, 'the downloader state')
-
-  const open = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const text = typed ?? state.url
-    window.brita.goBrowser(text).then((ok) => {
-      setRefused(!ok)
-      if (ok) setTyped(null)
-    }).catch((error: unknown) => console.error('Could not open the address', error))
-  }
-
-  // A new page replaces what was typed: the bar shows the page the view is on.
-  useEffect(() => {
-    setTyped(null)
-    setRefused(false)
-  }, [state.url])
 
   useEffect(() => {
     const element = box.current
@@ -136,6 +96,52 @@ export function DownloadPage() {
     }
   }, [])
 
+  return <div className="browse-box" ref={box} />
+}
+
+/** The star beside the address: filled while the shown page is a bookmark. */
+function StarButton({ state }: { state: BrowserState }) {
+  const saved = state.bookmarks.some((page) => page.url === state.url)
+  const label = saved ? 'Remove bookmark' : 'Bookmark this page'
+  return (
+    <button type="button" className={`browse-btn star${saved ? ' on' : ''}`} aria-label={label} aria-pressed={saved} title={label} disabled={!/^https?:/.test(state.url)} onClick={() => window.brita.bookmarkBrowser({ type: 'toggle' })}>
+      <Star className="i" aria-hidden />
+    </button>
+  )
+}
+
+/** The Browser page: tabs, a toolbar, the bookmarks and, below them, the web page or the history. */
+export function DownloadPage() {
+  const [state, setState] = useState<BrowserState>(NOT_STARTED)
+  const [history, setHistory] = useState(false)
+  // What the person is typing; null while the bar just shows the page the view is on.
+  const [typed, setTyped] = useState<string | null>(null)
+  const [refused, setRefused] = useState(false)
+  const helper = useMainState(HELPER_NOT_READ, readHelper, followHelper, 'the downloader state')
+
+  const open = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const text = typed ?? state.url
+    window.brita.goBrowser(text).then((ok) => {
+      setRefused(!ok)
+      if (!ok) return
+      setTyped(null)
+      setHistory(false)
+    }).catch((error: unknown) => console.error('Could not open the address', error))
+  }
+
+  // A new page replaces what was typed: the bar shows the page the view is on.
+  useEffect(() => {
+    setTyped(null)
+    setRefused(false)
+  }, [state.url])
+
+  // A bookmark or a history entry opens in the shown tab, and the web page comes back.
+  const openSaved = (url: string) => {
+    setHistory(false)
+    window.brita.goBrowser(url).catch((error: unknown) => console.error('Could not open the page', error))
+  }
+
   useEffect(() => {
     let alive = true
     window.brita.browserState().then((now) => { if (alive) setState(now) }).catch((error: unknown) => console.error('Could not read the browser state', error))
@@ -148,7 +154,7 @@ export function DownloadPage() {
 
   return (
     <section className="browse" aria-label="Browser">
-      <TabBar state={state} />
+      <TabBar state={state} onPick={() => setHistory(false)} />
       <div className="browse-bar">
         <button type="button" className="browse-btn" aria-label="Back" title="Back" disabled={!state.canGoBack} onClick={() => window.brita.moveBrowser('back')}>
           <ArrowLeft className="i" aria-hidden />
@@ -173,11 +179,16 @@ export function DownloadPage() {
             onBlur={() => { setTyped(null); setRefused(false) }}
           />
         </form>
+        <StarButton state={state} />
+        <button type="button" className={`browse-btn${history ? ' on' : ''}`} aria-label="History" aria-pressed={history} title="History" onClick={() => setHistory(!history)}>
+          <HistoryIcon className="i" aria-hidden />
+        </button>
       </div>
+      <BookmarkBar bookmarks={state.bookmarks} onOpen={openSaved} />
       <HelperStrip helper={helper} />
       <SongStrip helper={helper} />
       {refused && <p className="message warn" role="alert">That is not a web address. Use one that starts with http or https, or just type a name.</p>}
-      <div className="browse-box" ref={box} />
+      {history ? <HistoryList onOpen={openSaved} /> : <ViewBox />}
     </section>
   )
 }

@@ -70,6 +70,8 @@ export interface Preferences {
   adBlock: boolean
   /** How many downloads may run at the same time. */
   downloadsAtOnce: number
+  /** The address a new tab of the Browser page opens, or '' for YouTube. */
+  homePage: string
 }
 
 /** What the player remembers between starts. */
@@ -134,10 +136,25 @@ export interface AdblockState {
   problem: string | null
 }
 
+/** A bookmark or a pinned tab of the Browser page. */
+export interface SavedPage {
+  url: string
+  title: string
+}
+
+/** One entry of the browser history; `at` is when it was visited last (milliseconds since 1970). */
+export interface Visit extends SavedPage {
+  at: number
+}
+
+/** `toggle` is the star: it adds or removes the bookmark of the shown page. */
+export type BookmarkAction = { type: 'toggle' } | { type: 'remove'; url: string }
+
 /** What the Browser page's view shows right now. `url` is empty before the view has started. */
 export interface BrowserState {
-  /** The open tabs, left to right. */
-  tabs: { id: number; title: string }[]
+  /** The open tabs, left to right; pinned ones come first. */
+  tabs: { id: number; title: string; pinned: boolean }[]
+  bookmarks: SavedPage[]
   activeTab: number
   url: string
   canGoBack: boolean
@@ -155,7 +172,8 @@ export interface BrowserBounds {
 
 export type BrowserMove = 'back' | 'forward' | 'reload'
 
-export type BrowserTabAction = { type: 'new' } | { type: 'select'; id: number } | { type: 'close'; id: number }
+/** `menu` opens the right-click menu of a tab (pin or unpin, close). */
+export type BrowserTabAction = { type: 'new' } | { type: 'select' | 'close' | 'pin' | 'unpin' | 'menu'; id: number }
 
 /** The video that plays in the Browser page, as the page reports it. */
 export interface VideoState {
@@ -266,8 +284,13 @@ export interface BritaApi {
   hideBrowser(): void
   /** Back, forward or reload in the browser view. */
   moveBrowser(move: BrowserMove): void
-  /** Opens, shows or closes a tab of the Browser page. */
+  /** Opens, shows, closes, pins or unpins a tab of the Browser page. */
   tabBrowser(action: BrowserTabAction): void
+  /** Adds or removes a bookmark. The new list arrives through onBrowser. */
+  bookmarkBrowser(action: BookmarkAction): void
+  /** The pages visited in the Browser page, newest first. */
+  browserHistory(): Promise<Visit[]>
+  clearBrowserHistory(): Promise<void>
   /** Opens the typed text in the browser view: a web address as it is, other words as a YouTube search. False if it cannot be opened. */
   goBrowser(text: string): Promise<boolean>
   /** Tells the video in the browser what to do (play or pause, seek, volume, next, previous). */

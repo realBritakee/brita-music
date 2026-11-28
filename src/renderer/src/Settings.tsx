@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Download, FolderMinus, FolderPlus, RefreshCw, RotateCw, Settings as SettingsIcon } from 'lucide-react'
+import { startPageFrom } from '../../shared/address'
 import { DOWNLOADS_AT_ONCE_CHOICES, RESTART_CHOICES } from '../../shared/choices'
 import type { AdblockState, RepeatAtStart, ShuffleAtStart } from '../../shared/types'
 import { folderLabels } from './queue'
@@ -174,6 +175,41 @@ function adblockText(state: AdblockState): string {
 
 const AT_ONCE_OPTIONS: Option[] = DOWNLOADS_AT_ONCE_CHOICES.map((count) => ({ value: String(count), label: String(count) }))
 
+/** The address a new tab opens. It is saved when the field is left or Enter is pressed; the label sits above it. */
+function StartPageField() {
+  const saved = useMusic((state) => state.prefs.homePage)
+  const setPreference = useMusic((state) => state.setPreference)
+  const [typed, setTyped] = useState<string | null>(null)
+  const [wrong, setWrong] = useState(false)
+
+  const save = () => {
+    if (typed === null) return
+    const address = startPageFrom(typed)
+    setWrong(address === null)
+    if (address === null) return
+    setPreference('homePage', address)
+    setTyped(null)
+  }
+
+  return (
+    <form className="field" onSubmit={(event) => { event.preventDefault(); save() }}>
+      <label htmlFor="setting-home-page">Start page</label>
+      <input
+        id="setting-home-page"
+        type="text"
+        value={typed ?? saved}
+        placeholder="youtube.com"
+        spellCheck={false}
+        aria-invalid={wrong ? 'true' : undefined}
+        onChange={(event) => { setTyped(event.target.value); setWrong(false) }}
+        onBlur={save}
+      />
+      {wrong && <p className="field-error" role="alert">That is not a web address.</p>}
+      <p className="field-hint">A new tab opens this page. Leave it empty for YouTube.</p>
+    </form>
+  )
+}
+
 function BrowserSettings() {
   const adBlock = useMusic((state) => state.prefs.adBlock)
   const atOnce = useMusic((state) => state.prefs.downloadsAtOnce)
@@ -189,6 +225,7 @@ function BrowserSettings() {
   return (
     <section className="panel" aria-labelledby="settings-browser">
       <h2 id="settings-browser">Browser</h2>
+      <StartPageField />
       <ChoiceField
         id="setting-adblock"
         label="Ads and trackers"

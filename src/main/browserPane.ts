@@ -1,9 +1,11 @@
-import { session, WebContentsView, type BrowserWindow, type Session } from 'electron'
+import { Menu, session, WebContentsView, type BrowserWindow, type Session } from 'electron'
 import { activeAfterClose, isAllowedAddress, MAX_TABS, neighbourTab, resolveTypedAddress, type Bounds } from './browserModel.ts'
-import type { BrowserState, BrowserTabAction } from '../shared/types.ts'
+import type { SavedPages } from './savedPages.ts'
+import { MAX_PINNED, pageTitle } from './savedPagesModel.ts'
+import type { BookmarkAction, BrowserState, BrowserTabAction, SavedPage } from '../shared/types.ts'
 
 export interface BrowserPane {
-  /** Shows the shown tab at this place in the window, and opens the first tab the first time. */
+  /** Shows the shown tab at this place in the window, and opens the first tabs the first time. */
   place(bounds: Bounds): void
   /** Hides the view. A playing video keeps playing; the player bar controls it. */
   hide(): void
@@ -12,9 +14,11 @@ export interface BrowserPane {
   reload(): void
   /** Opens a typed address (or searches YouTube for typed words) in the shown tab. False when the text cannot be opened. */
   go(text: string): boolean
-  /** Opens, shows or closes a tab. Closing the last one opens a fresh start page. */
+  /** Opens, shows, closes, pins or unpins a tab. Closing the last one opens a fresh start page; a pinned tab stays. */
   tab(action: BrowserTabAction): void
-  /** The shown tab's page and the list of tabs. */
+  /** Adds or removes a bookmark. */
+  bookmark(action: BookmarkAction): void
+  /** The shown tab's page, the list of tabs and the bookmarks. */
   state(): BrowserState
   isVisible(): boolean
   /** The page the player bar controls: the tab whose video or sound started last, else the shown tab. Null before the first show. */
@@ -22,7 +26,10 @@ export interface BrowserPane {
 }
 
 export interface BrowserPaneOptions {
-  home: string
+  /** The address a new tab opens. */
+  home(): string
+  /** Bookmarks, pinned tabs and history. */
+  pages: SavedPages
   onState(state: BrowserState): void
 }
 
@@ -31,6 +38,10 @@ interface Tab {
   view: WebContentsView
   title: string
   loading: boolean
+  /** The page this tab is pinned to, or null for an ordinary tab. */
+  pinned: SavedPage | null
+  /** The address still to be loaded: a pinned tab loads its page when it is shown the first time. */
+  pending: string | null
 }
 
 /** The browser's own session (the name is from the first version, which only showed YouTube). */
@@ -63,10 +74,11 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
 
   function state(): BrowserState {
     const tab = shown()
-    const list = tabs.map(({ id, title }) => ({ id, title }))
-    if (tab === undefined) return { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: list, activeTab: active }
+    const list = tabs.map(({ id, title, pinned }) => ({ id, title, pinned: pinned !== null }))
+    const shared = { tabs: list, activeTab: active, bookmarks: options.pages.bookmarks() }
+    if (tab === undefined) return { url: '', canGoBack: false, canGoForward: false, loading: false, ...shared }
     const history = tab.view.webContents.navigationHistory
-    return { url: tab.view.webContents.getURL(), canGoBack: history.canGoBack(), canGoForward: history.canGoForward(), loading: tab.loading, tabs: list, activeTab: active }
+    return { url: tab.view.webContents.getURL(), canGoBack: history.canGoBack(), canGoForward: history.canGoForward(), loading: tab.loading, ...shared }
   }
 
   function publish(): void {
@@ -86,7 +98,8 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     heard = tab.id
     // Two tabs never play together, like music and video.
     for (const other of tabs) {
-      if (other.id !== tab.id && !other.view.webContents.isDestroyed()) await other.view.webContents.executeJavaScript(PAUSE_ALL)
+      // A tab that never loaded has nothing to pause, and asking it would wait for ever.
+      if (other.id !== tab.id && other.pending === null && !other.view.webContents.isDestroyed()) await other.view.webContents.executeJavaScript(PAUSE_ALL)
     }
   }
 
@@ -108,16 +121,27 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     contents.on('will-redirect', (details) => guard(details, details.url))
     contents.on('did-start-loading', () => { tab.loading = true; publish() })
     contents.on('did-stop-loading', () => { tab.loading = false; publish() })
-    contents.on('did-navigate', publish)
-    contents.on('did-navigate-in-page', publish)
-    contents.on('page-title-updated', (_event, title) => { tab.title = title; publish() })
+    // The title of a new page is not known yet; page-title-updated brings it.
+    contents.on('did-navigate', (_event, url) => {
+      options.pages.visit(url, '')
+      publish()
+    })
+    contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (isMainFrame) options.pages.visit(url, contents.getTitle())
+      publish()
+    })
+    contents.on('page-title-updated', (_event, title) => {
+      tab.title = title
+      options.pages.retitle(contents.getURL(), title)
+      publish()
+    })
     contents.on('media-started-playing', () => {
       takeOver(tab).catch((error: unknown) => console.error('Could not hand the player bar to a tab', error))
     })
     contents.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown' || !input.control || input.alt) return
       const key = input.key.toLowerCase()
-      if (key === 't') openTab(options.home, true)
+      if (key === 't') openTab(options.home(), true)
       else if (key === 'w') closeTab(tab.id)
       else if (key === 'tab') selectTab(neighbourTab(tabs.map((t) => t.id), active, input.shift ? -1 : 1))
       else return
@@ -129,8 +153,8 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     contents.loadURL(url).catch((error: unknown) => console.error('Could not open a page in the browser', error))
   }
 
-  function openTab(url: string, show: boolean): void {
-    if (tabs.length >= MAX_TABS || window.isDestroyed()) return
+  /** A new view at the right end of the tab list; it loads nothing yet. */
+  function createTab(title: string, pinned: SavedPage | null): Tab {
     if (!locked) {
       lockSession(session.fromPartition(BROWSER_PARTITION))
       locked = true
@@ -138,38 +162,96 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     const view = new WebContentsView({
       webPreferences: { partition: BROWSER_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
     })
-    const tab: Tab = { id: nextId++, view, title: 'New tab', loading: false }
+    const tab: Tab = { id: nextId++, view, title, loading: false, pinned, pending: pinned?.url ?? null }
     tabs.push(tab)
     wire(tab)
     window.contentView.addChildView(view)
     // A tab opened in the background still needs a real size, or its page lays out as if it had none.
     if (bounds !== null) view.setBounds(bounds)
+    return tab
+  }
+
+  function openTab(url: string, show: boolean): void {
+    if (tabs.length >= MAX_TABS || window.isDestroyed()) return
+    const tab = createTab('New tab', null)
     if (show) active = tab.id
     showActive()
-    load(view.webContents, url)
+    load(tab.view.webContents, url)
     publish()
   }
 
+  /** The first look at the page: the pinned tabs come back, and a start page is shown beside them. */
+  function openFirstTabs(): void {
+    for (const page of options.pages.pinned()) createTab(page.title, page)
+    openTab(options.home(), true)
+  }
+
   function selectTab(id: number): void {
-    if (find(id) === undefined) return
+    const tab = find(id)
+    if (tab === undefined) return
     active = id
     showActive()
+    if (tab.pending !== null) {
+      load(tab.view.webContents, tab.pending)
+      tab.pending = null
+    }
     publish()
   }
 
   function closeTab(id: number): void {
     const tab = find(id)
-    if (tab === undefined) return
+    if (tab === undefined || tab.pinned !== null) return
     const next = activeAfterClose(tabs.map((t) => t.id), id, active)
     tabs = tabs.filter((t) => t !== tab)
     window.contentView.removeChildView(tab.view)
     tab.view.webContents.close()
     if (heard === id) heard = 0
     if (next === null) {
-      openTab(options.home, true)
+      openTab(options.home(), true)
       return
     }
     selectTab(next)
+  }
+
+  const addressOf = (tab: Tab): string => tab.pending ?? tab.view.webContents.getURL()
+  const pinnedPages = (): SavedPage[] => tabs.flatMap((tab) => (tab.pinned === null ? [] : [tab.pinned]))
+  const canPin = (tab: Tab): boolean => tab.pinned === null && pinnedPages().length < MAX_PINNED && isAllowedAddress(addressOf(tab))
+
+  /** Pins to the address at hand, or unpins. The tab moves to the border between pinned and ordinary tabs. */
+  function setPinned(id: number, pin: boolean): void {
+    const tab = find(id)
+    if (tab === undefined || (pin ? !canPin(tab) : tab.pinned === null)) return
+    const url = addressOf(tab)
+    tab.pinned = pin ? { url, title: pageTitle(tab.title, url) } : null
+    const others = tabs.filter((t) => t !== tab)
+    others.splice(others.filter((t) => t.pinned !== null).length, 0, tab)
+    tabs = others
+    options.pages.setPinned(pinnedPages())
+    publish()
+  }
+
+  function showTabMenu(id: number): void {
+    const tab = find(id)
+    if (tab === undefined) return
+    const pinItem = tab.pinned === null
+      ? { label: 'Pin tab', enabled: canPin(tab), click: () => setPinned(id, true) }
+      : { label: 'Unpin tab', click: () => setPinned(id, false) }
+    Menu.buildFromTemplate([pinItem, { label: 'Close tab', enabled: tab.pinned === null, click: () => closeTab(id) }]).popup({ window })
+  }
+
+  function runTabAction(action: BrowserTabAction): void {
+    if (action.type === 'new') openTab(options.home(), true)
+    else if (action.type === 'select') selectTab(action.id)
+    else if (action.type === 'close') closeTab(action.id)
+    else if (action.type === 'menu') showTabMenu(action.id)
+    else setPinned(action.id, action.type === 'pin')
+  }
+
+  function runBookmarkAction(action: BookmarkAction): void {
+    const contents = shown()?.view.webContents
+    if (action.type === 'remove') options.pages.remove(action.url)
+    else if (contents !== undefined) options.pages.toggle(contents.getURL(), contents.getTitle())
+    publish()
   }
 
   window.once('closed', () => {
@@ -183,7 +265,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     place(next) {
       bounds = next
       visible = true
-      if (tabs.length === 0) openTab(options.home, true)
+      if (tabs.length === 0) openFirstTabs()
       showActive()
       publish()
     },
@@ -210,11 +292,8 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
       load(tab.view.webContents, address)
       return true
     },
-    tab(action) {
-      if (action.type === 'new') openTab(options.home, true)
-      else if (action.type === 'select') selectTab(action.id)
-      else closeTab(action.id)
-    },
+    tab: runTabAction,
+    bookmark: runBookmarkAction,
     state,
     isVisible: () => visible && shown() !== undefined,
     contents: () => (find(heard) ?? shown())?.view.webContents ?? null,

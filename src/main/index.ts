@@ -8,6 +8,8 @@ import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { HOME_URL, sanitizeBounds, sanitizeTabAction } from './browserModel.ts'
 import { createBrowserPane, type BrowserPane } from './browserPane.ts'
+import { openSavedPages } from './savedPages.ts'
+import { sanitizeBookmarkAction } from './savedPagesModel.ts'
 import { sanitizeVideoCommand } from './videoModel.ts'
 import { createDownloader } from './downloader.ts'
 import { createSongDownload, type SongDownload } from './songDownload.ts'
@@ -50,6 +52,8 @@ let thumbar: ThumbarController | null = null
 let songs: SongDownload | null = null
 /** Blocks ads and trackers in the browser view. */
 let adblock: Adblock | null = null
+/** The start page chosen in the settings; '' means YouTube. */
+let homePage = ''
 
 /** Stops a downloader and what it started (its program starts a second process), so no download outlives the app or a cancel. */
 function stopProcessTree(child: ChildProcess): void {
@@ -113,6 +117,8 @@ const settingsFile = () => path.join(app.getPath('userData'), 'settings.json')
 const windowFile = () => path.join(app.getPath('userData'), 'window.json')
 const favoritesFile = () => path.join(app.getPath('userData'), 'favorites.json')
 const historyFile = () => path.join(app.getPath('userData'), 'history.json')
+const browserFile = () => path.join(app.getPath('userData'), 'browser.json')
+const visitsFile = () => path.join(app.getPath('userData'), 'visits.json')
 
 function sameFolders(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((folder, index) => folder.toLowerCase() === b[index].toLowerCase())
@@ -262,6 +268,7 @@ function storeSettings(data: unknown): void {
   applyTraySetting(settings.closeToTray)
   void adblock?.setEnabled(settings.adBlock)
   songs?.setLimit(settings.downloadsAtOnce)
+  homePage = settings.homePage
   settingsWrite = settingsWrite
     .then(() => saveSettings(settingsFile(), settings))
     .catch((error: unknown) => console.error('Could not save the settings', error))
@@ -469,6 +476,10 @@ app.whenReady().then(async () => {
     const clean = sanitizeTabAction(action)
     if (fromMainWindow(event.sender) && clean !== null) browser?.tab(clean)
   })
+  ipcMain.on('browser:bookmark', (event, action: unknown) => {
+    const clean = sanitizeBookmarkAction(action)
+    if (fromMainWindow(event.sender) && clean !== null) browser?.bookmark(clean)
+  })
   ipcMain.handle('browser:go', (event, text: unknown) => fromMainWindow(event.sender) && browser !== null && browser.go(typeof text === 'string' ? text : ''))
   ipcMain.on('video:command', (event, command: unknown) => {
     const clean = sanitizeVideoCommand(command)
@@ -549,7 +560,12 @@ app.whenReady().then(async () => {
     shell.showItemInFolder(file)
     return true
   })
-  ipcMain.handle('browser:state', () => browser?.state() ?? { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: [], activeTab: 0 })
+  const savedPages = await openSavedPages(browserFile(), visitsFile())
+  ipcMain.handle('browser:history', (event) => (fromMainWindow(event.sender) ? savedPages.history() : []))
+  ipcMain.handle('browser:history-clear', (event) => {
+    if (fromMainWindow(event.sender)) savedPages.clearHistory()
+  })
+  ipcMain.handle('browser:state', () => browser?.state() ?? { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: [], activeTab: 0, bookmarks: savedPages.bookmarks() })
   ipcMain.handle('app:version', () => app.getVersion())
   ipcMain.handle('update:state', () => updates.state())
   ipcMain.handle('update:check', () => updates.check())
@@ -564,6 +580,7 @@ app.whenReady().then(async () => {
     const settings = await loadSettings(settingsFile())
     applyTraySetting(settings.closeToTray)
     songs.setLimit(settings.downloadsAtOnce)
+    homePage = settings.homePage
     // Not awaited: the window must not wait for the filter lists.
     void adblock.setEnabled(settings.adBlock)
   } catch (error) {
@@ -574,7 +591,8 @@ app.whenReady().then(async () => {
   // Only the app check may change the start page (and only in a development run, never in the installed program).
   const testHome = app.isPackaged ? undefined : process.env['BRITA_TEST_BROWSER_HOME']
   browser = createBrowserPane(window, {
-    home: testHome ?? HOME_URL,
+    home: () => homePage || (testHome ?? HOME_URL),
+    pages: savedPages,
     onState: (state) => {
       songs?.pageChanged()
       if (!window.isDestroyed()) window.webContents.send('browser:state', state)
