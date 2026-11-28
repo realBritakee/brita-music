@@ -72,7 +72,7 @@ interface MusicState {
   progress: Progress | null
   libraryError: string | null
   current: Song | null
-  /** Which player the bar, the media keys and the taskbar buttons control: the music, or the video in the Download page's browser. */
+  /** Which player the bar, the media keys and the taskbar buttons control: the music, or the video in the Browser page. */
   source: 'music' | 'video'
   /** The video in the browser, or null when there is none. */
   video: VideoState | null

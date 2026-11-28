@@ -1,4 +1,4 @@
-// How the app reads and controls a video that plays in the Download page's browser view.
+// How the app reads and controls a video that plays in the Browser page's view.
 // The app puts no code into the page for good: it runs a short script now and then (to read the video) or on a button press
 // (to control it). The pieces here are plain strings and functions, so they can be tested without Electron.
 

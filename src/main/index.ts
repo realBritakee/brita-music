@@ -38,7 +38,7 @@ if (!gotLock) {
 }
 
 let mainWindow: BrowserWindow | null = null
-/** The browser view of the Download page. It belongs to the main window. */
+/** The view of the Browser page. It belongs to the main window. */
 let browser: BrowserPane | null = null
 /** Reads and controls the video that plays in the browser view. */
 let video: VideoRemote | null = null

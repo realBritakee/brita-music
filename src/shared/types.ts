@@ -116,7 +116,7 @@ export type UpdateState =
   | { kind: 'ready'; version: string }
   | { kind: 'error'; message: string }
 
-/** What the Download page's browser view shows right now. `url` is empty before the view has started. */
+/** What the Browser page's view shows right now. `url` is empty before the view has started. */
 export interface BrowserState {
   url: string
   canGoBack: boolean
@@ -124,7 +124,7 @@ export interface BrowserState {
   loading: boolean
 }
 
-/** A rectangle in window pixels: where the browser view sits on the Download page. */
+/** A rectangle in window pixels: where the browser view sits on the Browser page. */
 export interface BrowserBounds {
   x: number
   y: number
@@ -134,7 +134,7 @@ export interface BrowserBounds {
 
 export type BrowserMove = 'back' | 'forward' | 'reload'
 
-/** The video that plays in the Download page's browser, as the page reports it. */
+/** The video that plays in the Browser page, as the page reports it. */
 export interface VideoState {
   title: string
   playing: boolean

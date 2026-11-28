@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
-  ArrowDown, ArrowUp, ArrowUpToLine, Check, Copy, Disc3, Download as DownloadIcon, FolderOpen, FolderPlus, Heart, History, Library as LibraryIcon, ListEnd, ListMusic, ListOrdered, ListPlus, Music,
+  ArrowDown, ArrowUp, ArrowUpToLine, Check, Copy, Disc3, FolderOpen, FolderPlus, Globe, Heart, History,Library as LibraryIcon, ListEnd, ListMusic, ListOrdered, ListPlus, Music,
   Moon, Pause, PictureInPicture2, Play, RefreshCw, Repeat, Repeat1, Search, Settings as SettingsIcon, Shuffle, SkipBack, SkipForward, Speaker, User, Volume1, Volume2,
   TrendingUp, Video, VolumeX, X, type LucideIcon,
 } from 'lucide-react'
@@ -488,8 +488,8 @@ function Sidebar({ dragging }: { dragging: boolean }) {
           aria-current={inDownload ? 'page' : undefined}
           onClick={() => setPage(inDownload ? 'library' : 'download')}
         >
-          <DownloadIcon className="i" aria-hidden />
-          <span className="s-name">Download</span>
+          <Globe className="i" aria-hidden />
+          <span className="s-name">Browser</span>
         </button>
         <button
           type="button"
@@ -838,7 +838,7 @@ function PlayerBar() {
         <div className="now-text">
           {watching && <span className="now-title">{video.title}</span>}
           {!watching && (current === null ? <span className="dim">Pick a song to play</span> : <span className="now-title">{current.title}</span>)}
-          {watching && <span className="now-artist">Video in the Download page</span>}
+          {watching && <span className="now-artist">Video in the Browser page</span>}
           {!watching && current !== null && current.artist !== '' && <span className="now-artist">{current.artist}</span>}
           {!watching && playError !== null && <span className="now-error" role="alert">{playError}</span>}
           {notice !== null && <span className="now-notice" role="status">{notice}</span>}

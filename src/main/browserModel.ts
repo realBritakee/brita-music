@@ -1,4 +1,4 @@
-// Rules for the Download page's browser view. Plain functions, so they can be tested without Electron.
+// Rules for the Browser page's view. Plain functions, so they can be tested without Electron.
 
 export const HOME_URL = 'https://www.youtube.com/'
 

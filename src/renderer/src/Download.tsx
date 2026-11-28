@@ -84,7 +84,7 @@ function HelperStrip({ helper }: { helper: DownloaderState }) {
 }
 
 /**
- * The Download page: a toolbar and an empty box. The real browser view (youtube.com) is a separate native view
+ * The Browser page: a toolbar and an empty box. The real browser view (youtube.com) is a separate native view
  * that the main window lays over the box, so this page tells it where the box is and hides it when the page closes.
  */
 export function DownloadPage() {
@@ -139,7 +139,7 @@ export function DownloadPage() {
   }, [])
 
   return (
-    <section className="browse" aria-label="Download">
+    <section className="browse" aria-label="Browser">
       <div className="browse-bar">
         <button type="button" className="browse-btn" aria-label="Back" title="Back" disabled={!state.canGoBack} onClick={() => window.brita.moveBrowser('back')}>
           <ArrowLeft className="i" aria-hidden />

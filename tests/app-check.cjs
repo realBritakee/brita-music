@@ -442,7 +442,7 @@ async function checkPlayList(page) {
   report(JSON.stringify(inOrder) === JSON.stringify(list.slice(1)), 'header Play plays the list in order', inOrder.join(', '))
 }
 
-// Step 20: the Download page with its browser view. A local test site stands in for youtube.com; the app is told to
+// Step 20: the Browser page with its browser view. A local test site stands in for youtube.com; the app is told to
 // use a local server. The start page address is set at the top of the run, so the check never reaches youtube.com.
 // "localhost" and "127.0.0.1" are two different hosts, so they play the part of two websites.
 function silentWav() {
@@ -488,22 +488,23 @@ async function pressWhen(page, label) {
   await page(press(label))
 }
 
-const downloadLink = `[...document.querySelectorAll('.s-link')].find((item) => item.textContent === 'Download')`
+const browserLink = `[...document.querySelectorAll('.s-link')].find((item) => item.textContent === 'Browser')`
 
 async function checkDownloadPage(page, window) {
   const site = await startTestSite()
   try {
     const root = `http://127.0.0.1:${site.port}`
-    report(await page(`document.querySelector('.browse') === null`), 'the Download page is closed at first')
-    report((await page(`${downloadLink}.textContent`)) === 'Download', 'the sidebar has a Download entry')
-    await page(`${downloadLink}.click()`)
-    report(await waitFor(page, `document.querySelector('.browse') !== null`, 3000), 'the Download entry opens the Download page')
+    report(await page(`document.querySelector('.browse') === null`), 'the Browser page is closed at first')
+    report((await page(`${browserLink}.textContent`)) === 'Browser', 'the sidebar has a Browser entry')
+    await page(`${browserLink}.click()`)
+    report(await waitFor(page, `document.querySelector('.browse') !== null`, 3000), 'the Browser entry opens the Browser page')
+    report((await page(`document.querySelector('.browse').getAttribute('aria-label')`)) === 'Browser', 'the page is named Browser')
     const viewOf = () => window.contentView.children.find((child) => child.webContents !== undefined)
     report(await until(() => viewOf() !== undefined, 5000), 'the page puts a browser view into the window')
     const view = viewOf()
     const contents = view.webContents
     contents.setAudioMuted(true)
-    report(view.getVisible(), 'the browser view is visible on the Download page')
+    report(view.getVisible(), 'the browser view is visible on the Browser page')
     const box = await page(`(() => { const r = document.querySelector('.browse-box').getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } })()`)
     const placed = view.getBounds()
     const closeEnough = ['x', 'y', 'width', 'height'].every((key) => Math.abs(placed[key] - box[key]) <= 1)
@@ -555,7 +556,7 @@ async function checkDownloadPage(page, window) {
     await contents.executeJavaScript(`document.getElementById('v').play()`, true)
     report(await until(async () => (await videoPaused()) === false, 4000), 'the test video plays in the view')
     report(await waitFor(page, `${nowTitle} === 'Test site /' && ${barPlay('Pause')}`, 5000), 'the player bar shows the title of the playing video and Pause', await page(nowTitle))
-    report((await page(`document.querySelector('.now-artist').textContent`)) === 'Video in the Download page', 'the bar says that it is a video')
+    report((await page(`document.querySelector('.now-artist').textContent`)) === 'Video in the Browser page', 'the bar says that it is a video')
     report(await page(`${button('Shuffle')}.disabled && document.querySelector('button[aria-label^="Repeat"]').disabled`), 'shuffle and repeat are switched off for a video')
     report(await page(`${button('Next video')}.disabled && ${button('Previous video')}.disabled`), 'next and previous are switched off when the page offers none')
     report(await waitFor(page, `document.querySelectorAll('.clock')[1].textContent === '0:05'`, 4000), 'the bar shows the length of the video', (await page(clocks)).join(' / '))
@@ -583,7 +584,7 @@ async function checkDownloadPage(page, window) {
 
     // Leaving the page keeps the video playing, and the bar still controls it.
     await page(clickNav('All songs'))
-    report(await waitFor(page, `document.querySelector('.browse') === null`, 3000), 'another page closes the Download page')
+    report(await waitFor(page, `document.querySelector('.browse') === null`, 3000), 'another page closes the Browser page')
     report(!view.getVisible(), 'the browser view is hidden when the page is left')
     await sleep(700)
     report((await videoPaused()) === false && (await page(nowTitle)) === 'Test site /', 'the video keeps playing when the page is left, and the bar still shows it')
@@ -600,7 +601,7 @@ async function checkDownloadPage(page, window) {
     await pressWhen(page, 'Pause')
     await sleep(500)
     report((await videoPaused()) === true && (await page(barPlay('Play'))), 'Pause in the bar now pauses the song, not the video')
-    await page(`${downloadLink}.click()`)
+    await page(`${browserLink}.click()`)
     await until(() => view.getVisible(), 3000)
     await contents.executeJavaScript(`document.getElementById('v').play()`, true)
     report(await waitFor(page, `${nowTitle} === 'Test site /' && ${barPlay('Pause')}`, 5000), 'a video that starts takes the bar over from the song')
@@ -611,7 +612,7 @@ async function checkDownloadPage(page, window) {
     // Hand the bar back to the music for the checks that follow.
     await playAndWait(page, songs[0])
     await pressWhen(page, 'Pause')
-    await page(`${downloadLink}.click()`)
+    await page(`${browserLink}.click()`)
     report(await until(() => view.getVisible(), 3000), 'the browser view comes back with the page')
     report(contents.getURL() === `${root}/` && window.contentView.children.filter((child) => child.webContents !== undefined).length === 1, 'it is the same view on the same page, not a new one', contents.getURL())
   } finally {
@@ -664,8 +665,8 @@ function startHelperSite() {
 async function checkDownloader(page) {
   const site = helperSite
   try {
-    await page(`${downloadLink}.click()`)
-    report(await waitFor(page, `document.querySelector('.dl-helper') !== null`, 3000), 'the Download page has a strip for the downloader')
+    await page(`${browserLink}.click()`)
+    report(await waitFor(page, `document.querySelector('.dl-helper') !== null`, 3000), 'the Browser page has a strip for the downloader')
     report((await page(`document.querySelector('.dl-song')`)) === null, 'without the downloader there is no "Download this song" strip')
     report((await page(helperButton)) === 'Get the downloader' && /fetched once/.test(await page(helperText)), 'the strip offers "Get the downloader" first')
     report(site.hits.length === 0 && !fs.existsSync(path.join(helperDir, 'yt-dlp.exe')), 'nothing is fetched before the click', site.hits.join(' '))
@@ -709,7 +710,7 @@ async function checkSongDownload(page) {
   const reload = () => page(`window.brita.moveBrowser('reload')`)
   const watchLink = 'https://www.youtube.com/watch?v=jNQXAC9IVRw'
   try {
-    await page(`${downloadLink}.click()`)
+    await page(`${browserLink}.click()`)
     report(await waitFor(page, `document.querySelector('.dl-song') !== null`, 5000), 'with the downloader there, the page shows the "Download this song" strip')
 
     process.env.BRITA_TEST_VIDEO_URL = 'https://www.youtube.com/results?search_query=cats'
@@ -753,7 +754,7 @@ async function checkSongDownload(page) {
     await pressWhen(page, 'Pause')
 
     // A second press: the file stays, nothing is written again.
-    await page(`${downloadLink}.click()`)
+    await page(`${browserLink}.click()`)
     await waitFor(page, `document.querySelector('.dl-song') !== null`, 5000)
     process.env.BRITA_FAKE_YTDLP = 'ok'
     const before = fs.statSync(saved).mtimeMs
@@ -781,7 +782,7 @@ async function checkSongDownload(page) {
 async function checkDownloaderAfterRestart(page) {
   const site = helperSite
   try {
-    await page(`${downloadLink}.click()`)
+    await page(`${browserLink}.click()`)
     report(await waitFor(page, `/Downloader ready/.test(${helperText})`, 10000), 'after a restart the downloader is found by itself')
     report((await page(helperButton)) === 'Update downloader' && site.hits.length === 0, 'after a restart nothing was fetched and the button offers "Update downloader"', site.hits.join(' '))
   } finally {
@@ -2816,7 +2817,7 @@ async function firstStart(page) {
   await guard('second folder cleanup', () => removeSecondFolder(page))
   await guard('drag and drop', () => checkDragAndDrop(page, window0))
   await guard('settings page', () => checkSettingsPage(page, window0))
-  await guard('download page', () => checkDownloadPage(page, window0))
+  await guard('browser page', () => checkDownloadPage(page, window0))
   await guard('downloader', () => checkDownloader(page))
   await guard('download this song', () => checkSongDownload(page))
   await guard('thumbnail buttons', () => checkThumbar(page, window0))
@@ -2965,7 +2966,7 @@ function finish(code) {
 const created = new Promise((resolve) => app.once('browser-window-created', (_event, window) => resolve(window)))
 if (again) changeThingsWhileClosed()
 const startedAt = Date.now()
-// Step 20: the Download page must never reach youtube.com in a check. Its start page is a closed local port, and the check loads its own test site into the view.
+// Step 20: the Browser page must never reach youtube.com in a check. Its start page is a closed local port, and the check loads its own test site into the view.
 // The app ignores this setting in the installed program.
 process.env.BRITA_TEST_BROWSER_HOME = 'http://127.0.0.1:49999/'
 // Step 21: the downloader helper comes from this local site, not from GitHub (also ignored by the installed program).
