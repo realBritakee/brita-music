@@ -111,6 +111,7 @@ export const DEFAULT_SETTINGS: Settings = {
   shuffleAtStart: 'remember',
   repeatAtStart: 'remember',
   closeToTray: false,
+  adBlock: true,
 }
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -137,6 +138,8 @@ export function sanitizeSettings(data: unknown): Settings {
     shuffleAtStart: oneOf(raw.shuffleAtStart, ['remember', 'on', 'off'], 'remember'),
     repeatAtStart: oneOf(raw.repeatAtStart, ['remember', 'off', 'all', 'one'], 'remember'),
     closeToTray: raw.closeToTray === true,
+    // On unless it was switched off, so a file from an older version gets it too.
+    adBlock: raw.adBlock !== false,
   }
 }
 

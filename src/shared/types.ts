@@ -66,6 +66,8 @@ export interface Preferences {
   repeatAtStart: RepeatAtStart
   /** Closing the window keeps the music playing and leaves a tray icon; otherwise closing quits. */
   closeToTray: boolean
+  /** Ads and trackers are blocked in the Browser page. */
+  adBlock: boolean
 }
 
 /** What the player remembers between starts. */
@@ -115,6 +117,20 @@ export type UpdateState =
   | { kind: 'downloading'; version: string; percent: number }
   | { kind: 'ready'; version: string }
   | { kind: 'error'; message: string }
+
+/** Where the ad blocker of the Browser page stands. */
+export interface AdblockState {
+  /** The setting is on. */
+  enabled: boolean
+  /** Rules are loaded and block right now. */
+  blocking: boolean
+  /** Lists are being read or fetched. */
+  working: boolean
+  /** When the lists were last fetched (milliseconds since 1970), or null if there are none. */
+  updatedAt: number | null
+  /** Plain words about what went wrong, or null. */
+  problem: string | null
+}
 
 /** What the Browser page's view shows right now. `url` is empty before the view has started. */
 export interface BrowserState {
@@ -216,6 +232,11 @@ export interface BritaApi {
   /** Closes the program, installs the downloaded version and starts it again. */
   installUpdate(): Promise<void>
   onUpdate(listener: (state: UpdateState) => void): () => void
+  /** Where the ad blocker stands. Later changes arrive through onAdblock. */
+  adblockState(): Promise<AdblockState>
+  /** Fetches the filter lists again because the person asked. */
+  updateAdblock(): Promise<void>
+  onAdblock(listener: (state: AdblockState) => void): () => void
   /** Shows the browser view at this place in the window (the first call opens youtube.com). Call again when the place changes. */
   placeBrowser(bounds: BrowserBounds): void
   /** Hides the browser view and pauses its video. */

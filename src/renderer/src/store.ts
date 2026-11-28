@@ -16,7 +16,7 @@ export type View = 'all' | string
 export type Page = 'library' | 'settings' | 'download'
 
 const EMPTY_LIBRARY: Library = { folders: [], playlists: [], songs: [], unreadable: [], missing: [] }
-const DEFAULT_PREFERENCES: Preferences = { startPlaying: false, restartAfter: DEFAULT_RESTART_AFTER, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false }
+const DEFAULT_PREFERENCES: Preferences = { startPlaying: false, restartAfter: DEFAULT_RESTART_AFTER, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true }
 const NOTICE_SECONDS = 8
 const OPEN_NEW_PLAYLIST_SECONDS = 15
 /** The queue panel lists at most this many songs; a library of 20,000 songs must not become 20,000 rows. */
@@ -522,14 +522,14 @@ async function restoreSettings(): Promise<void> {
   audio.volume = settings.volume
   audio.muted = settings.muted
   restorePath = settings.lastSong
-  const { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray } = settings
+  const { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock } = settings
   useMusic.setState({
     volume: settings.volume,
     muted: settings.muted,
     shuffle: shuffleAtStart(shuffleChoice, settings.shuffle),
     repeat: repeatAtStart(repeatChoice, settings.repeat),
     outputId: settings.outputDevice,
-    prefs: { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray },
+    prefs: { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock },
   })
   settingsReady = true
 }

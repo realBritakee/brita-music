@@ -23,6 +23,8 @@ fs.rmSync(base, { recursive: true, force: true })
 fs.mkdirSync(base, { recursive: true })
 app.setPath('userData', path.join(base, 'userData'))
 fs.mkdirSync(path.join(base, 'userData'), { recursive: true })
+// The ad blocker must not fetch its filter lists from the internet in a check: nobody listens on this port.
+process.env.BRITA_TEST_ADBLOCK_URL = 'http://127.0.0.1:9'
 // The updater keeps its download under LOCALAPPDATA; here that is inside the temporary folder.
 process.env.LOCALAPPDATA = path.join(base, 'local')
 const cacheDir = path.join(base, 'local', 'brita-music-updater-test')

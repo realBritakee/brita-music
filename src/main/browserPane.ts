@@ -23,7 +23,8 @@ export interface BrowserPaneOptions {
   onState(state: BrowserState): void
 }
 
-const PARTITION = 'persist:youtube'
+/** The browser's own session (the name is from the first version, which only showed YouTube). */
+export const BROWSER_PARTITION = 'persist:youtube'
 
 /** The view lives in its own session: no cookies or storage are shared with the app, and no permission is ever granted. */
 function lockSession(ses: Session): void {
@@ -50,9 +51,9 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
   }
 
   function create(): WebContentsView {
-    lockSession(session.fromPartition(PARTITION))
+    lockSession(session.fromPartition(BROWSER_PARTITION))
     const created = new WebContentsView({
-      webPreferences: { partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
+      webPreferences: { partition: BROWSER_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
     })
     const contents = created.webContents
     // Only a main page may be opened here. Pop-ups that point to an allowed page open in the same view.

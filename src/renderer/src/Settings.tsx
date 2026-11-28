@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Download, FolderMinus, FolderPlus, RefreshCw, RotateCw, Settings as SettingsIcon } from 'lucide-react'
 import { RESTART_CHOICES } from '../../shared/choices'
-import type { RepeatAtStart, ShuffleAtStart } from '../../shared/types'
+import type { AdblockState, RepeatAtStart, ShuffleAtStart } from '../../shared/types'
 import { folderLabels } from './queue'
 import { useMusic } from './store'
 
@@ -159,6 +159,53 @@ function PlaybackSettings() {
   )
 }
 
+const ADBLOCK_OPTIONS: Option[] = [
+  { value: 'on', label: 'Block ads and trackers' },
+  { value: 'off', label: 'Do not block' },
+]
+
+/** One plain sentence about the filter lists; empty when there is nothing to say. */
+function adblockText(state: AdblockState): string {
+  if (!state.enabled) return ''
+  if (state.working) return 'Loading the filter lists.'
+  if (state.updatedAt === null) return ''
+  return `Filter lists from ${new Date(state.updatedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.`
+}
+
+function BrowserSettings() {
+  const adBlock = useMusic((state) => state.prefs.adBlock)
+  const setPreference = useMusic((state) => state.setPreference)
+  const [state, setState] = useState<AdblockState | null>(null)
+  useEffect(() => {
+    const stop = window.brita.onAdblock(setState)
+    window.brita.adblockState().then(setState).catch((error: unknown) => console.error('Could not read the ad blocker state', error))
+    return stop
+  }, [])
+  const text = state === null ? '' : adblockText(state)
+  const problem = state !== null && state.enabled && !state.working ? state.problem : null
+  return (
+    <section className="panel" aria-labelledby="settings-browser">
+      <h2 id="settings-browser">Browser</h2>
+      <ChoiceField
+        id="setting-adblock"
+        label="Ads and trackers"
+        hint="Reload the page in the Browser to see a change. Some pages may not work with blocking on."
+        value={adBlock ? 'on' : 'off'}
+        options={ADBLOCK_OPTIONS}
+        onChange={(value) => setPreference('adBlock', value === 'on')}
+      />
+      {text !== '' && <p className="update-text adblock-text" role="status">{text}</p>}
+      {problem !== null && <p className="message err adblock-problem" role="alert">{problem}</p>}
+      <div className="folder-buttons">
+        <button type="button" className="btn btn-secondary adblock-update" onClick={() => void window.brita.updateAdblock()} disabled={state === null || !state.enabled || state.working}>
+          <RefreshCw className="i" aria-hidden />
+          Update lists
+        </button>
+      </div>
+    </section>
+  )
+}
+
 function FolderSettings() {
   const libraryError = useMusic((state) => state.libraryError)
   return (
@@ -265,6 +312,7 @@ export function SettingsPage() {
       <div className="settings-body">
         <PlaybackSettings />
         <FolderSettings />
+        <BrowserSettings />
         <UpdateSettings />
         <DataSettings />
       </div>
