@@ -1223,6 +1223,11 @@ async function startMediaSite() {
     }
     const episode = /^\/ep(\d)$/.exec(route)?.[1]
     response.writeHead(200, { 'Content-Type': 'text/html' })
+    // A player inside a frame from another site ("localhost" beside "127.0.0.1"), as series sites embed it.
+    if (route === '/framed') {
+      response.end(`<title>Framed</title><iframe src="http://localhost:${MEDIA_PORT}/ep2"></iframe>`)
+      return
+    }
     response.end(episode === undefined
       ? '<title>Nothing here</title><p>no media</p>'
       : `<title>Episode ${episode}</title><meta property="og:image" content="/thumb.png"><body><video src="/ep${episode}.mp4" preload="auto"></video><video src="/ad.mp4" preload="auto"></video></body>`)
@@ -1316,6 +1321,13 @@ async function checkMediaMenu(page, window) {
     await again.executeJavaScript(`document.querySelector('.media-clear').click()`)
     report(await until(() => again.executeJavaScript(`document.querySelectorAll('.media-item').length === 0 && document.querySelector('.media-empty') !== null`), 3000), '"Clear list" empties the menu')
     report(await waitFor(page, `${mediaCount} === ''`, 3000), 'and the number on the button')
+    await openTab('/framed')
+    report(await waitFor(page, `${mediaCount} === '1'`, 8000), 'a video inside a frame from another site is found', await page(mediaCount))
+    const framed = await openMediaMenu(page)
+    report((await framed.executeJavaScript(names)) === 'Framed.mp4', 'and is named after the tab', await framed.executeJavaScript(names))
+    await framed.executeJavaScript(`document.querySelector('.media-clear').click()`)
+    await page(`[...document.querySelectorAll('.tab-close')].at(-1).click()`)
+    await openMediaMenu(page)
     await page(clickNav('All songs'))
     report(await until(() => menuView() === undefined, 3000), 'leaving the Browser page closes the menu')
   } finally {

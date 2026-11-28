@@ -24,6 +24,11 @@ test('a part answer reports the size of the whole file', () => {
   assert.equal(answer('https://a.example/a.mp4', { 'content-type': 'video/mp4', 'content-length': '100', 'content-range': `bytes 0-99/${BIG}` }, 206)?.size, Number(BIG))
 })
 
+test('of a repeated header the first one counts', () => {
+  const twice = answer('https://a.example/a', { 'content-type': 'video/mp4\ntext/html', 'content-length': `${BIG}\n${BIG}` })
+  assert.deepEqual([twice?.ext, twice?.size], ['mp4', Number(BIG)])
+})
+
 test('pieces of streams, small files, pages and other addresses are not listed', () => {
   assert.equal(answer('https://a.example/seg1.ts', { 'content-type': 'video/mp2t', 'content-length': BIG }), null)
   assert.equal(answer('https://a.example/list.m3u8', { 'content-type': 'application/vnd.apple.mpegurl' }), null)

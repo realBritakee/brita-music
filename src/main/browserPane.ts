@@ -167,9 +167,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
   /** A new view at the right end of the tab list; it loads nothing yet. */
   function createTab(title: string, pinned: SavedPage | null): Tab {
     if (!locked) {
-      const ses = session.fromPartition(BROWSER_PARTITION)
-      lockSession(ses)
-      watchMedia(ses, options.media, (id) => tabs.find((tab) => !tab.view.webContents.isDestroyed() && tab.view.webContents.id === id)?.id ?? null)
+      lockSession(session.fromPartition(BROWSER_PARTITION))
       locked = true
     }
     const view = new WebContentsView({
@@ -177,6 +175,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     })
     const tab: Tab = { id: nextId++, view, title, loading: false, pinned, pending: pinned?.url ?? null }
     tabs.push(tab)
+    watchMedia(view.webContents, tab.id, options.media)
     wire(tab)
     window.contentView.addChildView(view)
     // A tab opened in the background still needs a real size, or its page lays out as if it had none.

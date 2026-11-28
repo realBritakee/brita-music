@@ -29,4 +29,5 @@ Brita Music: a Windows desktop player (Electron, React, TypeScript, Zustand, pla
 - Small functions, early returns, no silent catches, no new dependencies without asking.
 - Windows: write files as UTF-8 without BOM; check an Electron main-process API's signature in `electron.d.ts` before use (several return promises). `setThumbarButtons` must not get `flags: ['enabled']`.
 - Commit messages are plain, with no co-author line.
+- The app adds no `session.webRequest` listener of its own (an extension blocker then blocks nothing). Media is watched per tab through `webContents.debugger` (`mediaWatch.ts`); `waitForDebuggerOnStart: true` there froze a page with nested frames (2026-11-28).
 - The app check's mini player line "always-on-top window" can fail from the PC's state (2026-11-28: a plain Electron window without app code was not on top either; cause unknown): test that with a blank window before blaming the code.

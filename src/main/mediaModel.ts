@@ -40,7 +40,8 @@ const UNTYPED = ['', 'application/octet-stream', 'binary/octet-stream', 'applica
 
 function header(headers: MediaAnswer['headers'], name: string): string {
   for (const [key, value] of Object.entries(headers ?? {})) {
-    if (key.toLowerCase() === name) return Array.isArray(value) ? value[0] ?? '' : value
+    // A repeated header comes as a list, or from the debugger as one text with a line each. The first counts.
+    if (key.toLowerCase() === name) return Array.isArray(value) ? value[0] ?? '' : value.split('\n')[0]
   }
   return ''
 }
