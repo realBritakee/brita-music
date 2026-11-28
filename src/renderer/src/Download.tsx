@@ -1,9 +1,9 @@
-import { ArrowLeft, ArrowRight, RotateCw } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Plus, RotateCw, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { BrowserState, DownloaderState, SongDownloadState } from '../../shared/types'
 import { helperInstalled, helperStripShown } from './downloaderText'
 
-const NOT_STARTED: BrowserState = { url: '', canGoBack: false, canGoForward: false, loading: false }
+const NOT_STARTED: BrowserState = { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: [], activeTab: 0 }
 
 const HELPER_NOT_READ: DownloaderState = { kind: 'missing' }
 const SONG_NOT_READ: SongDownloadState = { kind: 'idle', canSave: false }
@@ -81,6 +81,27 @@ function HelperStrip({ helper }: { helper: DownloaderState }) {
   )
 }
 
+/** The open tabs, each with its own close button, and a button for a new one. */
+function TabBar({ state }: { state: BrowserState }) {
+  return (
+    <div className="tab-bar">
+      {state.tabs.map((tab) => (
+        <div key={tab.id} className={`tab${tab.id === state.activeTab ? ' on' : ''}`}>
+          <button type="button" className="tab-title" aria-current={tab.id === state.activeTab ? 'page' : undefined} title={tab.title} onClick={() => window.brita.tabBrowser({ type: 'select', id: tab.id })}>
+            {tab.title}
+          </button>
+          <button type="button" className="tab-close" aria-label={`Close tab ${tab.title}`} title="Close tab (Ctrl+W)" onClick={() => window.brita.tabBrowser({ type: 'close', id: tab.id })}>
+            <X className="i" aria-hidden />
+          </button>
+        </div>
+      ))}
+      <button type="button" className="tab-new" aria-label="New tab" title="New tab (Ctrl+T)" onClick={() => window.brita.tabBrowser({ type: 'new' })}>
+        <Plus className="i" aria-hidden />
+      </button>
+    </div>
+  )
+}
+
 /**
  * The Browser page: a toolbar and an empty box. The real browser view (youtube.com) is a separate native view
  * that the main window lays over the box, so this page tells it where the box is and hides it when the page closes.
@@ -138,6 +159,7 @@ export function DownloadPage() {
 
   return (
     <section className="browse" aria-label="Browser">
+      <TabBar state={state} />
       <div className="browse-bar">
         <button type="button" className="browse-btn" aria-label="Back" title="Back" disabled={!state.canGoBack} onClick={() => window.brita.moveBrowser('back')}>
           <ArrowLeft className="i" aria-hidden />

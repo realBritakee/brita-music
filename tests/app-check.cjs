@@ -501,8 +501,8 @@ async function checkDownloadPage(page, window) {
     report((await page(`document.querySelector('.browse').getAttribute('aria-label')`)) === 'Browser', 'the page is named Browser')
     const viewOf = () => window.contentView.children.find((child) => child.webContents !== undefined)
     report(await until(() => viewOf() !== undefined, 5000), 'the page puts a browser view into the window')
-    const view = viewOf()
-    const contents = view.webContents
+    let view = viewOf()
+    let contents = view.webContents
     contents.setAudioMuted(true)
     report(view.getVisible(), 'the browser view is visible on the Browser page')
     const box = await page(`(() => { const r = document.querySelector('.browse-box').getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } })()`)
@@ -544,8 +544,39 @@ async function checkDownloadPage(page, window) {
     await contents.loadURL(`${root}/two`)
     report(await waitFor(page, `document.querySelector('.browse-address').value === ${JSON.stringify(`${root}/two`)} && document.querySelector('.browse .message.warn') === null`, 5000), 'a new page replaces the typed text and hides the message')
     await contents.executeJavaScript(`window.open('${root}/three')`, true)
-    report(await waitFor(page, `document.querySelector('.browse-address').value === ${JSON.stringify(`${root}/three`)}`, 5000), 'a pop-up to an allowed page opens in the same view')
+    report(await waitFor(page, `document.querySelector('.browse-address').value === ${JSON.stringify(`${root}/three`)}`, 5000), 'a pop-up to an allowed page opens in a new tab')
     report(liveWindows().length === 1, 'no extra window was opened', String(liveWindows().length))
+
+    // Step 27: tabs.
+    const tabCount = () => page(`document.querySelectorAll('.tab').length`)
+    const views = () => window.contentView.children.filter((child) => child.webContents !== undefined)
+    const address = (url) => `document.querySelector('.browse-address').value === ${JSON.stringify(url)}`
+    report((await tabCount()) === 2 && views().filter((child) => child.getVisible()).length === 1, 'two tabs are listed and only one view shows', String(await tabCount()))
+    report(await waitFor(page, `document.querySelector('.tab.on .tab-title').textContent === 'Test site /three'`, 5000), 'the tab carries the title of its page')
+    await page(`document.querySelector('.tab-title').click()`)
+    report(await waitFor(page, address(`${root}/two`), 3000), 'clicking the first tab shows its page again')
+    await page(`document.querySelector('.tab-new').click()`)
+    report(await waitFor(page, `document.querySelectorAll('.tab').length === 3`, 3000), 'the plus button opens a third tab')
+    views()[2].webContents.sendInputEvent({ type: 'keyDown', keyCode: 'W', modifiers: ['control'] })
+    report(await waitFor(page, `document.querySelectorAll('.tab').length === 2`, 3000), 'Ctrl+W in a page closes its tab')
+    // The video of one tab pauses when another tab starts one, and the bar follows.
+    const second = views()[1].webContents
+    second.setAudioMuted(true)
+    await contents.executeJavaScript(`document.getElementById('v').play()`, true)
+    await waitFor(page, `${nowTitle} === 'Test site /'`, 5000)
+    await second.executeJavaScript(`document.getElementById('v').play()`, true)
+    report(await until(() => contents.executeJavaScript(`document.getElementById('v').paused`), 5000), 'a video starting in another tab pauses the first one')
+    report(await waitFor(page, `${nowTitle} === 'Test site /three'`, 5000), 'and the player bar follows the new one', await page(nowTitle))
+    await page(`[...document.querySelectorAll('.tab-close')][1].click()`)
+    report(await waitFor(page, `document.querySelectorAll('.tab').length === 1`, 3000) && views().length === 1, 'closing the tab removes it and its view')
+    await page(`document.querySelector('.tab-close').click()`)
+    report(await until(() => views().length === 1 && views()[0].webContents !== contents, 5000) && (await tabCount()) === 1, 'closing the last tab opens a fresh start page')
+
+    view = viewOf()
+    contents = view.webContents
+    contents.setAudioMuted(true)
+    await sleep(500)
+    await until(() => !contents.isLoading(), 5000)
 
     // Step 20b: the player bar and the media keys control the video, also from other pages.
     await contents.loadURL(`${root}/`)

@@ -35,6 +35,7 @@ const api: BritaApi = {
   placeBrowser: (bounds) => ipcRenderer.send('browser:place', bounds),
   hideBrowser: () => ipcRenderer.send('browser:hide'),
   moveBrowser: (move) => ipcRenderer.send('browser:move', move),
+  tabBrowser: (action) => ipcRenderer.send('browser:tab', action),
   goBrowser: (text) => ipcRenderer.invoke('browser:go', text),
   controlVideo: (command) => ipcRenderer.send('video:command', command),
   onVideo: (listener) => listen('video:state', listener),

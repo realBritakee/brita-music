@@ -5,7 +5,7 @@ import { startAdblock } from './adblockSetup.ts'
 import { createInterface } from 'node:readline'
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { HOME_URL, sanitizeBounds } from './browserModel.ts'
+import { HOME_URL, sanitizeBounds, sanitizeTabAction } from './browserModel.ts'
 import { createBrowserPane, type BrowserPane } from './browserPane.ts'
 import { sanitizeVideoCommand } from './videoModel.ts'
 import { createDownloader } from './downloader.ts'
@@ -466,6 +466,10 @@ app.whenReady().then(async () => {
     else if (move === 'forward') browser?.forward()
     else if (move === 'reload') browser?.reload()
   })
+  ipcMain.on('browser:tab', (event, action: unknown) => {
+    const clean = sanitizeTabAction(action)
+    if (fromMainWindow(event.sender) && clean !== null) browser?.tab(clean)
+  })
   ipcMain.handle('browser:go', (event, text: unknown) => fromMainWindow(event.sender) && browser !== null && browser.go(typeof text === 'string' ? text : ''))
   ipcMain.on('video:command', (event, command: unknown) => {
     const clean = sanitizeVideoCommand(command)
@@ -518,7 +522,7 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('song-download:state', () => songs?.state() ?? { kind: 'idle', canSave: false })
   ipcMain.handle('song-download:start', (event) => (fromMainWindow(event.sender) ? songs?.download() : undefined))
-  ipcMain.handle('browser:state', () => browser?.state() ?? { url: '', canGoBack: false, canGoForward: false, loading: false })
+  ipcMain.handle('browser:state', () => browser?.state() ?? { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: [], activeTab: 0 })
   ipcMain.handle('app:version', () => app.getVersion())
   ipcMain.handle('update:state', () => updates.state())
   ipcMain.handle('update:check', () => updates.check())

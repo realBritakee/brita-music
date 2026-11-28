@@ -1,20 +1,23 @@
 import { session, WebContentsView, type BrowserWindow, type Session } from 'electron'
-import { isAllowedAddress, resolveTypedAddress, type Bounds } from './browserModel.ts'
-import type { BrowserState } from '../shared/types.ts'
+import { activeAfterClose, isAllowedAddress, MAX_TABS, neighbourTab, resolveTypedAddress, type Bounds } from './browserModel.ts'
+import type { BrowserState, BrowserTabAction } from '../shared/types.ts'
 
 export interface BrowserPane {
-  /** Shows the view at this place in the window, and loads the home page the first time. */
+  /** Shows the shown tab at this place in the window, and opens the first tab the first time. */
   place(bounds: Bounds): void
   /** Hides the view. A playing video keeps playing; the player bar controls it. */
   hide(): void
   back(): void
   forward(): void
   reload(): void
-  /** Opens a typed address (or searches YouTube for typed words). False when the text cannot be opened. */
+  /** Opens a typed address (or searches YouTube for typed words) in the shown tab. False when the text cannot be opened. */
   go(text: string): boolean
+  /** Opens, shows or closes a tab. Closing the last one opens a fresh start page. */
+  tab(action: BrowserTabAction): void
+  /** The shown tab's page and the list of tabs. */
   state(): BrowserState
   isVisible(): boolean
-  /** The view's page, for the app check. Null before the first show. */
+  /** The page the player bar controls: the tab whose video or sound started last, else the shown tab. Null before the first show. */
   contents(): Electron.WebContents | null
 }
 
@@ -23,90 +26,197 @@ export interface BrowserPaneOptions {
   onState(state: BrowserState): void
 }
 
+interface Tab {
+  id: number
+  view: WebContentsView
+  title: string
+  loading: boolean
+}
+
 /** The browser's own session (the name is from the first version, which only showed YouTube). */
 export const BROWSER_PARTITION = 'persist:youtube'
 
-/** The view lives in its own session: no cookies or storage are shared with the app, and no permission is ever granted. */
+// Muted previews do not count: only a video or sound that can be heard takes over the player bar.
+const IS_HEARD = "[...document.querySelectorAll('video, audio')].some((m) => !m.paused && !m.muted && m.volume > 0)"
+const PAUSE_ALL = "document.querySelectorAll('video, audio').forEach((m) => m.pause())"
+
+/** The views live in their own session: no cookies or storage are shared with the app, and no permission is ever granted. */
 function lockSession(ses: Session): void {
   ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   ses.setPermissionCheckHandler(() => false)
-  // This page only browses. Downloads are done by the app itself, never by the page.
+  // These pages only browse. Downloads are done by the app itself, never by a page.
   ses.on('will-download', (event) => event.preventDefault())
 }
 
-/** A real browser view inside the main window. It starts on youtube.com and may open any web page, but nothing else. */
+/** Real browser views inside the main window, one per tab. They may open any web page, but nothing else. */
 export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOptions): BrowserPane {
-  let view: WebContentsView | null = null
-  let loading = false
-  const allowed = (url: string): boolean => isAllowedAddress(url)
+  let tabs: Tab[] = []
+  let active = 0
+  let heard = 0
+  let nextId = 1
+  let bounds: Bounds | null = null
+  let visible = false
+  let locked = false
+
+  const find = (id: number): Tab | undefined => tabs.find((tab) => tab.id === id && !tab.view.webContents.isDestroyed())
+  const shown = (): Tab | undefined => find(active)
 
   function state(): BrowserState {
-    if (view === null || view.webContents.isDestroyed()) return { url: '', canGoBack: false, canGoForward: false, loading: false }
-    const history = view.webContents.navigationHistory
-    return { url: view.webContents.getURL(), canGoBack: history.canGoBack(), canGoForward: history.canGoForward(), loading }
+    const tab = shown()
+    const list = tabs.map(({ id, title }) => ({ id, title }))
+    if (tab === undefined) return { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: list, activeTab: active }
+    const history = tab.view.webContents.navigationHistory
+    return { url: tab.view.webContents.getURL(), canGoBack: history.canGoBack(), canGoForward: history.canGoForward(), loading: tab.loading, tabs: list, activeTab: active }
   }
 
   function publish(): void {
-    options.onState(state())
+    if (!window.isDestroyed()) options.onState(state())
   }
 
-  function create(): WebContentsView {
-    lockSession(session.fromPartition(BROWSER_PARTITION))
-    const created = new WebContentsView({
-      webPreferences: { partition: BROWSER_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
-    })
-    const contents = created.webContents
-    // Only a main page may be opened here. Pop-ups that point to an allowed page open in the same view.
-    contents.setWindowOpenHandler(({ url }) => {
-      if (allowed(url)) void contents.loadURL(url)
+  function showActive(): void {
+    for (const tab of tabs) {
+      const on = visible && tab.id === active
+      if (on && bounds !== null) tab.view.setBounds(bounds)
+      tab.view.setVisible(on)
+    }
+  }
+
+  async function takeOver(tab: Tab): Promise<void> {
+    if (!(await tab.view.webContents.executeJavaScript(IS_HEARD))) return
+    heard = tab.id
+    // Two tabs never play together, like music and video.
+    for (const other of tabs) {
+      if (other.id !== tab.id && !other.view.webContents.isDestroyed()) await other.view.webContents.executeJavaScript(PAUSE_ALL)
+    }
+  }
+
+  function wire(tab: Tab): void {
+    const contents = tab.view.webContents
+    contents.setWindowOpenHandler(({ url, disposition }) => {
+      if (!isAllowedAddress(url)) return { action: 'deny' }
+      // Later, not inside the handler: Electron is still answering the page.
+      setImmediate(() => {
+        if (tabs.length < MAX_TABS) openTab(url, disposition !== 'background-tab')
+        else load(contents, url)
+      })
       return { action: 'deny' }
     })
     const guard = (event: Electron.Event, url: string): void => {
-      if (!allowed(url)) event.preventDefault()
+      if (!isAllowedAddress(url)) event.preventDefault()
     }
     contents.on('will-navigate', (details) => guard(details, details.url))
     contents.on('will-redirect', (details) => guard(details, details.url))
-    contents.on('did-start-loading', () => { loading = true; publish() })
-    contents.on('did-stop-loading', () => { loading = false; publish() })
+    contents.on('did-start-loading', () => { tab.loading = true; publish() })
+    contents.on('did-stop-loading', () => { tab.loading = false; publish() })
     contents.on('did-navigate', publish)
     contents.on('did-navigate-in-page', publish)
-    window.contentView.addChildView(created)
-    window.once('closed', () => {
-      if (!contents.isDestroyed()) contents.close()
+    contents.on('page-title-updated', (_event, title) => { tab.title = title; publish() })
+    contents.on('media-started-playing', () => {
+      takeOver(tab).catch((error: unknown) => console.error('Could not hand the player bar to a tab', error))
     })
-    void contents.loadURL(options.home).catch((error: unknown) => console.error('Could not open the start page of the browser view', error))
-    return created
+    contents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown' || !input.control || input.alt) return
+      const key = input.key.toLowerCase()
+      if (key === 't') openTab(options.home, true)
+      else if (key === 'w') closeTab(tab.id)
+      else if (key === 'tab') selectTab(neighbourTab(tabs.map((t) => t.id), active, input.shift ? -1 : 1))
+      else return
+      event.preventDefault()
+    })
   }
 
+  function load(contents: Electron.WebContents, url: string): void {
+    contents.loadURL(url).catch((error: unknown) => console.error('Could not open a page in the browser', error))
+  }
+
+  function openTab(url: string, show: boolean): void {
+    if (tabs.length >= MAX_TABS || window.isDestroyed()) return
+    if (!locked) {
+      lockSession(session.fromPartition(BROWSER_PARTITION))
+      locked = true
+    }
+    const view = new WebContentsView({
+      webPreferences: { partition: BROWSER_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
+    })
+    const tab: Tab = { id: nextId++, view, title: 'New tab', loading: false }
+    tabs.push(tab)
+    wire(tab)
+    window.contentView.addChildView(view)
+    // A tab opened in the background still needs a real size, or its page lays out as if it had none.
+    if (bounds !== null) view.setBounds(bounds)
+    if (show) active = tab.id
+    showActive()
+    load(view.webContents, url)
+    publish()
+  }
+
+  function selectTab(id: number): void {
+    if (find(id) === undefined) return
+    active = id
+    showActive()
+    publish()
+  }
+
+  function closeTab(id: number): void {
+    const tab = find(id)
+    if (tab === undefined) return
+    const next = activeAfterClose(tabs.map((t) => t.id), id, active)
+    tabs = tabs.filter((t) => t !== tab)
+    window.contentView.removeChildView(tab.view)
+    tab.view.webContents.close()
+    if (heard === id) heard = 0
+    if (next === null) {
+      openTab(options.home, true)
+      return
+    }
+    selectTab(next)
+  }
+
+  window.once('closed', () => {
+    for (const tab of tabs) {
+      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
+    }
+    tabs = []
+  })
+
   return {
-    place(bounds) {
-      if (view === null) view = create()
-      view.setBounds(bounds)
-      view.setVisible(true)
+    place(next) {
+      bounds = next
+      visible = true
+      if (tabs.length === 0) openTab(options.home, true)
+      showActive()
       publish()
     },
     hide() {
-      if (view === null || view.webContents.isDestroyed()) return
       // A video keeps playing: the player bar controls it from every page.
-      view.setVisible(false)
+      visible = false
+      showActive()
     },
     back() {
-      if (view !== null && view.webContents.navigationHistory.canGoBack()) view.webContents.navigationHistory.goBack()
+      const history = shown()?.view.webContents.navigationHistory
+      if (history?.canGoBack()) history.goBack()
     },
     forward() {
-      if (view !== null && view.webContents.navigationHistory.canGoForward()) view.webContents.navigationHistory.goForward()
+      const history = shown()?.view.webContents.navigationHistory
+      if (history?.canGoForward()) history.goForward()
     },
     reload() {
-      if (view !== null) view.webContents.reload()
+      shown()?.view.webContents.reload()
     },
     go(text) {
       const address = resolveTypedAddress(text)
-      if (address === null || view === null) return false
-      view.webContents.loadURL(address).catch((error: unknown) => console.error('Could not open the typed address', error))
+      const tab = shown()
+      if (address === null || tab === undefined) return false
+      load(tab.view.webContents, address)
       return true
     },
+    tab(action) {
+      if (action.type === 'new') openTab(options.home, true)
+      else if (action.type === 'select') selectTab(action.id)
+      else closeTab(action.id)
+    },
     state,
-    isVisible: () => view !== null && view.getVisible(),
-    contents: () => (view === null || view.webContents.isDestroyed() ? null : view.webContents),
+    isVisible: () => visible && shown() !== undefined,
+    contents: () => (find(heard) ?? shown())?.view.webContents ?? null,
   }
 }

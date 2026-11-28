@@ -134,6 +134,9 @@ export interface AdblockState {
 
 /** What the Browser page's view shows right now. `url` is empty before the view has started. */
 export interface BrowserState {
+  /** The open tabs, left to right. */
+  tabs: { id: number; title: string }[]
+  activeTab: number
   url: string
   canGoBack: boolean
   canGoForward: boolean
@@ -149,6 +152,8 @@ export interface BrowserBounds {
 }
 
 export type BrowserMove = 'back' | 'forward' | 'reload'
+
+export type BrowserTabAction = { type: 'new' } | { type: 'select'; id: number } | { type: 'close'; id: number }
 
 /** The video that plays in the Browser page, as the page reports it. */
 export interface VideoState {
@@ -242,6 +247,8 @@ export interface BritaApi {
   hideBrowser(): void
   /** Back, forward or reload in the browser view. */
   moveBrowser(move: BrowserMove): void
+  /** Opens, shows or closes a tab of the Browser page. */
+  tabBrowser(action: BrowserTabAction): void
   /** Opens the typed text in the browser view: a web address as it is, other words as a YouTube search. False if it cannot be opened. */
   goBrowser(text: string): Promise<boolean>
   /** Tells the video in the browser what to do (play or pause, seek, volume, next, previous). */

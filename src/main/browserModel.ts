@@ -1,4 +1,5 @@
 // Rules for the Browser page's view. Plain functions, so they can be tested without Electron.
+import type { BrowserTabAction } from '../shared/types.ts'
 
 export const HOME_URL = 'https://www.youtube.com/'
 
@@ -45,6 +46,32 @@ export function resolveTypedAddress(text: unknown): string | null {
     return isAllowedAddress(candidate) ? new URL(candidate).href : null
   }
   return `${HOME_URL}results?search_query=${encodeURIComponent(typed)}`
+}
+
+/** More tabs than this cost too much memory; further pop-ups open in the tab at hand. */
+export const MAX_TABS = 12
+
+/** The tab that is shown after `closing` is gone: the one that was shown, else the right neighbour, else the left one. */
+export function activeAfterClose(ids: readonly number[], closing: number, active: number): number | null {
+  const left = ids.filter((id) => id !== closing)
+  if (left.length === 0) return null
+  if (closing !== active) return active
+  return left[Math.min(ids.indexOf(closing), left.length - 1)] ?? null
+}
+
+/** The tab before or after the shown one, going round at the ends. */
+export function neighbourTab(ids: readonly number[], active: number, step: 1 | -1): number {
+  const at = ids.indexOf(active)
+  return ids[(at + step + ids.length) % ids.length] ?? active
+}
+
+/** Reads a tab request from the screen's message; null when it is not usable. */
+export function sanitizeTabAction(value: unknown): BrowserTabAction | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { type, id } = value as Record<string, unknown>
+  if (type === 'new') return { type }
+  if ((type === 'select' || type === 'close') && typeof id === 'number' && Number.isInteger(id)) return { type, id }
+  return null
 }
 
 /** Reads a rectangle from the screen's message; null when it is not usable. */

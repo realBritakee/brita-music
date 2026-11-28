@@ -1,0 +1,24 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { activeAfterClose, neighbourTab, sanitizeTabAction } from '../src/main/browserModel.ts'
+
+test('closing a tab keeps the shown one, or moves to the neighbour', () => {
+  assert.equal(activeAfterClose([1, 2, 3], 1, 3), 3)
+  assert.equal(activeAfterClose([1, 2, 3], 2, 2), 3)
+  assert.equal(activeAfterClose([1, 2, 3], 3, 3), 2)
+  assert.equal(activeAfterClose([1], 1, 1), null)
+})
+
+test('Ctrl+Tab goes round the tabs in both directions', () => {
+  assert.equal(neighbourTab([1, 2, 3], 3, 1), 1)
+  assert.equal(neighbourTab([1, 2, 3], 1, -1), 3)
+  assert.equal(neighbourTab([5], 5, 1), 5)
+})
+
+test('only well-formed tab requests are accepted', () => {
+  assert.deepEqual(sanitizeTabAction({ type: 'new', url: 'file:///x' }), { type: 'new' })
+  assert.deepEqual(sanitizeTabAction({ type: 'close', id: 2 }), { type: 'close', id: 2 })
+  assert.equal(sanitizeTabAction({ type: 'select', id: '2' }), null)
+  assert.equal(sanitizeTabAction({ type: 'open', id: 1 }), null)
+  assert.equal(sanitizeTabAction(null), null)
+})
