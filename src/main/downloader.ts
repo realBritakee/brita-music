@@ -20,7 +20,7 @@ export interface Downloader {
   find(): Promise<void>
   /** Fetches the helper, checks its fingerprint and keeps it only if it runs. Only the person's click starts this. */
   download(): Promise<void>
-  /** Lets the helper update itself (`-U`). Only the person's click starts this. */
+  /** Lets a ready helper update itself (`-U`), silently. The app does this at every start. */
   update(): Promise<void>
   /** The full path of the helper, or null while it is not ready. */
   exePath(): string | null
@@ -43,7 +43,6 @@ export function createDownloader(deps: DownloaderDeps): Downloader {
     current = next
     deps.report(next)
   }
-  const versionNow = (): string | null => (current.kind === 'ready' ? current.version : current.kind === 'error' ? current.version : null)
 
   async function versionOf(file: string): Promise<string | null> {
     try {
@@ -75,7 +74,7 @@ export function createDownloader(deps: DownloaderDeps): Downloader {
     try {
       const got = await fetchChecked()
       if (got.data === undefined) {
-        set({ kind: 'error', message: got.message ?? MESSAGES.offline, version: null })
+        set({ kind: 'error', message: got.message ?? MESSAGES.offline })
         return
       }
       await mkdir(deps.folder, { recursive: true })
@@ -83,7 +82,7 @@ export function createDownloader(deps: DownloaderDeps): Downloader {
       const version = await versionOf(fresh)
       if (version === null) {
         await rm(fresh, { force: true })
-        set({ kind: 'error', message: MESSAGES.noVersion, version: null })
+        set({ kind: 'error', message: MESSAGES.noVersion })
         return
       }
       await rename(fresh, exe)
@@ -91,24 +90,21 @@ export function createDownloader(deps: DownloaderDeps): Downloader {
     } catch (error) {
       console.error('Saving the downloader failed', error)
       await rm(fresh, { force: true }).catch(() => undefined)
-      set({ kind: 'error', message: MESSAGES.offline, version: null })
+      set({ kind: 'error', message: MESSAGES.offline })
     }
   }
 
   async function update(): Promise<void> {
-    if (current.kind !== 'ready' && !(current.kind === 'error' && current.version !== null)) return
-    const before = versionNow()
+    if (current.kind !== 'ready') return
     set({ kind: 'working', what: 'update' })
     try {
       await deps.run(exe, ['-U'])
     } catch (error) {
+      // Without a connection the helper at hand is simply used as it is.
       console.error('Updating the downloader failed', error)
-      set({ kind: 'error', message: MESSAGES.updateFailed, version: before })
-      return
     }
     const version = await versionOf(exe)
-    if (version === null) set({ kind: 'error', message: MESSAGES.updateFailed, version: before })
-    else set({ kind: 'ready', version, note: version === before ? 'Already the newest version.' : `Updated from ${before ?? 'an older version'}.` })
+    set(version === null ? { kind: 'error', message: MESSAGES.broken } : { kind: 'ready', version })
   }
 
   return {
@@ -120,7 +116,7 @@ export function createDownloader(deps: DownloaderDeps): Downloader {
         return
       }
       const version = await versionOf(exe)
-      set(version === null ? { kind: 'error', message: 'The saved downloader does not start. Get it again.', version: null } : { kind: 'ready', version })
+      set(version === null ? { kind: 'error', message: MESSAGES.broken } : { kind: 'ready', version })
     },
     download,
     update,

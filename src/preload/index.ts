@@ -40,7 +40,6 @@ const api: BritaApi = {
   onVideo: (listener) => listen('video:state', listener),
   downloaderState: () => ipcRenderer.invoke('downloader:state'),
   getDownloader: () => ipcRenderer.invoke('downloader:get'),
-  updateDownloader: () => ipcRenderer.invoke('downloader:update'),
   onDownloader: (listener) => listen('downloader:state', listener),
   songDownloadState: () => ipcRenderer.invoke('song-download:state'),
   downloadSong: () => ipcRenderer.invoke('song-download:start'),

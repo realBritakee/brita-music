@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, RotateCw } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { BrowserState, DownloaderState, SongDownloadState } from '../../shared/types'
+import { helperInstalled, helperStripShown } from './downloaderText'
 
 const NOT_STARTED: BrowserState = { url: '', canGoBack: false, canGoForward: false, loading: false }
 
@@ -30,8 +31,7 @@ const followSong = (listener: (state: SongDownloadState) => void) => window.brit
 /** The strip under the helper strip: saves the song of the video on the page into the playlist Downloads. */
 function SongStrip({ helper }: { helper: DownloaderState }) {
   const song = useMainState(SONG_NOT_READ, readSong, followSong, 'the song download state')
-  const helperThere = helper.kind === 'ready' || (helper.kind === 'error' && helper.version !== null)
-  if (!helperThere) return null
+  if (!helperInstalled(helper)) return null
 
   const working = song.kind === 'working'
   // The main process decides whether the page shows a video. After a result the button stays usable; the main process checks again when it is pressed.
@@ -58,26 +58,24 @@ function SongStrip({ helper }: { helper: DownloaderState }) {
   )
 }
 
-/** The strip above the browser: the small helper program that saves songs, fetched once on a click. */
+/** The strip above the browser, only while the helper program that saves songs is missing or broken. It updates itself. */
 function HelperStrip({ helper }: { helper: DownloaderState }) {
+  if (!helperStripShown(helper)) return null
   const working = helper.kind === 'working'
-  const version = helper.kind === 'ready' ? helper.version : helper.kind === 'error' ? helper.version : null
   const text = (): string => {
-    if (helper.kind === 'working') return helper.what === 'download' ? 'Getting the downloader…' : 'Updating the downloader…'
-    if (helper.kind === 'ready') return `Downloader ready, version ${helper.version}.${helper.note === undefined ? '' : ` ${helper.note}`}`
+    if (helper.kind === 'working') return 'Getting the downloader…'
     if (helper.kind === 'error') return helper.message
     return 'To save songs, Brita Music needs a small helper program, the downloader. It is fetched once from its official page.'
   }
-  const act = () => {
-    const call = version === null ? window.brita.getDownloader() : window.brita.updateDownloader()
-    call.catch((error: unknown) => console.error('The downloader action failed', error))
+  const get = () => {
+    window.brita.getDownloader().catch((error: unknown) => console.error('Getting the downloader failed', error))
   }
 
   return (
     <div className="dl-helper" role="status">
       <p className={`dl-helper-text${helper.kind === 'error' ? ' warn' : ''}`}>{text()}</p>
-      <button type="button" className="btn btn-secondary" disabled={working} onClick={act}>
-        {version === null ? 'Get the downloader' : 'Update downloader'}
+      <button type="button" className="btn btn-secondary" disabled={working} onClick={get}>
+        Get the downloader
       </button>
     </div>
   )

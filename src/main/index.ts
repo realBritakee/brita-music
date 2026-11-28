@@ -487,10 +487,10 @@ app.whenReady().then(async () => {
       if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send('downloader:state', state)
     },
   })
-  void downloader.find()
+  // The helper keeps itself up to date: once at every start, silently, like the app's own update check.
+  void downloader.find().then(() => downloader.update())
   ipcMain.handle('downloader:state', () => downloader.state())
   ipcMain.handle('downloader:get', (event) => (fromMainWindow(event.sender) ? downloader.download() : undefined))
-  ipcMain.handle('downloader:update', (event) => (fromMainWindow(event.sender) ? downloader.update() : undefined))
   // Only the app check may put a script in front of the helper's arguments (so a stand-in can play the helper); the installed program never does.
   const testScript = app.isPackaged ? undefined : process.env['BRITA_TEST_DOWNLOADER_SCRIPT']
   songs = createSongDownload({

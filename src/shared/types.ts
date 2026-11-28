@@ -177,9 +177,8 @@ export type VideoCommand =
 export type DownloaderState =
   | { kind: 'missing' }
   | { kind: 'working'; what: 'download' | 'update' }
-  /** `note` tells the result of the last update ("up to date" or "updated from ..."). */
-  | { kind: 'ready'; version: string; note?: string }
-  | { kind: 'error'; message: string; version: string | null }
+  | { kind: 'ready'; version: string }
+  | { kind: 'error'; message: string }
 
 /** Saving the song of the video the browser shows (one at a time). */
 export type SongDownloadState =
@@ -253,8 +252,6 @@ export interface BritaApi {
   downloaderState(): Promise<DownloaderState>
   /** Fetches the helper from its official address and checks its fingerprint. Only the person's click starts this. */
   getDownloader(): Promise<void>
-  /** Lets the helper update itself. Only the person's click starts this. */
-  updateDownloader(): Promise<void>
   onDownloader(listener: (state: DownloaderState) => void): () => void
   /** Where saving a song stands. Later changes arrive through onSongDownload. */
   songDownloadState(): Promise<SongDownloadState>

@@ -46,5 +46,5 @@ export const MESSAGES = {
   wrongChecksum: 'The downloaded file does not match its published fingerprint, so it was thrown away. Try again later.',
   notAProgram: 'The downloaded file is not a program, so it was thrown away.',
   noVersion: 'The downloader was saved but did not report a version, so it was removed.',
-  updateFailed: 'The downloader could not be updated. Check your internet connection and try again.',
+  broken: 'The saved downloader does not start. Get it again.',
 } as const

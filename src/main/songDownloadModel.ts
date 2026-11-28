@@ -95,10 +95,10 @@ export const SONG_MESSAGES = {
   unavailable: 'This video is not available (private, removed or blocked in your country).',
   ageOrLogin: 'YouTube wants a sign-in for this video (age limit or a bot check), so it cannot be saved.',
   network: 'The song could not be fetched. Check your internet connection and try again.',
-  blocked: 'YouTube refused the download. Press "Update downloader" and try again.',
-  noStart: 'The downloader could not be started. Press "Update downloader" or get it again.',
-  noFile: 'The downloader finished but no song file appeared. Press "Update downloader" and try again.',
-  generic: 'The song could not be saved. Press "Update downloader" and try again; YouTube changes often.',
+  blocked: 'YouTube refused the download. Restart Brita Music, which updates the downloader, and try again.',
+  noStart: 'The downloader could not be started. Restart Brita Music and try again.',
+  noFile: 'The downloader finished but no song file appeared. Restart Brita Music and try again.',
+  generic: 'The song could not be saved. Restart Brita Music, which updates the downloader, and try again; YouTube changes often.',
 } as const
 
 /** The last line the helper marked as an error, without its prefix; null if there is none. */

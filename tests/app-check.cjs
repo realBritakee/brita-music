@@ -747,7 +747,7 @@ async function checkAdblockAfterRestart(page, window) {
 }
 
 // Step 21: the downloader helper. A local site stands in for GitHub and serves a copy of node.exe as "yt-dlp.exe"
-// (it reports a version with --version). The check never clicks "Update downloader", because the stand-in would start with -U.
+// (it reports a version with --version). At a restart the app starts it with -U, which the stand-in refuses; the app then keeps it as it is.
 const helperDir = path.join(base, 'userData', 'downloader')
 const helperText = `document.querySelector('.dl-helper-text')?.textContent ?? ''`
 const helperButton = `document.querySelector('.dl-helper .btn')?.textContent ?? ''`
@@ -809,9 +809,10 @@ async function checkDownloader(page) {
     site.mode = 'good'
     site.hits.length = 0
     await page(`document.querySelector('.dl-helper .btn').click()`)
-    report(await waitFor(page, `/Downloader ready/.test(${helperText})`, 30000), 'with the right file the strip says the downloader is ready')
-    report((await page(helperText)).includes(site.version.replace(/^v/, '')) || (await page(helperText)).includes(site.version), 'the strip shows the version the helper reports', `${await page(helperText)} | ${site.version}`)
-    report((await page(helperButton)) === 'Update downloader', 'the button now says "Update downloader"')
+    report(await waitFor(page, `window.brita.downloaderState().then((state) => state.kind === 'ready')`, 30000), 'with the right file the downloader is ready')
+    const ready = await page(`window.brita.downloaderState()`)
+    report(ready.version === site.version || ready.version === site.version.replace(/^v/, ''), 'it reports the version of the helper', `${ready.version} | ${site.version}`)
+    report(await waitFor(page, `document.querySelector('.dl-helper:not(.dl-song)') === null`, 3000), 'the helper strip goes away once the downloader is ready')
     report(fs.existsSync(path.join(helperDir, 'yt-dlp.exe')) && fs.readdirSync(helperDir).length === 1, 'the helper is saved in the data folder and no temporary file is left')
     report(site.hits.length === 2 && site.hits[0].endsWith('/SHA2-256SUMS') && site.hits[1].endsWith('/yt-dlp.exe'), 'it fetched the checksum file and the helper, nothing else', site.hits.join(' '))
   } finally {
@@ -908,8 +909,8 @@ async function checkDownloaderAfterRestart(page) {
   const site = helperSite
   try {
     await page(`${browserLink}.click()`)
-    report(await waitFor(page, `/Downloader ready/.test(${helperText})`, 10000), 'after a restart the downloader is found by itself')
-    report((await page(helperButton)) === 'Update downloader' && site.hits.length === 0, 'after a restart nothing was fetched and the button offers "Update downloader"', site.hits.join(' '))
+    report(await waitFor(page, `window.brita.downloaderState().then((state) => state.kind === 'ready')`, 20000), 'after a restart the downloader is found by itself and stays ready after its own update')
+    report((await page(`document.querySelector('.dl-helper:not(.dl-song)') === null`)) && site.hits.length === 0, 'after a restart nothing was fetched and there is no helper strip', site.hits.join(' '))
   } finally {
     await page(clickNav('All songs'))
   }

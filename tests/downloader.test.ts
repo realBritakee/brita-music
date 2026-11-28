@@ -146,7 +146,7 @@ test('download without a connection gives a plain message', async (t) => {
   t.after(() => rm(r.folder, { recursive: true, force: true }))
   const d = createDownloader(r.deps)
   await d.download()
-  assert.deepEqual(d.state(), { kind: 'error', message: 'The downloader could not be fetched. Check your internet connection and try again.', version: null })
+  assert.deepEqual(d.state(), { kind: 'error', message: 'The downloader could not be fetched. Check your internet connection and try again.' })
   assert.deepEqual(await readdir(r.folder), [])
 })
 
@@ -176,10 +176,10 @@ test('update runs only -U and then reads the new version', async (t) => {
   r.calls.length = 0
   await d.update()
   assert.deepEqual(r.calls.map((c) => c.args), [['-U'], ['--version']])
-  assert.deepEqual(d.state(), { kind: 'ready', version: '2026.03.17', note: 'Already the newest version.' })
+  assert.deepEqual(d.state(), { kind: 'ready', version: '2026.03.17' })
 })
 
-test('an update that changes the version says so', async (t) => {
+test('an update that changes the version reports the new one', async (t) => {
   const r = await rig()
   t.after(() => rm(r.folder, { recursive: true, force: true }))
   const d = createDownloader(r.deps)
@@ -187,19 +187,18 @@ test('an update that changes the version says so', async (t) => {
   const run = r.deps.run
   r.deps.run = async (file, args) => (args[0] === '--version' && r.calls.some((c) => c.args[0] === '-U') ? '2026.12.01\n' : run(file, args))
   await d.update()
-  assert.deepEqual(d.state(), { kind: 'ready', version: '2026.12.01', note: 'Updated from 2026.03.17.' })
+  assert.deepEqual(d.state(), { kind: 'ready', version: '2026.12.01' })
 })
 
-test('a failed update keeps the old version on offer', async (t) => {
+test('a failed update keeps the helper ready with the old version', async (t) => {
   const r = await rig({ update: new Error('no network') })
   t.after(() => rm(r.folder, { recursive: true, force: true }))
+  t.mock.method(console, 'error', () => {})
   const d = createDownloader(r.deps)
   await d.download()
   await d.update()
-  assert.equal(d.state().kind, 'error')
-  assert.equal((d.state() as { version: string | null }).version, '2026.03.17')
-  await d.update()
-  assert.equal(r.calls.filter((c) => c.args[0] === '-U').length, 2, 'it can be tried again')
+  assert.deepEqual(d.state(), { kind: 'ready', version: '2026.03.17' })
+  assert.notEqual(d.exePath(), null)
 })
 
 test('update does nothing while the helper is missing', async (t) => {
