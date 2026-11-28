@@ -34,12 +34,30 @@ async function readJson(file: string): Promise<unknown> {
   }
 }
 
+/** Windows reports these while another program (a virus scanner, an indexer) holds a file for a moment. */
+const BUSY_CODES = ['EPERM', 'EACCES', 'EBUSY']
+
+/** The pause before each further try, in milliseconds. After the last one the error goes to the caller. */
+const RETRY_PAUSES = [20, 50, 100, 200, 400]
+
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (const pause of RETRY_PAUSES) {
+    try {
+      return await rename(from, to)
+    } catch (error) {
+      if (!BUSY_CODES.includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+    }
+    await new Promise((resolve) => setTimeout(resolve, pause))
+  }
+  await rename(from, to)
+}
+
 /** Writes to a temporary file first, so a crash in the middle never leaves a half-written file. */
 async function writeJson(file: string, data: unknown): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true })
   const temporary = `${file}.tmp`
   await writeFile(temporary, JSON.stringify(data), 'utf8')
-  await rename(temporary, file)
+  await renameWithRetry(temporary, file)
 }
 
 function isStringList(value: unknown): value is string[] {
