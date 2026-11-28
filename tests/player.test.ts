@@ -97,7 +97,7 @@ test('folder labels use the last part, or the whole path when two folders end al
   assert.deepEqual(folderLabels(['D:\\']), ['D:'])
 })
 
-const CHOICES = { outputDevice: '', startPlaying: false, restartAfter: 3, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true }
+const CHOICES = { outputDevice: '', startPlaying: false, restartAfter: 3, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true, downloadsAtOnce: 3 }
 
 test('settings: wrong or missing values fall back, good values stay', () => {
   assert.deepEqual(sanitizeSettings(null), { volume: 1, muted: false, shuffle: false, repeat: 'off', lastSong: null, ...CHOICES })
@@ -114,7 +114,7 @@ test('settings: wrong or missing values fall back, good values stay', () => {
 })
 
 test('settings: the choices on the settings page are kept, and wrong ones fall back', () => {
-  const chosen = { startPlaying: true, restartAfter: 0, shuffleAtStart: 'on', repeatAtStart: 'one', closeToTray: true, adBlock: false }
+  const chosen = { startPlaying: true, restartAfter: 0, shuffleAtStart: 'on', repeatAtStart: 'one', closeToTray: true, adBlock: false, downloadsAtOnce: 5 }
   // Blocking is on unless it was switched off, also for a file from an older version.
   assert.equal(sanitizeSettings({ adBlock: 'no' }).adBlock, true)
   assert.deepEqual(sanitizeSettings(chosen), { volume: 1, muted: false, shuffle: false, repeat: 'off', lastSong: null, outputDevice: '', ...chosen })
@@ -126,6 +126,8 @@ test('settings: the choices on the settings page are kept, and wrong ones fall b
   assert.equal(sanitizeSettings({}).closeToTray, false)
   assert.equal(sanitizeSettings({ shuffleAtStart: 'sometimes' }).shuffleAtStart, 'remember')
   assert.equal(sanitizeSettings({ repeatAtStart: 'on' }).repeatAtStart, 'remember')
+  assert.equal(sanitizeSettings({ downloadsAtOnce: 1 }).downloadsAtOnce, 1)
+  for (const wrong of [0, 6, 2.5, '2', null]) assert.equal(sanitizeSettings({ downloadsAtOnce: wrong }).downloadsAtOnce, 3, String(wrong))
 })
 
 test('settings: a file from before the settings page keeps its values and gets the default choices', () => {

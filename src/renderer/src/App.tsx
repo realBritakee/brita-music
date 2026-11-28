@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
-  ArrowDown, ArrowUp, ArrowUpToLine, Check, Copy, Disc3, FolderOpen, FolderPlus, Globe, Heart, History,Library as LibraryIcon, ListEnd, ListMusic, ListOrdered, ListPlus, Music,
+  ArrowDown, ArrowUp, ArrowUpToLine, Check, Copy, Disc3, Download, FolderOpen, FolderPlus, Globe, Heart, History,Library as LibraryIcon, ListEnd, ListMusic, ListOrdered, ListPlus, Music,
   Moon, Pause, PictureInPicture2, Play, RefreshCw, Repeat, Repeat1, Search, Settings as SettingsIcon, Shuffle, SkipBack, SkipForward, Speaker, User, Volume1, Volume2,
   TrendingUp, Video, VolumeX, X, type LucideIcon,
 } from 'lucide-react'
@@ -11,6 +11,7 @@ import { folderLabels } from './queue'
 import type { SortKey } from './search'
 import { SLEEP_MINUTES, sleepLabel, sleepTitle } from './sleep'
 import { DownloadPage } from './Download'
+import { DownloadsPage } from './Downloads'
 import { AddFolderButton, SettingsPage, UpdateActions, updateText } from './Settings'
 import { songsInView, useMusic, visibleSongs } from './store'
 import { formatTime } from './time'
@@ -35,7 +36,7 @@ function useSpaceBar(): void {
         || (target instanceof HTMLInputElement && target.type !== 'range' && target.type !== 'checkbox'))
       if (typing) return
       // On the settings page and in a menu the space bar keeps its normal job (pressing the focused button).
-      if (target instanceof HTMLElement && target.closest('.settings, .ctx-menu, .out-menu') !== null) return
+      if (target instanceof HTMLElement && target.closest('.settings, .transfers, .ctx-menu, .out-menu') !== null) return
       // Stops a focused button (such as the song just clicked) from also reacting to the space bar.
       event.preventDefault()
       useMusic.getState().togglePlay()
@@ -178,6 +179,7 @@ export function App() {
         <UpdateBanner />
         {page === 'settings' && <SettingsPage />}
         {page === 'download' && <DownloadPage />}
+        {page === 'transfers' && <DownloadsPage />}
         {page === 'library' && (hasFolder || loading ? <SongList /> : <FirstStart />)}
       </main>
       {queueOpen && <QueuePanel />}
@@ -432,6 +434,7 @@ function Sidebar({ dragging }: { dragging: boolean }) {
   const inLibrary = page === 'library'
   const inSettings = page === 'settings'
   const inDownload = page === 'download'
+  const inTransfers = page === 'transfers'
 
   return (
     <aside className="side">
@@ -490,6 +493,15 @@ function Sidebar({ dragging }: { dragging: boolean }) {
         >
           <Globe className="i" aria-hidden />
           <span className="s-name">Browser</span>
+        </button>
+        <button
+          type="button"
+          className={`s-link${inTransfers ? ' on' : ''}`}
+          aria-current={inTransfers ? 'page' : undefined}
+          onClick={() => setPage(inTransfers ? 'library' : 'transfers')}
+        >
+          <Download className="i" aria-hidden />
+          <span className="s-name">Downloads</span>
         </button>
         <button
           type="button"

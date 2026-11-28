@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { DEFAULT_RESTART_AFTER } from '../../shared/choices'
+import { DEFAULT_DOWNLOADS_AT_ONCE, DEFAULT_RESTART_AFTER } from '../../shared/choices'
 import type { CreateResult, Library, MediaKey, Play, Preferences, Progress, RepeatMode, Settings, Song, UpdateState, VideoState } from '../../shared/types'
 import { FAVORITES_VIEW, onlyFavorites, toggled } from './favorites'
 import { heardBetween, mostPlayedSongs, MOST_VIEW, recentSongs, RECENT_VIEW, recordPlay, secondsToCount } from './history'
@@ -13,10 +13,11 @@ import { fadeFactor, FADE_SECONDS, secondsLeft, sleepAfter, SLEEP_OFF, type Slee
 export type View = 'all' | string
 
 /** The two screens of the window: the song list, or the settings. */
-export type Page = 'library' | 'settings' | 'download'
+/** `download` is the Browser page; `transfers` is the Downloads page. */
+export type Page = 'library' | 'settings' | 'download' | 'transfers'
 
 const EMPTY_LIBRARY: Library = { folders: [], playlists: [], songs: [], unreadable: [], missing: [] }
-const DEFAULT_PREFERENCES: Preferences = { startPlaying: false, restartAfter: DEFAULT_RESTART_AFTER, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true }
+const DEFAULT_PREFERENCES: Preferences = { startPlaying: false, restartAfter: DEFAULT_RESTART_AFTER, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true, downloadsAtOnce: DEFAULT_DOWNLOADS_AT_ONCE }
 const NOTICE_SECONDS = 8
 const OPEN_NEW_PLAYLIST_SECONDS = 15
 /** The queue panel lists at most this many songs; a library of 20,000 songs must not become 20,000 rows. */
@@ -522,14 +523,14 @@ async function restoreSettings(): Promise<void> {
   audio.volume = settings.volume
   audio.muted = settings.muted
   restorePath = settings.lastSong
-  const { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock } = settings
+  const { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock, downloadsAtOnce } = settings
   useMusic.setState({
     volume: settings.volume,
     muted: settings.muted,
     shuffle: shuffleAtStart(shuffleChoice, settings.shuffle),
     repeat: repeatAtStart(repeatChoice, settings.repeat),
     outputId: settings.outputDevice,
-    prefs: { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock },
+    prefs: { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock, downloadsAtOnce },
   })
   settingsReady = true
 }

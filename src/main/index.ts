@@ -3,6 +3,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import type { Adblock } from './adblock.ts'
 import { startAdblock } from './adblockSetup.ts'
 import { createInterface } from 'node:readline'
+import { existsSync, rmSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { HOME_URL, sanitizeBounds, sanitizeTabAction } from './browserModel.ts'
@@ -45,18 +46,15 @@ let browser: BrowserPane | null = null
 /** Reads and controls the video that plays in the browser view. */
 let video: VideoRemote | null = null
 let thumbar: ThumbarController | null = null
-/** The downloader while it saves a song, so quitting can stop it. */
-let songProcess: ChildProcess | null = null
-/** Saves the song of the video the browser shows. */
+/** Saves songs of videos the browser shows, several at once. */
 let songs: SongDownload | null = null
 /** Blocks ads and trackers in the browser view. */
 let adblock: Adblock | null = null
 
-/** Stops the downloader and what it started (its program starts a second process), so no download outlives the app. */
-function stopSongDownload(): void {
-  const pid = songProcess?.pid
-  if (pid === undefined) return
-  spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+/** Stops a downloader and what it started (its program starts a second process), so no download outlives the app or a cancel. */
+function stopProcessTree(child: ChildProcess): void {
+  if (child.pid === undefined || child.exitCode !== null) return
+  spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
 }
 /** Set once the program is really leaving, so closing the window no longer hides it in the tray. */
 let quitting = false
@@ -263,6 +261,7 @@ function storeSettings(data: unknown): void {
   const settings = sanitizeSettings(data)
   applyTraySetting(settings.closeToTray)
   void adblock?.setEnabled(settings.adBlock)
+  songs?.setLimit(settings.downloadsAtOnce)
   settingsWrite = settingsWrite
     .then(() => saveSettings(settingsFile(), settings))
     .catch((error: unknown) => console.error('Could not save the settings', error))
@@ -497,31 +496,59 @@ app.whenReady().then(async () => {
   ipcMain.handle('downloader:get', (event) => (fromMainWindow(event.sender) ? downloader.download() : undefined))
   // Only the app check may put a script in front of the helper's arguments (so a stand-in can play the helper); the installed program never does.
   const testScript = app.isPackaged ? undefined : process.env['BRITA_TEST_DOWNLOADER_SCRIPT']
+  const tempFolder = path.join(app.getPath('userData'), 'downloader', 'tmp')
+  // Unfinished files of an earlier run cannot be continued, so they go before anything new starts.
+  try {
+    rmSync(tempFolder, { recursive: true, force: true })
+  } catch (error) {
+    console.error('Could not remove old unfinished downloads', error)
+  }
+  const toMainWindow = (channel: string, value: unknown): void => {
+    if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, value)
+  }
   songs = createSongDownload({
     helper: () => downloader.exePath(),
     // Only the app check may name the page address itself (its test site is not on YouTube); the installed program never does.
     currentUrl: () => (app.isPackaged ? undefined : process.env['BRITA_TEST_VIDEO_URL']) || browser?.state().url || '',
-    musicFolder: () => folders[0] ?? null,
-    tempFolder: path.join(app.getPath('userData'), 'downloader', 'tmp'),
-    start: (exe, args, onLine) => new Promise((resolve, reject) => {
-      const child = spawn(exe, testScript === undefined ? [...args] : [testScript, ...args], { windowsHide: true })
-      songProcess = child
-      let stderr = ''
-      child.stderr.setEncoding('utf8')
-      child.stderr.on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-20000) })
-      createInterface({ input: child.stdout.setEncoding('utf8') }).on('line', onLine)
-      child.once('error', (error) => { songProcess = null; reject(error) })
-      child.once('close', (code) => { songProcess = null; resolve({ code, stderr }) })
-    }),
-    report: (state) => {
-      if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send('song-download:state', state)
+    pageTitle: () => {
+      const state = browser?.state()
+      return state?.tabs.find((tab) => tab.id === state.activeTab)?.title ?? ''
     },
+    musicFolder: () => folders[0] ?? null,
+    tempFolder,
+    start: (exe, args, onLine) => {
+      const child = spawn(exe, testScript === undefined ? [...args] : [testScript, ...args], { windowsHide: true })
+      const ended = new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
+        let stderr = ''
+        child.stderr.setEncoding('utf8')
+        child.stderr.on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-20000) })
+        createInterface({ input: child.stdout.setEncoding('utf8') }).on('line', onLine)
+        child.once('error', reject)
+        child.once('close', (code) => resolve({ code, stderr }))
+      })
+      return { ended, stop: () => stopProcessTree(child) }
+    },
+    report: (state) => toMainWindow('song-download:state', state),
+    reportList: (items) => toMainWindow('downloads:list', items),
     saved: () => {
       if (mainWindow !== null && !mainWindow.isDestroyed()) void refresh(mainWindow.webContents)
     },
   })
   ipcMain.handle('song-download:state', () => songs?.state() ?? { kind: 'idle', canSave: false })
   ipcMain.handle('song-download:start', (event) => (fromMainWindow(event.sender) ? songs?.download() : undefined))
+  ipcMain.handle('downloads:list', () => songs?.list() ?? [])
+  ipcMain.on('downloads:cancel', (event, id: unknown) => {
+    if (fromMainWindow(event.sender) && typeof id === 'number') songs?.cancel(id)
+  })
+  ipcMain.on('downloads:clear', (event) => {
+    if (fromMainWindow(event.sender)) songs?.clearFinished()
+  })
+  ipcMain.handle('downloads:show', (event, id: unknown) => {
+    const file = fromMainWindow(event.sender) && typeof id === 'number' ? songs?.fileOf(id) ?? null : null
+    if (file === null || !existsSync(file)) return false
+    shell.showItemInFolder(file)
+    return true
+  })
   ipcMain.handle('browser:state', () => browser?.state() ?? { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: [], activeTab: 0 })
   ipcMain.handle('app:version', () => app.getVersion())
   ipcMain.handle('update:state', () => updates.state())
@@ -536,6 +563,7 @@ app.whenReady().then(async () => {
   try {
     const settings = await loadSettings(settingsFile())
     applyTraySetting(settings.closeToTray)
+    songs.setLimit(settings.downloadsAtOnce)
     // Not awaited: the window must not wait for the filter lists.
     void adblock.setEnabled(settings.adBlock)
   } catch (error) {
@@ -567,7 +595,7 @@ app.whenReady().then(async () => {
 })
 
 app.on('will-quit', () => {
-  stopSongDownload()
+  songs?.stopAll()
   globalShortcut.unregisterAll()
   watcher.close()
 })

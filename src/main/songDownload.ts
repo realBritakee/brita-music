@@ -1,31 +1,73 @@
-import { mkdir, readdir, stat } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
-import type { SongDownloadState } from '../shared/types.ts'
-import { DOWNLOADS_FOLDER, downloadArgs, failureMessage, idle, parseOutputLine, SONG_MESSAGES, songName, videoLink } from './songDownloadModel.ts'
+import type { DownloadItem, SongDownloadState } from '../shared/types.ts'
+import { DEFAULT_DOWNLOADS_AT_ONCE } from '../shared/choices.ts'
+import { DOWNLOADS_FOLDER, downloadArgs, failureMessage, idle, nameFromPageTitle, parseOutputLine, percentOf, SONG_MESSAGES, songName, videoLink } from './songDownloadModel.ts'
+
+/** A started helper: how it ended, and a way to end it early. */
+export interface RunningHelper {
+  ended: Promise<{ code: number | null; stderr: string }>
+  /** Ends the helper and everything it started. */
+  stop(): void
+}
 
 export interface SongDownloadDeps {
   /** The full path of the downloader, or null while it is not ready. */
   helper(): string | null
   /** The address the browser view shows right now. */
   currentUrl(): string
+  /** The title of the page the browser view shows right now. */
+  pageTitle(): string
   /** The first music folder, or null if none was added. */
   musicFolder(): string | null
-  /** Where the helper keeps unfinished files (inside the app's own data). */
+  /** Where the helper keeps unfinished files (inside the app's own data). Every download gets its own folder in it. */
   tempFolder: string
-  /** Starts the helper with a list of arguments, calls `onLine` for each line it prints, and returns how it ended. */
-  start(exe: string, args: readonly string[], onLine: (line: string) => void): Promise<{ code: number | null; stderr: string }>
+  /** Starts the helper with a list of arguments and calls `onLine` for each line it prints. */
+  start(exe: string, args: readonly string[], onLine: (line: string) => void): RunningHelper
+  /** What the Browser page should say about the video it shows. */
   report(state: SongDownloadState): void
+  /** The entries of the Downloads page changed. */
+  reportList(items: DownloadItem[]): void
   /** A new song was written; the library should look again. */
   saved(): void
 }
 
 export interface SongDownload {
   state(): SongDownloadState
-  /** Saves the song of the video the browser shows. Only the person's click starts this. */
+  list(): DownloadItem[]
+  /** Adds the video the browser shows to the list. Only the person's click starts this. Resolves when that download has ended. */
   download(): Promise<void>
-  /** The browser may have moved: re-reads whether a video is shown, and clears an old message when the address is a new one. Never interrupts a download. */
+  /** Stops a waiting or running download and takes it off the list. */
+  cancel(id: number): void
+  clearFinished(): void
+  /** How many may run at the same time. Running ones are never stopped by a lower number. */
+  setLimit(limit: number): void
+  /** The saved file of a finished entry, or null. */
+  fileOf(id: number): string | null
+  /** The program is leaving: ends every running helper and starts nothing more. */
+  stopAll(): void
+  /** The browser may have moved: re-reads whether a video is shown, and clears an old message when the address is a new one. */
   pageChanged(): void
 }
+
+interface Job {
+  item: DownloadItem
+  link: string
+  home: string
+  /** The title the helper reported, or null before that. */
+  title: string | null
+  file: string | null
+  running: RunningHelper | null
+  cancelled: boolean
+  /** Tells whoever added the job that it is over. */
+  settle(): void
+}
+
+type Outcome = { status: 'done'; file: string; already: boolean } | { status: 'failed'; message: string }
+
+const failed = (message: string): Outcome => ({ status: 'failed', message })
+
+const isActive = (item: DownloadItem): boolean => item.status === 'waiting' || item.status === 'downloading'
 
 async function isFolder(folder: string): Promise<boolean> {
   try {
@@ -43,101 +85,225 @@ async function namesIn(folder: string): Promise<Set<string>> {
   }
 }
 
-export function createSongDownload(deps: SongDownloadDeps): SongDownload {
-  let current: SongDownloadState = idle(false)
-  let seen = ''
-  const set = (next: SongDownloadState) => {
-    current = next
-    deps.report(next)
+async function removeTemp(folder: string): Promise<void> {
+  try {
+    await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  } catch (error) {
+    console.error('Could not remove the unfinished files of a download', error)
   }
-  const fail = (message: string): null => {
-    set({ kind: 'error', message })
-    return null
+}
+
+function newItem(id: number, name: string): DownloadItem {
+  return { id, name, status: 'waiting', received: null, total: null, speed: null, eta: null, already: false, message: null }
+}
+
+export function createSongDownload(deps: SongDownloadDeps): SongDownload {
+  let jobs: Job[] = []
+  let nextId = 1
+  let limit: number = DEFAULT_DOWNLOADS_AT_ONCE
+  let closed = false
+  let seen = ''
+  /** The last result or refusal, shown on the Browser page while it stays on that address. */
+  let result: { address: string; state: SongDownloadState } | null = null
+
+  function state(): SongDownloadState {
+    const address = deps.currentUrl()
+    const link = videoLink(address)
+    const job = jobs.find((entry) => entry.link === link && isActive(entry.item))
+    if (job?.item.status === 'waiting') return { kind: 'waiting', title: job.title }
+    if (job !== undefined) return { kind: 'working', title: job.title, percent: percentOf(job.item.received, job.item.total) }
+    if (result !== null && result.address === address) return result.state
+    return idle(link !== null)
   }
 
-  /** Checks everything that must be true before the helper starts. Returns what it needs, or null after reporting why not. */
-  async function prepare(): Promise<{ exe: string; link: string; home: string } | null> {
-    const exe = deps.helper()
-    if (exe === null) return fail(SONG_MESSAGES.noHelper)
-    const link = videoLink(deps.currentUrl())
-    if (link === null) return fail(SONG_MESSAGES.notAVideo)
-    const music = deps.musicFolder()
-    if (music === null) return fail(SONG_MESSAGES.noMusicFolder)
-    if (!(await isFolder(music))) return fail(SONG_MESSAGES.folderGone)
-    const home = path.join(music, DOWNLOADS_FOLDER)
+  const list = (): DownloadItem[] => jobs.map((job) => ({ ...job.item }))
+
+  function publish(): void {
+    // While the program leaves, the window and its browser view may be gone already.
+    if (closed) return
+    deps.report(state())
+    deps.reportList(list())
+  }
+
+  function refuse(message: string): Promise<void> {
+    result = { address: deps.currentUrl(), state: { kind: 'error', message } }
+    deps.report(state())
+    return Promise.resolve()
+  }
+
+  /** Runs the helper for one job. Returns how it ended, or null if the person cancelled it. */
+  async function work(job: Job, temp: string): Promise<Outcome | null> {
+    if (!(await isFolder(path.dirname(job.home)))) return failed(SONG_MESSAGES.folderGone)
     try {
-      await mkdir(home, { recursive: true })
-      await mkdir(deps.tempFolder, { recursive: true })
+      await mkdir(job.home, { recursive: true })
+      await mkdir(temp, { recursive: true })
     } catch (error) {
       console.error('Could not make the Downloads folder', error)
-      return fail(SONG_MESSAGES.folderGone)
+      return failed(SONG_MESSAGES.folderGone)
     }
-    return { exe, link, home }
-  }
-
-  let busy = false
-  async function download(): Promise<void> {
-    if (busy) return
-    busy = true
-    try {
-      await run()
-    } finally {
-      busy = false
-    }
-  }
-
-  async function run(): Promise<void> {
-    const ready = await prepare()
-    if (ready === null) return
-    const before = await namesIn(ready.home)
-    let title: string | null = null
-    let percent: number | null = null
-    let file: string | null = null
-    set({ kind: 'working', title, percent })
-
-    const onLine = (line: string) => {
-      const event = parseOutputLine(line)
-      if (event === null) return
-      if (event.kind === 'file') {
-        file = event.file
-        return
-      }
-      if (event.kind === 'title') title = event.title
-      else percent = event.percent
-      set({ kind: 'working', title, percent })
-    }
+    const exe = deps.helper()
+    if (exe === null) return failed(SONG_MESSAGES.noHelper)
+    const before = await namesIn(job.home)
+    if (job.cancelled) return null
 
     let ended: { code: number | null; stderr: string }
     try {
-      ended = await deps.start(ready.exe, downloadArgs(ready.home, deps.tempFolder, ready.link), onLine)
+      job.running = deps.start(exe, downloadArgs(job.home, temp, job.link), (line) => read(job, line))
+      ended = await job.running.ended
     } catch (error) {
       console.error('The downloader could not be started', error)
-      fail(SONG_MESSAGES.noStart)
-      return
+      return failed(SONG_MESSAGES.noStart)
     }
+    if (job.cancelled) return null
     if (ended.code !== 0) {
       console.error('The downloader failed', ended.code, ended.stderr.slice(-600))
-      fail(failureMessage(ended.stderr))
+      return failed(failureMessage(ended.stderr))
+    }
+    if (job.file === null) return failed(SONG_MESSAGES.noFile)
+    const name = path.basename(job.file)
+    // A file still in the unfinished folder was not moved: a song of that name is in Downloads already.
+    const stayed = job.file.toLowerCase().startsWith(`${temp.toLowerCase()}${path.sep}`)
+    return { status: 'done', file: path.join(job.home, name), already: stayed || before.has(name.toLowerCase()) }
+  }
+
+  /** One line of the helper's output. */
+  function read(job: Job, line: string): void {
+    if (job.cancelled) return
+    const event = parseOutputLine(line)
+    if (event === null) return
+    if (event.kind === 'file') {
+      job.file = event.file
       return
     }
-    if (file === null) {
-      fail(SONG_MESSAGES.noFile)
-      return
+    if (event.kind === 'title') {
+      job.title = event.title
+      if (event.title !== '') job.item.name = event.title
+    } else {
+      Object.assign(job.item, { received: event.received, total: event.total, speed: event.speed, eta: event.eta })
     }
-    const already = before.has(path.basename(file).toLowerCase())
-    set({ kind: 'done', name: songName(file), already })
-    if (!already) deps.saved()
+    publish()
+  }
+
+  function finish(job: Job, outcome: Outcome): void {
+    Object.assign(job.item, { status: outcome.status, speed: null, eta: null })
+    let shown: SongDownloadState
+    if (outcome.status === 'failed') {
+      job.item.message = outcome.message
+      shown = { kind: 'error', message: outcome.message }
+    } else {
+      job.file = outcome.file
+      job.item.already = outcome.already
+      job.item.name = songName(outcome.file)
+      shown = { kind: 'done', name: job.item.name, already: outcome.already }
+    }
+    const address = deps.currentUrl()
+    if (videoLink(address) === job.link) result = { address, state: shown }
+    if (outcome.status === 'done' && !outcome.already) deps.saved()
+  }
+
+  async function run(job: Job): Promise<void> {
+    const temp = path.join(deps.tempFolder, String(job.item.id))
+    try {
+      const outcome = await work(job, temp)
+      if (outcome !== null) finish(job, outcome)
+    } catch (error) {
+      console.error('A download broke off', error)
+      finish(job, failed(SONG_MESSAGES.generic))
+    } finally {
+      await removeTemp(temp)
+      pump()
+      publish()
+      job.settle()
+    }
+  }
+
+  /** Starts waiting jobs, oldest first, while there is a free place. */
+  function pump(): void {
+    if (closed) return
+    let running = jobs.filter((job) => job.item.status === 'downloading').length
+    for (const job of jobs) {
+      if (running >= limit) return
+      if (job.item.status !== 'waiting') continue
+      job.item.status = 'downloading'
+      running += 1
+      void run(job)
+    }
+  }
+
+  function download(): Promise<void> {
+    if (deps.helper() === null) return refuse(SONG_MESSAGES.noHelper)
+    const link = videoLink(deps.currentUrl())
+    if (link === null) return refuse(SONG_MESSAGES.notAVideo)
+    const music = deps.musicFolder()
+    if (music === null) return refuse(SONG_MESSAGES.noMusicFolder)
+    if (jobs.some((job) => job.link === link && isActive(job.item))) return Promise.resolve()
+
+    // A new try replaces the finished or failed entry of the same video.
+    jobs = jobs.filter((job) => job.link !== link)
+    result = null
+    return new Promise<void>((resolve) => {
+      jobs.push({
+        item: newItem(nextId++, nameFromPageTitle(deps.pageTitle())),
+        link,
+        home: path.join(music, DOWNLOADS_FOLDER),
+        title: null,
+        file: null,
+        running: null,
+        cancelled: false,
+        settle: resolve,
+      })
+      pump()
+      publish()
+    })
+  }
+
+  function cancel(id: number): void {
+    const job = jobs.find((entry) => entry.item.id === id)
+    if (job === undefined || !isActive(job.item)) return
+    const waiting = job.item.status === 'waiting'
+    job.cancelled = true
+    jobs = jobs.filter((entry) => entry !== job)
+    // A running job settles itself once its helper has ended; a waiting one never starts.
+    if (waiting) job.settle()
+    else job.running?.stop()
+    pump()
+    publish()
   }
 
   return {
-    state: () => current,
+    state,
+    list,
     download,
+    cancel,
+    clearFinished() {
+      jobs = jobs.filter((job) => isActive(job.item))
+      publish()
+    },
+    setLimit(next) {
+      // Every saved setting passes through here, a volume change too.
+      if (next === limit) return
+      limit = next
+      pump()
+      publish()
+    },
+    fileOf(id) {
+      const job = jobs.find((entry) => entry.item.id === id)
+      return job?.item.status === 'done' ? job.file : null
+    },
+    stopAll() {
+      closed = true
+      for (const job of jobs) {
+        if (!isActive(job.item)) continue
+        job.cancelled = true
+        job.running?.stop()
+      }
+    },
     pageChanged() {
-      if (busy) return
       const address = deps.currentUrl()
       if (address === seen) return
       seen = address
-      set(idle(videoLink(address) !== null))
+      if (result !== null && result.address !== address) result = null
+      deps.report(state())
     },
   }
 }

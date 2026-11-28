@@ -2,26 +2,12 @@ import { ArrowLeft, ArrowRight, Plus, RotateCw, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { BrowserState, DownloaderState, SongDownloadState } from '../../shared/types'
 import { helperInstalled, helperStripShown } from './downloaderText'
+import { useMainState } from './useMainState'
 
 const NOT_STARTED: BrowserState = { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: [], activeTab: 0 }
 
 const HELPER_NOT_READ: DownloaderState = { kind: 'missing' }
 const SONG_NOT_READ: SongDownloadState = { kind: 'idle', canSave: false }
-
-/** Keeps a value that the main process owns: reads it once, then follows its changes. */
-function useMainState<T>(initial: T, read: () => Promise<T>, follow: (listener: (value: T) => void) => () => void, what: string): T {
-  const [value, setValue] = useState<T>(initial)
-  useEffect(() => {
-    let alive = true
-    read().then((now) => { if (alive) setValue(now) }).catch((error: unknown) => console.error(`Could not read ${what}`, error))
-    const stop = follow(setValue)
-    return () => {
-      alive = false
-      stop()
-    }
-  }, [read, follow, what])
-  return value
-}
 
 const readHelper = () => window.brita.downloaderState()
 const followHelper = (listener: (state: DownloaderState) => void) => window.brita.onDownloader(listener)
@@ -34,10 +20,13 @@ function SongStrip({ helper }: { helper: DownloaderState }) {
   if (!helperInstalled(helper)) return null
 
   const working = song.kind === 'working'
+  // This video is in the list already, so pressing again would add nothing.
+  const listed = working || song.kind === 'waiting'
   // The main process decides whether the page shows a video. After a result the button stays usable; the main process checks again when it is pressed.
   const onVideo = song.kind !== 'idle' || song.canSave
   const percent = song.kind === 'working' ? song.percent : null
   const text = (): string => {
+    if (song.kind === 'waiting') return 'Waiting for its turn. The Downloads page shows the list.'
     if (song.kind === 'working') return `Saving ${song.title === null ? 'the song' : `"${song.title}"`}${percent === null ? '…' : `… ${percent}%`}`
     if (song.kind === 'done') return song.already ? `"${song.name}" is already in the playlist Downloads.` : `Saved "${song.name}" to the playlist Downloads.`
     if (song.kind === 'error') return song.message
@@ -51,7 +40,7 @@ function SongStrip({ helper }: { helper: DownloaderState }) {
     <div className="dl-helper dl-song" role="status">
       <p className={`dl-helper-text${song.kind === 'error' ? ' warn' : ''}`}>{text()}</p>
       {working && <div className="dl-bar" aria-hidden><div className="dl-bar-fill" style={{ width: `${percent ?? 0}%` }} /></div>}
-      <button type="button" className="btn btn-primary" disabled={working || !onVideo || helper.kind !== 'ready'} onClick={start}>
+      <button type="button" className="btn btn-primary" disabled={listed || !onVideo || helper.kind !== 'ready'} onClick={start}>
         Download this song
       </button>
     </div>

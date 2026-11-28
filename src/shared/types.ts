@@ -68,6 +68,8 @@ export interface Preferences {
   closeToTray: boolean
   /** Ads and trackers are blocked in the Browser page. */
   adBlock: boolean
+  /** How many downloads may run at the same time. */
+  downloadsAtOnce: number
 }
 
 /** What the player remembers between starts. */
@@ -185,10 +187,27 @@ export type DownloaderState =
   | { kind: 'ready'; version: string }
   | { kind: 'error'; message: string }
 
-/** Saving the song of the video the browser shows (one at a time). */
+/** One entry of the Downloads page. Sizes are bytes, `speed` is bytes per second, `eta` is seconds; null while unknown. */
+export interface DownloadItem {
+  id: number
+  name: string
+  status: 'waiting' | 'downloading' | 'done' | 'failed'
+  received: number | null
+  total: number | null
+  speed: number | null
+  eta: number | null
+  /** True when the song was in Downloads before, so nothing was written. */
+  already: boolean
+  /** Plain words about why it failed, or null. */
+  message: string | null
+}
+
+/** What the Browser page says about the song of the video it shows. */
 export type SongDownloadState =
   /** `canSave` is true while the browser shows a single video (the main process decides; the page only shows it). */
   | { kind: 'idle'; canSave: boolean }
+  /** This video is in the list and waits for a free place. */
+  | { kind: 'waiting'; title: string | null }
   /** `percent` is null until the helper knows the size. */
   | { kind: 'working'; title: string | null; percent: number | null }
   /** `already` is true when the song was in Downloads before, so nothing was written. */
@@ -262,9 +281,18 @@ export interface BritaApi {
   onDownloader(listener: (state: DownloaderState) => void): () => void
   /** Where saving a song stands. Later changes arrive through onSongDownload. */
   songDownloadState(): Promise<SongDownloadState>
-  /** Saves the audio of the video the browser shows into the playlist Downloads, as M4A. Only the person's click starts this; the address is the browser's own. */
+  /** Adds the video the browser shows to the downloads: its audio goes into the playlist Downloads, as M4A. Only the person's click starts this; the address is the browser's own. */
   downloadSong(): Promise<void>
   onSongDownload(listener: (state: SongDownloadState) => void): () => void
+  /** The entries of the Downloads page, oldest first. Later changes arrive through onDownloads. */
+  downloadsList(): Promise<DownloadItem[]>
+  onDownloads(listener: (items: DownloadItem[]) => void): () => void
+  /** Stops a waiting or running download and takes it off the list. */
+  cancelDownload(id: number): void
+  /** Takes finished and failed entries off the list. The saved songs stay. */
+  clearDownloads(): void
+  /** Opens Windows Explorer with the saved song selected. False if the file is gone. */
+  showDownload(id: number): Promise<boolean>
   browserState(): Promise<BrowserState>
   onBrowser(listener: (state: BrowserState) => void): () => void
   /** Tells the tray menu, the taskbar and the mini player whether music plays and which song is loaded. */

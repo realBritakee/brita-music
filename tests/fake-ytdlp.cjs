@@ -11,7 +11,9 @@ fs.appendFileSync(process.env.BRITA_FAKE_YTDLP_LOG, `${JSON.stringify(args)}\n`)
 
 const mode = process.env.BRITA_FAKE_YTDLP ?? 'ok'
 const home = args.find((arg) => arg.startsWith('home:'))?.slice('home:'.length)
-const title = 'Fake Tune ÄÖ 日本'
+// The video the check normally saves keeps its title; any other video gets its own, so several downloads write different files.
+const id = (args[args.length - 1] ?? '').split('v=')[1] ?? ''
+const title = id === 'jNQXAC9IVRw' ? 'Fake Tune ÄÖ 日本' : `Fake Tune ${id}`
 
 async function main() {
   if (mode === 'fail') {
@@ -19,12 +21,12 @@ async function main() {
     process.exit(1)
   }
   process.stdout.write(`BRITA-TITLE|${title}\n`)
-  process.stdout.write('BRITA-PROGRESS|downloading|400|1000|NA\n')
+  process.stdout.write('BRITA-PROGRESS|downloading|400|1000|NA|200|3\n')
   if (mode === 'slow') {
     const gate = process.env.BRITA_FAKE_YTDLP_GATE
     while (!fs.existsSync(gate)) await new Promise((resolve) => setTimeout(resolve, 50))
   }
-  process.stdout.write('BRITA-PROGRESS|finished|1000|1000|NA\n')
+  process.stdout.write('BRITA-PROGRESS|finished|1000|1000|NA|NA|NA\n')
   const file = path.join(home, `${title}.m4a`)
   // The real helper never overwrites: a file that exists stays as it is, and the path is printed all the same.
   if (!fs.existsSync(file)) fs.writeFileSync(file, makeMp3({ title }))

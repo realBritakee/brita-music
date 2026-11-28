@@ -50,16 +50,24 @@ export function downloadArgs(home: string, temp: string, link: string): string[]
     '-P', `home:${home}`, '-P', `temp:${temp}`,
     '-o', '%(title)s.%(ext)s',
     '--newline', '--progress',
-    '--progress-template', `download:${PROGRESS_TAG}|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s`,
+    '--progress-template', `download:${PROGRESS_TAG}|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s`,
     '--print', `before_dl:${TITLE_TAG}|%(title)s`,
     '--print', `after_move:${FILE_TAG}|%(filepath)s`,
     '--', link,
   ]
 }
 
+/** Sizes in bytes, `speed` in bytes per second, `eta` in seconds; null while the helper does not know. */
+export interface Transfer {
+  received: number | null
+  total: number | null
+  speed: number | null
+  eta: number | null
+}
+
 export type OutputEvent =
   | { kind: 'title'; title: string }
-  | { kind: 'progress'; percent: number | null }
+  | ({ kind: 'progress'; finished: boolean } & Transfer)
   | { kind: 'file'; file: string }
 
 function numberOrNull(text: string | undefined): number | null {
@@ -77,12 +85,25 @@ export function parseOutputLine(line: string): OutputEvent | null {
     return file === '' ? null : { kind: 'file', file }
   }
   if (!clean.startsWith(`${PROGRESS_TAG}|`)) return null
-  const [status, done, total, estimate] = clean.slice(PROGRESS_TAG.length + 1).split('|')
-  if (status === 'finished') return { kind: 'progress', percent: 100 }
+  const [status, done, total, estimate, speed, eta] = clean.slice(PROGRESS_TAG.length + 1).split('|')
   const size = numberOrNull(total) ?? numberOrNull(estimate)
+  const whole = size === null || size === 0 ? null : Math.round(size)
   const have = numberOrNull(done)
-  if (size === null || size === 0 || have === null) return { kind: 'progress', percent: null }
-  return { kind: 'progress', percent: Math.min(99, Math.floor((have / size) * 100)) }
+  if (status === 'finished') return { kind: 'progress', finished: true, received: whole ?? have, total: whole ?? have, speed: null, eta: null }
+  return { kind: 'progress', finished: false, received: have, total: whole, speed: numberOrNull(speed), eta: numberOrNull(eta) }
+}
+
+/** Whole percent of a running download (never 100 before the helper says it is finished); null while the size is unknown. */
+export function percentOf(received: number | null, total: number | null, finished = false): number | null {
+  if (finished) return 100
+  if (received === null || total === null || total <= 0) return null
+  return Math.min(99, Math.floor((received / total) * 100))
+}
+
+/** A name for an entry before the helper reports the real title: the page's title without YouTube's additions. */
+export function nameFromPageTitle(title: string): string {
+  const clean = title.replace(/^\(\d+\)\s*/, '').replace(/\s*-\s*YouTube$/, '').trim()
+  return clean === '' || clean === 'YouTube' ? 'YouTube video' : clean
 }
 
 export const SONG_MESSAGES = {
@@ -90,7 +111,6 @@ export const SONG_MESSAGES = {
   notAVideo: 'Open a single YouTube video first. Search pages, playlists and other sites cannot be saved.',
   noMusicFolder: 'Add a music folder first. Saved songs go into a playlist called Downloads inside it.',
   folderGone: 'The music folder is not available right now. Connect its drive and try again.',
-  busy: 'A song is being saved already. Wait until it is done.',
   noM4a: 'YouTube offers no M4A audio for this video, so nothing was saved.',
   unavailable: 'This video is not available (private, removed or blocked in your country).',
   ageOrLogin: 'YouTube wants a sign-in for this video (age limit or a bot check), so it cannot be saved.',

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Download, FolderMinus, FolderPlus, RefreshCw, RotateCw, Settings as SettingsIcon } from 'lucide-react'
-import { RESTART_CHOICES } from '../../shared/choices'
+import { DOWNLOADS_AT_ONCE_CHOICES, RESTART_CHOICES } from '../../shared/choices'
 import type { AdblockState, RepeatAtStart, ShuffleAtStart } from '../../shared/types'
 import { folderLabels } from './queue'
 import { useMusic } from './store'
@@ -172,8 +172,11 @@ function adblockText(state: AdblockState): string {
   return `Filter lists from ${new Date(state.updatedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.`
 }
 
+const AT_ONCE_OPTIONS: Option[] = DOWNLOADS_AT_ONCE_CHOICES.map((count) => ({ value: String(count), label: String(count) }))
+
 function BrowserSettings() {
   const adBlock = useMusic((state) => state.prefs.adBlock)
+  const atOnce = useMusic((state) => state.prefs.downloadsAtOnce)
   const setPreference = useMusic((state) => state.setPreference)
   const [state, setState] = useState<AdblockState | null>(null)
   useEffect(() => {
@@ -202,6 +205,14 @@ function BrowserSettings() {
           Update lists
         </button>
       </div>
+      <ChoiceField
+        id="setting-at-once"
+        label="Downloads at the same time"
+        hint="The others wait on the Downloads page until one is done."
+        value={String(atOnce)}
+        options={AT_ONCE_OPTIONS}
+        onChange={(value) => setPreference('downloadsAtOnce', Number(value))}
+      />
     </section>
   )
 }

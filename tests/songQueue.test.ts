@@ -1,0 +1,334 @@
+// The runner of the downloads: one video each, several at once, the others wait.
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { createSongDownload, type SongDownloadDeps } from '../src/main/songDownload.ts'
+import { downloadArgs, FILE_TAG, PROGRESS_TAG, SONG_MESSAGES, TITLE_TAG } from '../src/main/songDownloadModel.ts'
+import type { DownloadItem, SongDownloadState } from '../src/shared/types.ts'
+
+const ID = 'jNQXAC9IVRw'
+const LINK = `https://www.youtube.com/watch?v=${ID}`
+
+interface Started {
+  exe: string
+  args: readonly string[]
+  /** The unfinished-files folder this run was given. */
+  temp: string
+  stopped: boolean
+  print(line: string): void
+  end(code: number, stderr?: string): void
+}
+
+interface Rig {
+  music: string
+  downloads: string
+  deps: SongDownloadDeps
+  states: SongDownloadState[]
+  lists: DownloadItem[][]
+  starts: Started[]
+  saved: { count: number }
+  /** What the stand-in helper does when started; with `hold` it waits for the test to end it. */
+  script: { lines: string[]; code: number; stderr: string; throws: boolean; hold: boolean }
+  over: { url: string; title: string; helper: string | null; folder: string | null }
+}
+
+async function rig(): Promise<Rig> {
+  const root = await mkdtemp(path.join(tmpdir(), 'brita-song-'))
+  const music = path.join(root, 'Music')
+  await mkdir(music)
+  const states: SongDownloadState[] = []
+  const lists: DownloadItem[][] = []
+  const starts: Started[] = []
+  const saved = { count: 0 }
+  const script: Rig['script'] = { lines: [], code: 0, stderr: '', throws: false, hold: false }
+  const over: Rig['over'] = { url: LINK, title: 'Page title - YouTube', helper: 'C:\\data\\yt-dlp.exe', folder: music }
+  const deps: SongDownloadDeps = {
+    helper: () => over.helper,
+    currentUrl: () => over.url,
+    pageTitle: () => over.title,
+    musicFolder: () => over.folder,
+    tempFolder: path.join(root, 'tmp'),
+    start: (exe, args, onLine) => {
+      if (script.throws) throw new Error('cannot start')
+      let finish: (value: { code: number; stderr: string }) => void = () => undefined
+      const ended = new Promise<{ code: number; stderr: string }>((resolve) => { finish = resolve })
+      const run: Started = {
+        exe,
+        args,
+        temp: (args.find((arg) => arg.startsWith('temp:')) ?? '').slice('temp:'.length),
+        stopped: false,
+        print: onLine,
+        end: (code, stderr = '') => finish({ code, stderr }),
+      }
+      starts.push(run)
+      for (const line of script.lines) onLine(line)
+      if (!script.hold) run.end(script.code, script.stderr)
+      return { ended, stop: () => { run.stopped = true; run.end(1, 'stopped') } }
+    },
+    report: (state) => states.push(state),
+    reportList: (items) => lists.push(items),
+    saved: () => { saved.count += 1 },
+  }
+  return { music, downloads: path.join(music, 'Downloads'), deps, states, lists, starts, saved, script, over }
+}
+
+const last = (r: Rig) => r.states[r.states.length - 1]
+const link = (n: number) => `https://www.youtube.com/watch?v=aaaaaaaaaa${n}`
+
+async function until(condition: () => boolean, what: string): Promise<void> {
+  const end = Date.now() + 5000
+  while (!condition()) {
+    if (Date.now() > end) throw new Error(`Never happened: ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+/** Adds the video number `n`, as if the browser showed it. */
+function add(r: Rig, songs: ReturnType<typeof createSongDownload>, n: number): Promise<void> {
+  r.over.url = link(n)
+  return songs.download()
+}
+
+const statuses = (songs: ReturnType<typeof createSongDownload>) => songs.list().map((item) => item.status).join(' ')
+
+test('a saved song reports title and progress, ends done, and asks the library to look again', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const done = songs.download()
+  assert.deepEqual(last(r), { kind: 'working', title: null, percent: null })
+  assert.equal(songs.list()[0].name, 'Page title', 'before the helper says more, the page title names the entry')
+  await until(() => r.starts.length === 1, 'the helper starts')
+  const run = r.starts[0]
+  run.print(`${TITLE_TAG}|Me at the zoo`)
+  run.print(`${PROGRESS_TAG}|downloading|100|400|NA|50|6`)
+  assert.deepEqual(last(r), { kind: 'working', title: 'Me at the zoo', percent: 25 })
+  assert.deepEqual(songs.list(), [{ id: 1, name: 'Me at the zoo', status: 'downloading', received: 100, total: 400, speed: 50, eta: 6, already: false, message: null }])
+  run.print(`${PROGRESS_TAG}|finished|400|400|NA|NA|NA`)
+  run.print(`${FILE_TAG}|${path.join(r.downloads, 'Me at the zoo.m4a')}`)
+  run.end(0)
+  await done
+  assert.deepEqual(last(r), { kind: 'done', name: 'Me at the zoo', already: false })
+  assert.deepEqual(songs.list(), [{ id: 1, name: 'Me at the zoo', status: 'done', received: 400, total: 400, speed: null, eta: null, already: false, message: null }])
+  assert.deepEqual(r.lists[r.lists.length - 1], songs.list())
+  assert.equal(songs.fileOf(1), path.join(r.downloads, 'Me at the zoo.m4a'))
+  assert.equal(r.saved.count, 1)
+  assert.equal(run.exe, 'C:\\data\\yt-dlp.exe')
+  assert.deepEqual(run.args, downloadArgs(r.downloads, path.join(r.deps.tempFolder, '1'), LINK))
+  assert.ok(existsSync(r.downloads), 'the Downloads folder was made')
+  assert.ok(!existsSync(run.temp), 'the unfinished-files folder of the run is gone')
+})
+
+test('a song that is in Downloads already is reported, not saved again, and the library is not disturbed', async () => {
+  const r = await rig()
+  await mkdir(r.downloads)
+  await writeFile(path.join(r.downloads, 'Me at the zoo.m4a'), 'x')
+  r.script.lines = [`${FILE_TAG}|${path.join(r.downloads, 'Me at the zoo.m4a')}`]
+  await createSongDownload(r.deps).download()
+  assert.deepEqual(last(r), { kind: 'done', name: 'Me at the zoo', already: true })
+  assert.equal(r.saved.count, 0)
+})
+
+test('a file the helper could not move out of the unfinished folder counts as already there', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const done = songs.download()
+  await until(() => r.starts.length === 1, 'the helper starts')
+  r.starts[0].print(`${FILE_TAG}|${path.join(r.starts[0].temp, 'Same title.m4a')}`)
+  r.starts[0].end(0)
+  await done
+  assert.equal(songs.list()[0].already, true)
+  assert.equal(songs.fileOf(1), path.join(r.downloads, 'Same title.m4a'))
+  assert.equal(r.saved.count, 0)
+})
+
+test('the helper is started only for a checked video link, with the page address rebuilt', async () => {
+  const r = await rig()
+  r.over.url = `https://www.youtube.com/watch?v=${ID}&list=PLabc&t=9s`
+  r.script.lines = [`${FILE_TAG}|${path.join(r.downloads, 'A.m4a')}`]
+  await createSongDownload(r.deps).download()
+  assert.equal(r.starts[0].args[r.starts[0].args.length - 1], LINK)
+
+  for (const bad of ['https://www.youtube.com/results?search_query=cats', 'https://evil.example/watch?v=' + ID, '', 'file:///C:/x']) {
+    const s = await rig()
+    s.over.url = bad
+    const songs = createSongDownload(s.deps)
+    await songs.download()
+    assert.equal(s.starts.length, 0, bad)
+    assert.equal(songs.list().length, 0, bad)
+    assert.deepEqual(last(s), { kind: 'error', message: SONG_MESSAGES.notAVideo })
+  }
+})
+
+test('each missing condition gives a plain message and starts nothing', async () => {
+  const noHelper = await rig()
+  noHelper.over.helper = null
+  await createSongDownload(noHelper.deps).download()
+  assert.deepEqual(last(noHelper), { kind: 'error', message: SONG_MESSAGES.noHelper })
+  assert.equal(noHelper.starts.length, 0)
+
+  const noFolder = await rig()
+  noFolder.over.folder = null
+  await createSongDownload(noFolder.deps).download()
+  assert.deepEqual(last(noFolder), { kind: 'error', message: SONG_MESSAGES.noMusicFolder })
+
+  const gone = await rig()
+  const missing = path.join(gone.music, 'not-there')
+  gone.over.folder = missing
+  await createSongDownload(gone.deps).download()
+  assert.deepEqual(last(gone), { kind: 'error', message: SONG_MESSAGES.folderGone })
+  assert.equal(gone.starts.length, 0)
+  assert.ok(!existsSync(missing), 'a missing music folder is not created')
+})
+
+test('a failed run shows the reason in plain words, and trying again replaces the entry', async () => {
+  const r = await rig()
+  r.script.code = 1
+  r.script.stderr = `ERROR: [youtube] ${ID}: Video unavailable\n`
+  const songs = createSongDownload(r.deps)
+  await songs.download()
+  assert.deepEqual(last(r), { kind: 'error', message: SONG_MESSAGES.unavailable })
+  assert.equal(songs.list()[0].status, 'failed')
+  assert.equal(songs.list()[0].message, SONG_MESSAGES.unavailable)
+  assert.equal(songs.fileOf(1), null)
+  assert.equal(r.saved.count, 0)
+
+  await songs.download()
+  assert.deepEqual(songs.list().map((item) => item.id), [2])
+})
+
+test('a helper that cannot start, or ends fine without a file, gives a message', async () => {
+  const a = await rig()
+  a.script.throws = true
+  await createSongDownload(a.deps).download()
+  assert.deepEqual(last(a), { kind: 'error', message: SONG_MESSAGES.noStart })
+
+  const b = await rig()
+  await createSongDownload(b.deps).download()
+  assert.deepEqual(last(b), { kind: 'error', message: SONG_MESSAGES.noFile })
+})
+
+test('three run at once, the others wait in order, and each has its own unfinished-files folder', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const all = [1, 2, 3, 4, 5].map((n) => add(r, songs, n))
+  assert.equal(statuses(songs), 'downloading downloading downloading waiting waiting')
+  assert.deepEqual(songs.state(), { kind: 'waiting', title: null })
+  await until(() => r.starts.length === 3, 'three helpers start')
+  assert.equal(new Set(r.starts.map((run) => run.temp)).size, 3)
+
+  const first = r.starts.find((run) => run.args[run.args.length - 1] === link(1))
+  assert.ok(first)
+  first.print(`${FILE_TAG}|${path.join(r.downloads, 'One.m4a')}`)
+  first.end(0)
+  await all[0]
+  await until(() => r.starts.length === 4, 'the next one starts')
+  assert.equal(r.starts[3].args[r.starts[3].args.length - 1], link(4))
+  assert.equal(statuses(songs), 'done downloading downloading downloading waiting')
+
+  songs.clearFinished()
+  assert.equal(statuses(songs), 'downloading downloading downloading waiting')
+  songs.stopAll()
+  const reported = r.states.length + r.lists.length
+  await Promise.all(all.slice(1, 4))
+  assert.equal(r.starts.length, 4, 'after stopAll nothing new starts')
+  assert.equal(r.states.length + r.lists.length, reported, 'while leaving, nothing is reported to the window any more')
+})
+
+test('adding a video that is waiting or downloading adds nothing', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  songs.setLimit(1)
+  const first = add(r, songs, 1)
+  const second = add(r, songs, 2)
+  await add(r, songs, 1)
+  await add(r, songs, 2)
+  assert.equal(statuses(songs), 'downloading waiting')
+  songs.cancel(2)
+  songs.cancel(1)
+  await Promise.all([first, second])
+})
+
+test('the limit can change: a higher one starts waiting entries, a lower one stops nothing', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  songs.setLimit(1)
+  const all = [1, 2, 3].map((n) => add(r, songs, n))
+  assert.equal(statuses(songs), 'downloading waiting waiting')
+  songs.setLimit(2)
+  assert.equal(statuses(songs), 'downloading downloading waiting')
+  songs.setLimit(1)
+  assert.equal(statuses(songs), 'downloading downloading waiting')
+  await until(() => r.starts.length === 2, 'two helpers start')
+  const first = r.starts.find((run) => run.args[run.args.length - 1] === link(1))
+  assert.ok(first)
+  first.end(1)
+  await all[0]
+  assert.equal(statuses(songs), 'failed downloading waiting', 'with a limit of 1 the third still waits')
+  songs.stopAll()
+  await all[1]
+})
+
+test('cancel stops a running download, removes a waiting one, and the next one starts', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  songs.setLimit(1)
+  const all = [1, 2, 3].map((n) => add(r, songs, n))
+  await until(() => r.starts.length === 1, 'the first helper starts')
+
+  songs.cancel(2)
+  await all[1]
+  assert.deepEqual(songs.list().map((item) => item.id), [1, 3])
+  assert.equal(r.starts[0].stopped, false)
+
+  songs.cancel(1)
+  await all[0]
+  assert.equal(r.starts[0].stopped, true)
+  assert.ok(!existsSync(r.starts[0].temp), 'its unfinished files are removed')
+  await until(() => r.starts.length === 2, 'the third starts')
+  assert.deepEqual(songs.list().map((item) => `${item.id} ${item.status}`), ['3 downloading'])
+  assert.equal(r.saved.count, 0)
+  r.over.url = link(1)
+  assert.deepEqual(songs.state(), { kind: 'idle', canSave: true }, 'a cancelled video can be added again')
+
+  songs.cancel(99)
+  songs.cancel(3)
+  await all[2]
+  assert.deepEqual(songs.list(), [])
+})
+
+test('cancel before the helper has started means it never starts', async () => {
+  const r = await rig()
+  const songs = createSongDownload(r.deps)
+  const done = songs.download()
+  songs.cancel(1)
+  await done
+  assert.equal(r.starts.length, 0)
+  assert.deepEqual(songs.list(), [])
+})
+
+test('the Browser strip follows the video shown and keeps a result only while that address stays', async () => {
+  const r = await rig()
+  const songs = createSongDownload(r.deps)
+  assert.deepEqual(songs.state(), { kind: 'idle', canSave: true })
+  songs.pageChanged()
+  r.script.code = 1
+  await songs.download()
+  assert.equal(songs.state().kind, 'error')
+  songs.pageChanged()
+  assert.equal(songs.state().kind, 'error', 'the same address keeps the message')
+  r.over.url = 'https://www.youtube.com/results?search_query=cats'
+  songs.pageChanged()
+  assert.deepEqual(songs.state(), { kind: 'idle', canSave: false })
+  r.over.url = `https://youtu.be/${ID}`
+  songs.pageChanged()
+  assert.deepEqual(songs.state(), { kind: 'idle', canSave: true })
+})

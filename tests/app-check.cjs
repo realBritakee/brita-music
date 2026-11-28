@@ -899,7 +899,7 @@ async function checkSongDownload(page) {
     const args = loggedStarts()[0]
     const flag = (name) => args[args.indexOf(name) + 1]
     report(args[args.length - 1] === watchLink && args[args.length - 2] === '--', 'the helper got only the clean video address, after "--"', args.slice(-2).join(' '))
-    report(args.includes('home:' + downloads) && args.includes('temp:' + tempFolder), 'the helper was told to save into Downloads and to keep unfinished files in its own folder')
+    report(args.includes('home:' + downloads) && args.some((arg) => arg.startsWith('temp:' + tempFolder + path.sep)), 'the helper was told to save into Downloads and to keep unfinished files in a folder of its own')
     report(args.includes('--no-playlist') && args.includes('--no-overwrites') && flag('-f') === 'bestaudio[ext=m4a]' && flag('--encoding') === 'utf-8', 'one video, M4A audio, never overwriting, UTF-8 output')
 
     // The new song shows up in the playlist Downloads by itself.
@@ -933,6 +933,82 @@ async function checkSongDownload(page) {
     delete process.env.BRITA_TEST_VIDEO_URL
     delete process.env.BRITA_FAKE_YTDLP
     await page(clickNav('All songs'))
+  }
+}
+
+// Step 27b: the Downloads page. Four videos with a limit of 3 (then 2), all held by the stand-in helper until the gate file appears.
+const transfersLink = `[...document.querySelectorAll('.s-link')].find((item) => item.textContent === 'Downloads')`
+const entryNames = `[...document.querySelectorAll('.transfer-name')].map((item) => item.textContent)`
+const entryInfos = `[...document.querySelectorAll('.transfer-info')].map((item) => item.textContent)`
+const totalLine = `(document.querySelector('.transfer-total')?.textContent ?? '')`
+const cancelEntry = (index) => `document.querySelectorAll('.transfer')[${index}].querySelector('.transfer-cancel').click()`
+
+async function checkDownloadsPage(page) {
+  const downloads = path.join(fs.realpathSync.native(music), 'Downloads')
+  const tempFolder = path.join(base, 'userData', 'downloader', 'tmp')
+  const videos = ['bbbbbbbbbb1', 'bbbbbbbbbb2', 'bbbbbbbbbb3', 'bbbbbbbbbb4']
+  const states = () => page(`window.brita.downloadsList().then((items) => items.map((item) => item.status).join(' '))`)
+  const filesNow = () => (fs.existsSync(downloads) ? fs.readdirSync(downloads).sort() : [])
+  const { shell } = require('electron')
+  const showItem = shell.showItemInFolder
+  const shown = []
+  const filesBefore = filesNow()
+  try {
+    shell.showItemInFolder = (file) => shown.push(file)
+    fs.rmSync(songGate, { force: true })
+    await page(`window.brita.clearDownloads()`)
+    await page(`${browserLink}.click()`)
+    await waitFor(page, `document.querySelector('.dl-song') !== null`, 5000)
+    process.env.BRITA_FAKE_YTDLP = 'slow'
+    for (const id of videos) {
+      process.env.BRITA_TEST_VIDEO_URL = `https://www.youtube.com/watch?v=${id}`
+      await page(`window.brita.moveBrowser('reload')`)
+      await waitFor(page, `/Save the sound of this video/.test(${songText})`, 5000)
+      await page(`${songButton}.click()`)
+      await waitFor(page, `!/Save the sound of this video/.test(${songText})`, 5000)
+    }
+    report((await page(songText)).startsWith('Waiting') && (await page(`${songButton}.disabled`)) === true, 'the fourth video waits, and the strip says so', await page(songText))
+
+    await page(`${transfersLink}.click()`)
+    report(await waitFor(page, `document.querySelectorAll('.transfer').length === 4`, 5000), 'the Downloads page lists all four')
+    report((await states()) === 'downloading downloading downloading waiting', 'three run at once and the fourth waits', await states())
+    report(await waitFor(page, `${entryInfos}.filter((text) => text.includes('400 B of 1000 B') && text.includes('40%') && text.includes('200 B/s') && text.includes('0:03 left')).length === 3`, 10000), 'a running entry shows size, percent, speed and time left', (await page(entryInfos)).join(' | '))
+    report((await page(entryNames))[0] === 'Fake Tune bbbbbbbbbb1', 'an entry is named after the video', (await page(entryNames)).join(', '))
+    report((await page(totalLine)) === '3 downloading · 1 waiting · 600 B/s · 40% · 0:03 left', 'the total line adds them up', await page(totalLine))
+
+    // Cancel a running one: its helper ends, the waiting one takes its place.
+    await page(cancelEntry(1))
+    report(await waitFor(page, `document.querySelectorAll('.transfer').length === 3`, 5000), 'a cancelled download leaves the list')
+    report(await until(() => loggedStarts().filter((args) => args[args.length - 1].includes('bbbbbbbbbb')).length === 4, 10000), 'the waiting one starts in its place')
+
+    await page(`${transfersLink}.click()`)
+    await page(`${gear}.click()`)
+    await waitFor(page, `document.querySelector('#setting-at-once') !== null`, 3000)
+    report((await page(`document.querySelector('#setting-at-once').value`)) === '3', 'the setting "Downloads at the same time" starts at 3')
+    await page(`${transfersLink}.click()`)
+
+    fs.writeFileSync(songGate, 'go')
+    report(await waitFor(page, `${entryInfos}.length === 3 && ${entryInfos}.every((text) => text.startsWith('Done'))`, 20000), 'the three that were not cancelled finish', (await page(entryInfos)).join(' | '))
+    const added = filesNow().filter((name) => !filesBefore.includes(name))
+    report(added.join('|') === ['Fake Tune bbbbbbbbbb1.m4a', 'Fake Tune bbbbbbbbbb3.m4a', 'Fake Tune bbbbbbbbbb4.m4a'].join('|'), 'exactly their files were saved, nothing of the cancelled one', added.join(', '))
+    report(await until(() => !fs.existsSync(tempFolder) || fs.readdirSync(tempFolder).length === 0, 10000), 'no unfinished files are left')
+    report((await page(totalLine)) === 'Nothing is downloading.', 'the total line says nothing runs')
+
+    await page(`document.querySelector('.transfer-open').click()`)
+    report(await until(() => shown.length === 1, 5000), '"Open folder" asks Windows to show the file')
+    report(shown[0] === path.join(downloads, 'Fake Tune bbbbbbbbbb1.m4a'), 'and it is the saved song', shown[0])
+
+    await page(`document.querySelector('.transfer-clear').click()`)
+    report(await waitFor(page, `document.querySelectorAll('.transfer').length === 0`, 5000), '"Clear finished" empties the list')
+    report(filesNow().length === filesBefore.length + 3, 'and keeps the saved songs')
+  } finally {
+    shell.showItemInFolder = showItem
+    delete process.env.BRITA_TEST_VIDEO_URL
+    delete process.env.BRITA_FAKE_YTDLP
+    // The songs of this check would change the counts of later checks, so they go again.
+    for (const name of filesNow().filter((file) => !filesBefore.includes(file))) fs.rmSync(path.join(downloads, name), { force: true })
+    await page(clickNav('All songs'))
+    await waitFor(page, `!${titles}.some((title) => title.startsWith('Fake Tune bbbbbbbbbb'))`, 10000)
   }
 }
 
@@ -2343,7 +2419,7 @@ async function checkSettingsPage(page, window) {
       addButton: [...document.querySelectorAll('.settings .btn')].some((item) => item.textContent.includes('Add folder')),
     }
   })()`)
-  report(shape.title === 'Settings' && shape.selects === 6 && shape.above, 'the gear opens a settings page with six choices, each with its label above it', JSON.stringify(shape))
+  report(shape.title === 'Settings' && shape.selects === 7 && shape.above, 'the gear opens a settings page with seven choices, each with its label above it', JSON.stringify(shape))
   report(shape.gearOn && shape.listsOn === 0, 'the gear is lit and no playlist is selected while the settings are open')
   report(same(shape.values, ['paused', '3', 'remember', 'remember']), 'the choices start with the same behaviour as before: wait paused, restart after 3 seconds, shuffle and repeat like last time', shape.values.join(', '))
   report(same(await page(folderNames), ['Musik']) && shape.addButton, 'the page lists the music folders and offers "Add folder"')
@@ -2978,6 +3054,7 @@ async function firstStart(page) {
   await guard('ad blocking', () => checkAdblock(page, window0))
   await guard('downloader', () => checkDownloader(page))
   await guard('download this song', () => checkSongDownload(page))
+  await guard('the downloads page', () => checkDownloadsPage(page))
   await guard('thumbnail buttons', () => checkThumbar(page, window0))
   await guard('mini player', () => checkMiniPlayer(page, window0))
   await guard('tray', () => checkTray(page, window0))

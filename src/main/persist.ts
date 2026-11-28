@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { DEFAULT_RESTART_AFTER, RESTART_CHOICES } from '../shared/choices.ts'
+import { DEFAULT_DOWNLOADS_AT_ONCE, DEFAULT_RESTART_AFTER, DOWNLOADS_AT_ONCE_CHOICES, RESTART_CHOICES } from '../shared/choices.ts'
 import type { Library, Play, Settings } from '../shared/types.ts'
 
 /** What was true about a file when its details were read. A changed stamp means: read again. */
@@ -130,6 +130,7 @@ export const DEFAULT_SETTINGS: Settings = {
   repeatAtStart: 'remember',
   closeToTray: false,
   adBlock: true,
+  downloadsAtOnce: DEFAULT_DOWNLOADS_AT_ONCE,
 }
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -158,6 +159,7 @@ export function sanitizeSettings(data: unknown): Settings {
     closeToTray: raw.closeToTray === true,
     // On unless it was switched off, so a file from an older version gets it too.
     adBlock: raw.adBlock !== false,
+    downloadsAtOnce: DOWNLOADS_AT_ONCE_CHOICES.find((count) => count === raw.downloadsAtOnce) ?? DEFAULT_DOWNLOADS_AT_ONCE,
   }
 }
 
