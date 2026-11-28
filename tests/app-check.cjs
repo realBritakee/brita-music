@@ -13,6 +13,7 @@ const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
 const { makeFlac, makeMp3, makeOpus, makePng, makeWav } = require('./make-audio.cjs')
+const { startFakeUblock } = require('./fake-ublock.cjs')
 
 const again = process.argv.includes('--again')
 // Step 15: a second copy of the program, started by the check itself, must hand over to the first one and quit.
@@ -526,6 +527,12 @@ async function checkDownloadPage(page, window) {
     const closeEnough = ['x', 'y', 'width', 'height'].every((key) => Math.abs(placed[key] - box[key]) <= 1)
     report(closeEnough, 'the browser view lies exactly over the page area', `view ${JSON.stringify(placed)} | area ${JSON.stringify(box)}`)
 
+    // The new view is still opening its start page (a closed port here); loading over it would report that page's failure.
+    await sleep(500)
+    await until(() => !contents.isLoading(), 5000)
+    await contents.loadURL(`${root}/`)
+    // The failed start page is in the history now. Forget it, and load again so the app reports the new state.
+    contents.navigationHistory.clear()
     await contents.loadURL(`${root}/`)
     report(await waitFor(page, `document.querySelector('.browse-address').value === ${JSON.stringify(`${root}/`)}`, 5000), 'the address bar shows the page the view is on')
     report(await page(`document.querySelector('button[aria-label="Back"]').disabled`), 'Back is switched off at the first page')
@@ -816,27 +823,9 @@ async function checkSavedPagesAfterRestart(page, window) {
   }
 }
 
-// Step 26: ad blocking. A local site stands in for the filter list server, with two made-up rules:
-// one "ad" (in EasyList's place) and one "tracker" (in EasyPrivacy's place).
-const LIST_PORT = 49997
-const adblockFile = path.join(base, 'userData', 'adblock', 'engine.bin')
-
-function startListSite() {
-  const site = { mode: 'good', hits: [] }
-  const lists = {
-    '/easylist/easylist.txt': '/brita-test-ad.js\n##.brita-test-adbox\n',
-    '/easylist/easyprivacy.txt': '/brita-test-tracker.js\n',
-    '/ublock-origin/resources.json': '{"scriptlets":[],"redirects":[]}',
-  }
-  site.server = http.createServer((request, response) => {
-    site.hits.push(request.url)
-    response.writeHead(site.mode === 'broken' ? 500 : 200, { 'Content-Type': 'text/plain' })
-    response.end(site.mode === 'broken' ? 'out of order' : lists[request.url] ?? '! nothing here\n')
-  })
-  site.server.on('error', (error) => console.error('The list test site could not start', error))
-  site.server.listen(LIST_PORT, '127.0.0.1')
-  return site
-}
+// Ad blocking with uBlock Origin. A local site hands out a tiny stand-in extension instead of the real release.
+const BLOCKER_PORT = 49997
+const blockerFolder = path.join(base, 'userData', 'ublock', 'extension')
 
 /** A page that asks for an ad script, a tracker script and a harmless one, and has an ad box. */
 async function startAdPage() {
@@ -878,46 +867,58 @@ const allBlocked = (visit) => visit.fine && !visit.ad && !visit.tracker && visit
 const nothingBlocked = (visit) => visit.fine && visit.ad && visit.tracker && !visit.hidden
 
 const chooseAdblock = (value) => `(() => { const select = document.getElementById('setting-adblock'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(value)}); select.dispatchEvent(new Event('change', { bubbles: true })) })()`
-const updateListsButton = `document.querySelector('.adblock-update')`
+const retryButton = `document.querySelector('.adblock-retry')`
 const adblockProblem = `(document.querySelector('.adblock-problem')?.textContent ?? '')`
+
+/** The page changes the app handed to the stand-in's background page. */
+async function handedOver() {
+  const background = electron.webContents.getAllWebContents().find((contents) => contents.getType() === 'backgroundPage')
+  return background === undefined ? [] : background.executeJavaScript('self.handedOver')
+}
 
 async function checkAdblock(page, window) {
   const ads = await startAdPage()
   try {
     report(await waitFor(page, `${adblockState}.then((state) => state.blocking && !state.working)`, 10000), 'the ad blocker is on and loaded by default')
-    report(listSite.hits.includes('/easylist/easylist.txt') && listSite.hits.includes('/easylist/easyprivacy.txt'), 'it fetched the ad and the tracker lists at start', `${listSite.hits.length} requests`)
-    report(fs.existsSync(adblockFile), 'and saved them in the data folder')
+    report(blockerSite.hits.length === 1, 'it was fetched once at start', `${blockerSite.hits.length} requests`)
+    const background = path.join(blockerFolder, 'background.html')
+    report(fs.existsSync(background) && fs.readFileSync(background, 'utf8').includes('brita-shim.js'), 'and unpacked into the data folder with the stand-in script added')
     const contents = viewContents(window)
     const on = await visitAdPage(contents, ads, true)
     report(allBlocked(on), 'the ad and tracker scripts never reach their server, the ad box is hidden, other scripts load', JSON.stringify(on))
+    const told = await handedOver()
+    const heard = (name) => told.some(([event, tab, url]) => event === name && tab === contents.id && url === ads.url)
+    report(heard('onBeforeNavigate') && heard('onCommitted'), 'the blocker is told where the tab goes', JSON.stringify(told.slice(-4)))
 
     await openSettings(page)
-    report(await waitFor(page, `/^Filter lists from /.test(document.querySelector('.adblock-text')?.textContent ?? '')`, 3000), 'the settings page says how old the lists are')
+    report(await waitFor(page, `/^uBlock Origin [0-9.]+ is on\\.$/.test(document.querySelector('.adblock-text')?.textContent ?? '')`, 3000), 'the settings page says it is on')
     await page(chooseAdblock('off'))
     report(await waitFor(page, `${adblockState}.then((state) => !state.blocking)`, 3000), 'choosing "Do not block" stops the blocker')
     report(await waitForSavedSettings({ adBlock: false }), 'the choice is saved')
-    report(await page(`${updateListsButton}.disabled`), '"Update lists" is switched off while nothing is blocked')
     const off = await visitAdPage(contents, ads, false)
     report(nothingBlocked(off), 'with blocking off the same page loads everything', JSON.stringify(off))
     await page(chooseAdblock('on'))
-    report(await waitFor(page, `${adblockState}.then((state) => state.blocking)`, 3000), 'choosing "Block" again starts the blocker')
+    report(await waitFor(page, `${adblockState}.then((state) => state.blocking && !state.working)`, 5000), 'choosing "Block" again starts the blocker')
     report(await waitForSavedSettings({ adBlock: true }), 'that choice is saved too')
-    report(allBlocked(await visitAdPage(contents, ads, true)), 'and the page is blocked again')
+    // The extension's background page needs a moment after it is loaded, so the page is tried until it is blocked.
+    let reloaded
+    await until(async () => allBlocked((reloaded = await visitAdPage(contents, ads, true))), 10000)
+    report(allBlocked(reloaded) && blockerSite.hits.length === 1, 'and the page is blocked again without another fetch', JSON.stringify(reloaded))
 
-    listSite.hits.length = 0
-    await page(`${updateListsButton}.click()`)
-    report(await until(() => listSite.hits.includes('/easylist/easylist.txt'), 5000), '"Update lists" fetches the lists again')
-    await waitFor(page, `${adblockState}.then((state) => !state.working)`, 5000)
-    listSite.mode = 'broken'
-    await page(`${updateListsButton}.click()`)
-    report(await waitFor(page, `/old ones are still used/.test(${adblockProblem})`, 10000), 'a failed update says so in plain words', await page(adblockProblem))
-    report(allBlocked(await visitAdPage(contents, ads, true)), 'and the old lists still block')
-    listSite.mode = 'good'
-    await page(`${updateListsButton}.click()`)
-    report(await waitFor(page, `${adblockProblem} === '' && !${updateListsButton}.disabled`, 5000), 'the next good update takes the message away')
+    // Take the installed copy away while it is off, and let the fetch fail.
+    await page(chooseAdblock('off'))
+    await waitFor(page, `${adblockState}.then((state) => !state.blocking)`, 3000)
+    fs.rmSync(blockerFolder, { recursive: true, force: true })
+    blockerSite.mode = 'broken'
+    await page(chooseAdblock('on'))
+    report(await waitFor(page, `/Could not get uBlock Origin/.test(${adblockProblem})`, 10000), 'a failed fetch says so in plain words', await page(adblockProblem))
+    blockerSite.mode = 'good'
+    await page(`${retryButton}.click()`)
+    report(await waitFor(page, `${adblockState}.then((state) => state.blocking) && ${adblockProblem} === ''`, 10000), '"Try again" fetches it and takes the message away')
+    report(await waitFor(page, `${retryButton} === null`, 3000), 'and the button goes away')
     await closeSettings(page)
   } finally {
-    listSite.mode = 'good'
+    blockerSite.mode = 'good'
     await closeSettings(page)
     ads.server.close()
   }
@@ -927,14 +928,14 @@ async function checkAdblockAfterRestart(page, window) {
   const ads = await startAdPage()
   try {
     report(await waitFor(page, `${adblockState}.then((state) => state.blocking && !state.working)`, 10000), 'after a restart the ad blocker is on again')
-    report(listSite.hits.length === 0, 'it used the saved lists without fetching them again', `${listSite.hits.length} requests`)
+    report(blockerSite.hits.length === 0, 'it used the installed copy without fetching it again', `${blockerSite.hits.length} requests`)
     await page(`${browserLink}.click()`)
     await until(() => viewContents(window) !== undefined, 5000)
     // The new view is still opening its start page (a closed port here); loading over it would report that page's failure.
     await sleep(500)
     await until(() => !viewContents(window).isLoading(), 5000)
     const visit = await visitAdPage(viewContents(window), ads, true)
-    report(allBlocked(visit), 'and blocks with them', JSON.stringify(visit))
+    report(allBlocked(visit), 'and blocks with it', JSON.stringify(visit))
   } finally {
     await page(clickNav('All songs'))
     ads.server.close()
@@ -3522,7 +3523,7 @@ function removeQuietly(target) {
 
 function finish(code) {
   helperSite?.server.close()
-  listSite.server.close()
+  blockerSite.server.close()
   // The first start leaves its data for the restart; the last one cleans up.
   if (again || code !== 0) {
     for (const folder of [music, big, second, path.join(base, 'outside.mp3'), base]) removeQuietly(folder)
@@ -3545,9 +3546,10 @@ const helperSite = startHelperSite()
 process.env.BRITA_TEST_DOWNLOADER_SCRIPT = path.join(__dirname, 'fake-ytdlp.cjs')
 process.env.BRITA_FAKE_YTDLP_LOG = songLog
 process.env.BRITA_FAKE_YTDLP_GATE = songGate
-// Step 26: the filter lists come from this local site, not from the internet (ignored by the installed program).
-process.env.BRITA_TEST_ADBLOCK_URL = `http://127.0.0.1:${LIST_PORT}`
-const listSite = startListSite()
+// The ad blocker comes from this local site, not from GitHub (ignored by the installed program).
+const blockerSite = startFakeUblock(path.join(base, 'fake-ublock'), BLOCKER_PORT)
+process.env.BRITA_TEST_UBLOCK_URL = blockerSite.url
+process.env.BRITA_TEST_UBLOCK_SHA = blockerSite.sha256
 // BRITA_MAIN points the check at the packed program (`dist/win-unpacked/resources/app.asar/out/main/index.js`) instead of `out/`.
 require(process.env.BRITA_MAIN ?? path.join(__dirname, '../out/main/index.js'))
 

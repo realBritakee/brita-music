@@ -1,7 +1,8 @@
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, net, protocol, screen, session, shell, type WebContents } from 'electron'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import type { Adblock } from './adblock.ts'
-import { startAdblock } from './adblockSetup.ts'
+import type { Blocker } from './ublock.ts'
+import { startUblock } from './ublockSetup.ts'
+import ublockShim from './ublockShim.js?raw'
 import { createInterface } from 'node:readline'
 import { existsSync, rmSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
@@ -55,8 +56,8 @@ let video: VideoRemote | null = null
 let thumbar: ThumbarController | null = null
 /** Saves songs of videos the browser shows, several at once. */
 let songs: SongDownload | null = null
-/** Blocks ads and trackers in the browser view. */
-let adblock: Adblock | null = null
+/** Blocks ads and trackers in the browser view (uBlock Origin). */
+let adblock: Blocker | null = null
 /** The start page chosen in the settings; '' means YouTube. */
 let homePage = ''
 /** The floating download menu over the Browser page. */
@@ -619,17 +620,18 @@ app.whenReady().then(async () => {
   ipcMain.handle('update:check', () => updates.check())
   ipcMain.handle('update:download', () => updates.download())
   ipcMain.handle('update:install', () => updates.install())
-  adblock = startAdblock((state) => {
+  const ublock = startUblock(ublockShim, (state) => {
     if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send('adblock:state', state)
   })
+  adblock = ublock.blocker
   ipcMain.handle('adblock:state', () => adblock?.state())
-  ipcMain.handle('adblock:update', (event) => (fromMainWindow(event.sender) ? adblock?.update() : undefined))
+  ipcMain.handle('adblock:retry', (event) => (fromMainWindow(event.sender) ? adblock?.retry() : undefined))
   try {
     const settings = await loadSettings(settingsFile())
     applyTraySetting(settings.closeToTray)
     songs.setLimit(settings.downloadsAtOnce)
     homePage = settings.homePage
-    // Not awaited: the window must not wait for the filter lists.
+    // Not awaited: the window must not wait for uBlock, which is fetched at the first start.
     void adblock.setEnabled(settings.adBlock)
   } catch (error) {
     console.error('Could not read the settings at start', error)
@@ -642,6 +644,7 @@ app.whenReady().then(async () => {
     home: () => homePage || (testHome ?? HOME_URL),
     pages: savedPages,
     media,
+    onTab: ublock.watchTab,
     onState: (state) => {
       songs?.pageChanged()
       if (!window.isDestroyed()) window.webContents.send('browser:state', state)

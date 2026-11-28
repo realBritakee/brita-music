@@ -16,7 +16,6 @@
     "dist": "npm run build && electron-builder --win nsis --publish never"
   },
   "dependencies": {
-    "@ghostery/adblocker-electron": "2.20.3",
     "electron-updater": "^6.8.11",
     "music-metadata": "^12.3.4"
   },

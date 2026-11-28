@@ -165,12 +165,11 @@ const ADBLOCK_OPTIONS: Option[] = [
   { value: 'off', label: 'Do not block' },
 ]
 
-/** One plain sentence about the filter lists; empty when there is nothing to say. */
+/** One plain sentence about the ad blocker; empty when there is nothing to say. */
 function adblockText(state: AdblockState): string {
   if (!state.enabled) return ''
-  if (state.working) return 'Loading the filter lists.'
-  if (state.updatedAt === null) return ''
-  return `Filter lists from ${new Date(state.updatedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.`
+  if (state.working) return 'Getting uBlock Origin ready.'
+  return state.blocking ? `uBlock Origin ${state.version} is on.` : ''
 }
 
 const AT_ONCE_OPTIONS: Option[] = DOWNLOADS_AT_ONCE_CHOICES.map((count) => ({ value: String(count), label: String(count) }))
@@ -229,19 +228,21 @@ function BrowserSettings() {
       <ChoiceField
         id="setting-adblock"
         label="Ads and trackers"
-        hint="Reload the page in the Browser to see a change. Some pages may not work with blocking on."
+        hint="Done by uBlock Origin. Reload the page in the Browser to see a change. Some pages may not work with blocking on."
         value={adBlock ? 'on' : 'off'}
         options={ADBLOCK_OPTIONS}
         onChange={(value) => setPreference('adBlock', value === 'on')}
       />
       {text !== '' && <p className="update-text adblock-text" role="status">{text}</p>}
       {problem !== null && <p className="message err adblock-problem" role="alert">{problem}</p>}
-      <div className="folder-buttons">
-        <button type="button" className="btn btn-secondary adblock-update" onClick={() => void window.brita.updateAdblock()} disabled={state === null || !state.enabled || state.working}>
-          <RefreshCw className="i" aria-hidden />
-          Update lists
-        </button>
-      </div>
+      {problem !== null && (
+        <div className="folder-buttons">
+          <button type="button" className="btn btn-secondary adblock-retry" onClick={() => void window.brita.retryAdblock()}>
+            <RefreshCw className="i" aria-hidden />
+            Try again
+          </button>
+        </div>
+      )}
       <ChoiceField
         id="setting-at-once"
         label="Downloads at the same time"

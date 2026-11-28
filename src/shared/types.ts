@@ -126,12 +126,12 @@ export type UpdateState =
 export interface AdblockState {
   /** The setting is on. */
   enabled: boolean
-  /** Rules are loaded and block right now. */
+  /** uBlock Origin is running. */
   blocking: boolean
-  /** Lists are being read or fetched. */
+  /** uBlock Origin is being fetched or started. */
   working: boolean
-  /** When the lists were last fetched (milliseconds since 1970), or null if there are none. */
-  updatedAt: number | null
+  /** The version of uBlock Origin the app uses. */
+  version: string
   /** Plain words about what went wrong, or null. */
   problem: string | null
 }
@@ -301,8 +301,8 @@ export interface BritaApi {
   onUpdate(listener: (state: UpdateState) => void): () => void
   /** Where the ad blocker stands. Later changes arrive through onAdblock. */
   adblockState(): Promise<AdblockState>
-  /** Fetches the filter lists again because the person asked. */
-  updateAdblock(): Promise<void>
+  /** Gets and starts the ad blocker again because the person asked. */
+  retryAdblock(): Promise<void>
   onAdblock(listener: (state: AdblockState) => void): () => void
   /** Shows the browser view at this place in the window (the first call opens youtube.com). Call again when the place changes. */
   placeBrowser(bounds: BrowserBounds): void

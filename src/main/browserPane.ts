@@ -34,6 +34,8 @@ export interface BrowserPaneOptions {
   pages: SavedPages
   /** The video and audio files the pages load. */
   media: MediaList
+  /** A new tab, before it loads anything. */
+  onTab(contents: Electron.WebContents): void
   onState(state: BrowserState): void
   /** The person clicked into a web page. */
   onPageClick(): void
@@ -176,6 +178,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     const tab: Tab = { id: nextId++, view, title, loading: false, pinned, pending: pinned?.url ?? null }
     tabs.push(tab)
     watchMedia(view.webContents, tab.id, options.media)
+    options.onTab(view.webContents)
     wire(tab)
     window.contentView.addChildView(view)
     // A tab opened in the background still needs a real size, or its page lays out as if it had none.
