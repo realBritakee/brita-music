@@ -4,6 +4,7 @@ import {
   Moon, Pause, PictureInPicture2, Play, RefreshCw, Repeat, Repeat1, Search, Settings as SettingsIcon, Shuffle, SkipBack, SkipForward, Speaker, User, Volume1, Volume2,
   TrendingUp, Video, VolumeX, X, type LucideIcon,
 } from 'lucide-react'
+import logo from '../../../build/icon.png'
 import type { Song } from '../../shared/types'
 import { FAVORITES_VIEW } from './favorites'
 import { MOST_VIEW, RECENT_VIEW } from './history'
@@ -439,7 +440,7 @@ function Sidebar({ dragging }: { dragging: boolean }) {
   return (
     <aside className="side">
       <div className="brand">
-        <span className="brand-mark"><Music className="i" aria-hidden /></span>
+        <img className="brand-mark" src={logo} alt="" />
         Brita Music
       </div>
       <nav className="side-scroll" aria-label="Library">
@@ -594,7 +595,7 @@ function FirstStart() {
   const libraryError = useMusic((state) => state.libraryError)
   return (
     <div className="first-start">
-      <span className="first-mark"><Music className="i" aria-hidden /></span>
+      <img className="first-mark" src={logo} alt="" />
       <h1>Add your music folder</h1>
       <p className="muted first-lead">Pick the folder where your songs are. Brita Music only reads it, your files stay as they are.</p>
       <ul className="first-steps">

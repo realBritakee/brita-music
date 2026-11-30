@@ -8,8 +8,7 @@
 /* ---------- sidebar ---------- */
 .side { min-height: 0; display: flex; flex-direction: column; padding: 16px 12px; background: var(--raised); border-right: 1px solid var(--border); }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 16px; font-family: var(--f-head); font-weight: 900; font-size: 20px; line-height: 1; letter-spacing: var(--head-track); text-transform: uppercase; }
-.brand-mark { width: 32px; height: 32px; flex: none; border-radius: var(--rad-sm); background: var(--accent); color: var(--on-accent); display: inline-flex; align-items: center; justify-content: center; }
-.brand-mark .i { width: 18px; height: 18px; }
+.brand-mark { width: 36px; height: 36px; flex: none; }
 .side-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .s-group { font-size: 11px; letter-spacing: 0.12em; color: var(--text-3); text-transform: uppercase; margin: 16px 10px 6px; font-weight: 600; }
 .s-item, .s-link { width: 100%; display: flex; align-items: center; gap: 11px; padding: 8px 11px; margin-bottom: 2px; background: none; border: 1px solid transparent; border-radius: var(--rad-sm); color: var(--text-2); font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; text-align: left; }
@@ -56,8 +55,7 @@
 .first-start { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 32px; text-align: center; }
 .first-start h1 { font-size: 36px; }
 .first-start .message { margin: 6px 0 0; }
-.first-mark { width: 64px; height: 64px; display: inline-flex; align-items: center; justify-content: center; background: var(--accent); color: var(--on-accent); border-radius: var(--rad-sm); }
-.first-mark .i { width: 32px; height: 32px; }
+.first-mark { width: 80px; height: 80px; }
 .first-lead { max-width: 440px; }
 .first-steps { margin: 4px 0 8px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; text-align: left; }
 .first-steps li { display: flex; align-items: center; gap: 12px; color: var(--text-2); font-size: 14px; }
