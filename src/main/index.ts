@@ -4,8 +4,10 @@ import type { Blocker } from './ublock.ts'
 import { startUblock } from './ublockSetup.ts'
 import ublockShim from './ublockShim.js?raw'
 import { createInterface } from 'node:readline'
-import { existsSync, rmSync } from 'node:fs'
+import { createWriteStream, existsSync, rmSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import path from 'node:path'
 import { HOME_URL, sanitizeBounds, sanitizeTabAction } from './browserModel.ts'
 import { BROWSER_PARTITION, createBrowserPane, type BrowserPane } from './browserPane.ts'
@@ -18,6 +20,7 @@ import { isAllowedAddress } from '../shared/address.ts'
 import { sanitizeBookmarkAction } from './savedPagesModel.ts'
 import { sanitizeVideoCommand } from './videoModel.ts'
 import { createDownloader } from './downloader.ts'
+import { createFfmpeg, extractWithTar } from './ffmpeg.ts'
 import { createSongDownload, type SongDownload } from './songDownload.ts'
 import { createVideoRemote, type VideoRemote } from './videoRemote.ts'
 import { serveCover } from './covers.ts'
@@ -555,6 +558,29 @@ app.whenReady().then(async () => {
   void downloader.find().then(() => downloader.update())
   ipcMain.handle('downloader:state', () => downloader.state())
   ipcMain.handle('downloader:get', (event) => (fromUi(event.sender) ? downloader.download() : undefined))
+  // ffmpeg joins picture and sound of a music video. It is fetched once on a click and never updated by the app.
+  const ffmpeg = createFfmpeg({
+    folder: path.join(app.getPath('userData'), 'ffmpeg'),
+    base: app.isPackaged ? undefined : process.env['BRITA_TEST_FFMPEG_URL'] || undefined,
+    fetchText: async (url) => {
+      const response = await net.fetch(url)
+      if (!response.ok) throw new Error(`${url} answered ${response.status}`)
+      return response.text()
+    },
+    fetchToFile: async (url, file) => {
+      const response = await net.fetch(url)
+      if (!response.ok || response.body === null) throw new Error(`${url} answered ${response.status}`)
+      await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), createWriteStream(file))
+    },
+    extract: extractWithTar,
+    run: (exe, args) => new Promise((resolve, reject) => {
+      execFile(exe, [...args], { timeout: 60000, windowsHide: true }, (error, stdout) => (error === null ? resolve(stdout) : reject(error)))
+    }),
+    report: (state) => toUi('ffmpeg:state', state),
+  })
+  void ffmpeg.find()
+  ipcMain.handle('ffmpeg:state', () => ffmpeg.state())
+  ipcMain.handle('ffmpeg:get', (event) => (fromUi(event.sender) ? ffmpeg.download() : undefined))
   // Only the app check may put a script in front of the helper's arguments (so a stand-in can play the helper); the installed program never does.
   const testScript = app.isPackaged ? undefined : process.env['BRITA_TEST_DOWNLOADER_SCRIPT']
   const tempFolder = path.join(app.getPath('userData'), 'downloader', 'tmp')
@@ -568,6 +594,7 @@ app.whenReady().then(async () => {
     // The browser's own session, so a file behind a login of that site is handed out.
     startFile: (request, report) => startFileDownload((url, init) => session.fromPartition(BROWSER_PARTITION).fetch(url, { ...init, referrerPolicy: 'unsafe-url' }), request, report),
     helper: () => downloader.exePath(),
+    ffmpeg: () => ffmpeg.exePath(),
     // Only the app check may name the page address itself (its test site is not on YouTube); the installed program never does.
     currentUrl: () => (app.isPackaged ? undefined : process.env['BRITA_TEST_VIDEO_URL']) || browser?.state().url || '',
     pageTitle: () => {
@@ -595,7 +622,7 @@ app.whenReady().then(async () => {
     },
   })
   ipcMain.handle('song-download:state', () => songs?.state() ?? { kind: 'idle', canSave: false })
-  ipcMain.handle('song-download:start', (event) => (fromUi(event.sender) ? songs?.download() : undefined))
+  ipcMain.handle('song-download:start', (event, kind: unknown) => (fromUi(event.sender) ? songs?.download(kind === 'video' ? 'video' : 'audio') : undefined))
   ipcMain.handle('downloads:list', () => songs?.list() ?? [])
   ipcMain.on('downloads:cancel', (event, id: unknown) => {
     if (fromMainWindow(event.sender) && typeof id === 'number') songs?.cancel(id)

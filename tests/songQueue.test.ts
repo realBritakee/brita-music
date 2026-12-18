@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { createSongDownload, type SongDownloadDeps } from '../src/main/songDownload.ts'
-import { downloadArgs, FILE_TAG, PROGRESS_TAG, SONG_MESSAGES, TITLE_TAG } from '../src/main/songDownloadModel.ts'
+import { downloadArgs, FILE_TAG, PROGRESS_TAG, SONG_MESSAGES, TITLE_TAG, videoDownloadArgs } from '../src/main/songDownloadModel.ts'
 import type { DownloadItem, SongDownloadState } from '../src/shared/types.ts'
 
 const ID = 'jNQXAC9IVRw'
@@ -32,7 +32,7 @@ interface Rig {
   saved: { count: number }
   /** What the stand-in helper does when started; with `hold` it waits for the test to end it. */
   script: { lines: string[]; code: number; stderr: string; throws: boolean; hold: boolean }
-  over: { url: string; title: string; helper: string | null; folder: string | null }
+  over: { url: string; title: string; helper: string | null; ffmpeg: string | null; folder: string | null }
 }
 
 async function rig(): Promise<Rig> {
@@ -44,9 +44,10 @@ async function rig(): Promise<Rig> {
   const starts: Started[] = []
   const saved = { count: 0 }
   const script: Rig['script'] = { lines: [], code: 0, stderr: '', throws: false, hold: false }
-  const over: Rig['over'] = { url: LINK, title: 'Page title - YouTube', helper: 'C:\\data\\yt-dlp.exe', folder: music }
+  const over: Rig['over'] = { url: LINK, title: 'Page title - YouTube', helper: 'C:\\data\\yt-dlp.exe', ffmpeg: 'C:\\data\\ffmpeg.exe', folder: music }
   const deps: SongDownloadDeps = {
     helper: () => over.helper,
+    ffmpeg: () => over.ffmpeg,
     currentUrl: () => over.url,
     pageTitle: () => over.title,
     musicFolder: () => over.folder,
@@ -107,13 +108,13 @@ test('a saved song reports title and progress, ends done, and asks the library t
   run.print(`${TITLE_TAG}|Me at the zoo`)
   run.print(`${PROGRESS_TAG}|downloading|100|400|NA|50|6`)
   assert.deepEqual(last(r), { kind: 'working', title: 'Me at the zoo', percent: 25 })
-  assert.deepEqual(songs.list(), [{ id: 1, name: 'Me at the zoo', status: 'downloading', received: 100, total: 400, speed: 50, eta: 6, already: false, message: null }])
+  assert.deepEqual(songs.list(), [{ id: 1, name: 'Me at the zoo', kind: 'audio', status: 'downloading', received: 100, total: 400, speed: 50, eta: 6, already: false, message: null }])
   run.print(`${PROGRESS_TAG}|finished|400|400|NA|NA|NA`)
   run.print(`${FILE_TAG}|${path.join(r.downloads, 'Me at the zoo.m4a')}`)
   run.end(0)
   await done
   assert.deepEqual(last(r), { kind: 'done', name: 'Me at the zoo', already: false })
-  assert.deepEqual(songs.list(), [{ id: 1, name: 'Me at the zoo', status: 'done', received: 400, total: 400, speed: null, eta: null, already: false, message: null }])
+  assert.deepEqual(songs.list(), [{ id: 1, name: 'Me at the zoo', kind: 'audio', status: 'done', received: 400, total: 400, speed: null, eta: null, already: false, message: null }])
   assert.deepEqual(r.lists[r.lists.length - 1], songs.list())
   assert.equal(songs.fileOf(1), path.join(r.downloads, 'Me at the zoo.m4a'))
   assert.equal(r.saved.count, 1)
@@ -332,4 +333,59 @@ test('the Browser strip follows the video shown and keeps a result only while th
   r.over.url = `https://youtu.be/${ID}`
   songs.pageChanged()
   assert.deepEqual(songs.state(), { kind: 'idle', canSave: true })
+})
+
+test('a music video is saved into Music Videos with the video arguments and ffmpeg, and says so when done', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const done = songs.download('video')
+  assert.equal(songs.list()[0].kind, 'video')
+  await until(() => r.starts.length === 1, 'the helper starts')
+  const run = r.starts[0]
+  const videos = path.join(r.music, 'Music Videos')
+  assert.deepEqual(run.args, videoDownloadArgs(videos, path.join(r.deps.tempFolder, '1'), LINK, 'C:\\data\\ffmpeg.exe'))
+  run.print(`${FILE_TAG}|${path.join(videos, 'Me at the zoo.mp4')}`)
+  run.end(0)
+  await done
+  assert.deepEqual(last(r), { kind: 'done', name: 'Me at the zoo', already: false, video: true })
+  assert.ok(existsSync(videos), 'the Music Videos folder was made')
+  assert.ok(!existsSync(r.downloads), 'nothing was made in Downloads')
+  assert.equal(songs.fileOf(1), path.join(videos, 'Me at the zoo.mp4'))
+})
+
+test('a music video without ffmpeg starts nothing and says so; a song still works', async () => {
+  const r = await rig()
+  r.over.ffmpeg = null
+  const songs = createSongDownload(r.deps)
+  await songs.download('video')
+  assert.deepEqual(last(r), { kind: 'error', message: SONG_MESSAGES.noFfmpeg })
+  assert.equal(r.starts.length, 0)
+  assert.equal(songs.list().length, 0)
+  await songs.download('audio')
+  assert.equal(r.starts.length, 1)
+})
+
+test('the song and the music video of one video are separate entries and run side by side', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  void songs.download('audio')
+  void songs.download('video')
+  void songs.download('video')
+  assert.deepEqual(songs.list().map((item) => item.kind), ['audio', 'video'], 'a second press of the same kind adds nothing')
+  await until(() => r.starts.length === 2, 'both start')
+  for (const run of r.starts) run.end(1, 'ERROR: Video unavailable')
+  await until(() => songs.list().every((item) => item.status === 'failed'), 'both fail')
+})
+
+test('a missing video format gets its own words, a missing M4A keeps the old ones', async () => {
+  const r = await rig()
+  r.script.code = 1
+  r.script.stderr = 'ERROR: Requested format is not available. Use --list-formats'
+  const songs = createSongDownload(r.deps)
+  await songs.download('video')
+  assert.equal(songs.list()[0].message, SONG_MESSAGES.noVideoFormat)
+  await songs.download('audio')
+  assert.equal(songs.list().find((item) => item.kind === 'audio')?.message, SONG_MESSAGES.noM4a)
 })

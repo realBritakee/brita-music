@@ -130,6 +130,8 @@ export const SONG_MESSAGES = {
   noMusicFolder: 'Add a music folder first. Saved songs go into a playlist called Downloads inside it.',
   folderGone: 'The music folder is not available right now. Connect its drive and try again.',
   noM4a: 'YouTube offers no M4A audio for this video, so nothing was saved.',
+  noVideoFormat: 'YouTube offers no picture up to 1080p for this video, so nothing was saved.',
+  noFfmpeg: 'Get ffmpeg first. It joins the picture and the sound of a music video.',
   unavailable: 'This video is not available (private, removed or blocked in your country).',
   ageOrLogin: 'YouTube wants a sign-in for this video (age limit or a bot check), so it cannot be saved.',
   network: 'The song could not be fetched. Check your internet connection and try again.',
@@ -147,9 +149,9 @@ export function lastError(stderr: string): string | null {
 }
 
 /** A plain-words reason from what the helper said when it failed. */
-export function failureMessage(stderr: string): string {
+export function failureMessage(stderr: string, kind: 'audio' | 'video' = 'audio'): string {
   const error = lastError(stderr) ?? stderr
-  if (/requested format is not available|no video formats|format.*not available/i.test(error)) return SONG_MESSAGES.noM4a
+  if (/requested format is not available|no video formats|format.*not available/i.test(error)) return kind === 'video' ? SONG_MESSAGES.noVideoFormat : SONG_MESSAGES.noM4a
   if (/sign in|confirm your age|not a bot|log in|login required/i.test(error)) return SONG_MESSAGES.ageOrLogin
   if (/private video|unavailable|has been removed|available in your country|made this video available|blocked it|who has blocked|copyright|terminated/i.test(error)) return SONG_MESSAGES.unavailable
   if (/http error 403|http error 429|too many requests|forbidden/i.test(error)) return SONG_MESSAGES.blocked

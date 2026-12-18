@@ -4,7 +4,7 @@ import { formatBytes, itemText, percentOfItem, totals, totalText } from '../src/
 import type { DownloadItem } from '../src/shared/types.ts'
 
 const item = (over: Partial<DownloadItem> = {}): DownloadItem => ({
-  id: 1, name: 'Song', status: 'downloading', received: null, total: null, speed: null, eta: null, already: false, message: null, ...over,
+  id: 1, name: 'Song', kind: 'audio', status: 'downloading', received: null, total: null, speed: null, eta: null, already: false, message: null, ...over,
 })
 
 const MB = 1024 * 1024

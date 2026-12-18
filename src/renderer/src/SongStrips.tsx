@@ -1,10 +1,15 @@
 // The rows of the download menu for the song of a YouTube video, and for the helper program that saves it.
-import type { DownloaderState, SongDownloadState } from '../../shared/types'
+import type { DownloaderState, FfmpegState, SongDownloadState } from '../../shared/types'
 import { helperInstalled, helperStripShown } from './downloaderText'
 import { useMainState } from './useMainState'
 
 const HELPER_NOT_READ: DownloaderState = { kind: 'missing' }
 const SONG_NOT_READ: SongDownloadState = { kind: 'idle', canSave: false }
+const FFMPEG_NOT_READ: FfmpegState = { kind: 'missing' }
+
+const readFfmpeg = () => window.brita.ffmpegState()
+const followFfmpeg = (listener: (state: FfmpegState) => void) => window.brita.onFfmpeg(listener)
+export const useFfmpeg = () => useMainState(FFMPEG_NOT_READ, readFfmpeg, followFfmpeg, 'the ffmpeg state')
 
 const readHelper = () => window.brita.downloaderState()
 const followHelper = (listener: (state: DownloaderState) => void) => window.brita.onDownloader(listener)
@@ -15,7 +20,7 @@ export const useHelper = () => useMainState(HELPER_NOT_READ, readHelper, followH
 export const useSong = () => useMainState(SONG_NOT_READ, readSong, followSong, 'the song download state')
 
 /** Saves the song of the video on the shown page into the playlist Downloads. */
-export function SongStrip({ helper }: { helper: DownloaderState }) {
+export function SongStrip({ helper, ffmpeg }: { helper: DownloaderState; ffmpeg: FfmpegState }) {
   const song = useSong()
   if (!helperInstalled(helper)) return null
 
@@ -28,20 +33,50 @@ export function SongStrip({ helper }: { helper: DownloaderState }) {
   const text = (): string => {
     if (song.kind === 'waiting') return 'Waiting for its turn. The Downloads page shows the list.'
     if (song.kind === 'working') return `Saving ${song.title === null ? 'the song' : `"${song.title}"`}${percent === null ? '…' : `… ${percent}%`}`
-    if (song.kind === 'done') return song.already ? `"${song.name}" is already in the playlist Downloads.` : `Saved "${song.name}" to the playlist Downloads.`
+    if (song.kind === 'done') {
+      const playlist = song.video === true ? 'Music Videos' : 'Downloads'
+      return song.already ? `"${song.name}" is already in the playlist ${playlist}.` : `Saved "${song.name}" to the playlist ${playlist}.`
+    }
     if (song.kind === 'error') return song.message
-    return onVideo ? 'Save the sound of this video as an M4A song in the playlist Downloads.' : 'Open a single YouTube video to save its song.'
+    return onVideo ? 'Save the sound of this video as an M4A song, or the picture and sound as an MP4 music video.' : 'Open a single YouTube video to save its song.'
   }
-  const start = () => {
-    window.brita.downloadSong().catch((error: unknown) => console.error('Saving the song failed', error))
+  const start = (kind: 'audio' | 'video') => {
+    window.brita.downloadSong(kind).catch((error: unknown) => console.error('Saving the download failed', error))
   }
+  const blocked = listed || !onVideo || helper.kind !== 'ready'
 
   return (
     <div className="dl-helper dl-song" role="status">
       <p className={`dl-helper-text${song.kind === 'error' ? ' warn' : ''}`}>{text()}</p>
       {working && <div className="dl-bar" aria-hidden><div className="dl-bar-fill" style={{ width: `${percent ?? 0}%` }} /></div>}
-      <button type="button" className="btn btn-primary" disabled={listed || !onVideo || helper.kind !== 'ready'} onClick={start}>
+      <button type="button" className="btn btn-primary" disabled={blocked} onClick={() => start('audio')}>
         Download this song
+      </button>
+      <button type="button" className="btn btn-secondary" disabled={blocked || ffmpeg.kind !== 'ready'} title={ffmpeg.kind === 'ready' ? undefined : 'Get ffmpeg first'} onClick={() => start('video')}>
+        Download as music video
+      </button>
+    </div>
+  )
+}
+
+/** Shown while ffmpeg, which music videos need, is missing or broken. Only after the downloader itself is there. */
+export function FfmpegStrip({ helper, ffmpeg }: { helper: DownloaderState; ffmpeg: FfmpegState }) {
+  if (!helperInstalled(helper) || ffmpeg.kind === 'ready') return null
+  const working = ffmpeg.kind === 'working'
+  const text = (): string => {
+    if (ffmpeg.kind === 'working') return 'Getting ffmpeg… it is about 200 MB, this takes a moment.'
+    if (ffmpeg.kind === 'error') return ffmpeg.message
+    return 'To save music videos, Brita Music needs ffmpeg (about 200 MB). It is fetched once from its official page.'
+  }
+  const get = () => {
+    window.brita.getFfmpeg().catch((error: unknown) => console.error('Getting ffmpeg failed', error))
+  }
+
+  return (
+    <div className="dl-helper" role="status">
+      <p className={`dl-helper-text${ffmpeg.kind === 'error' ? ' warn' : ''}`}>{text()}</p>
+      <button type="button" className="btn btn-secondary" disabled={working} onClick={get}>
+        Get ffmpeg
       </button>
     </div>
   )

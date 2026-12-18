@@ -238,10 +238,14 @@ export type FfmpegState =
   | { kind: 'ready'; version: string }
   | { kind: 'error'; message: string }
 
+/** What a download saves: only the sound as an M4A song, or the picture with the sound as an MP4 music video. */
+export type DownloadKind = 'audio' | 'video'
+
 /** One entry of the Downloads page. Sizes are bytes, `speed` is bytes per second, `eta` is seconds; null while unknown. */
 export interface DownloadItem {
   id: number
   name: string
+  kind: DownloadKind
   status: 'waiting' | 'downloading' | 'done' | 'failed'
   received: number | null
   total: number | null
@@ -262,7 +266,7 @@ export type SongDownloadState =
   /** `percent` is null until the helper knows the size. */
   | { kind: 'working'; title: string | null; percent: number | null }
   /** `already` is true when the song was in Downloads before, so nothing was written. */
-  | { kind: 'done'; name: string; already: boolean }
+  | { kind: 'done'; name: string; already: boolean; /** Set only for a music video. */ video?: true }
   | { kind: 'error'; message: string }
 
 export interface BritaApi {
@@ -335,10 +339,18 @@ export interface BritaApi {
   /** Fetches the helper from its official address and checks its fingerprint. Only the person's click starts this. */
   getDownloader(): Promise<void>
   onDownloader(listener: (state: DownloaderState) => void): () => void
+  /** Where ffmpeg (the second helper, needed for music videos) stands. Later changes arrive through onFfmpeg. */
+  ffmpegState(): Promise<FfmpegState>
+  /** Fetches ffmpeg from its official address and checks its fingerprint. Only the person's click starts this. */
+  getFfmpeg(): Promise<void>
+  onFfmpeg(listener: (state: FfmpegState) => void): () => void
   /** Where saving a song stands. Later changes arrive through onSongDownload. */
   songDownloadState(): Promise<SongDownloadState>
-  /** Adds the video the browser shows to the downloads: its audio goes into the playlist Downloads, as M4A. Only the person's click starts this; the address is the browser's own. */
-  downloadSong(): Promise<void>
+  /**
+   * Adds the video the browser shows to the downloads. `audio` (the default): its sound goes into the playlist Downloads, as M4A.
+   * `video`: picture and sound go into the playlist Music Videos, as MP4 (needs ffmpeg). Only the person's click starts this; the address is the browser's own.
+   */
+  downloadSong(kind?: DownloadKind): Promise<void>
   onSongDownload(listener: (state: SongDownloadState) => void): () => void
   /** The entries of the Downloads page, oldest first. Later changes arrive through onDownloads. */
   downloadsList(): Promise<DownloadItem[]>

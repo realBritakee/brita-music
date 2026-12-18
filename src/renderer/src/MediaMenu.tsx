@@ -3,7 +3,7 @@ import { Copy, Download, FileAudio, FileVideo, Pencil, Trash2, X } from 'lucide-
 import { useState, type FormEvent } from 'react'
 import type { DownloadItem, MediaGroup, MediaItem } from '../../shared/types'
 import { formatBytes } from './downloadsText'
-import { HelperStrip, SongStrip, useHelper } from './SongStrips'
+import { FfmpegStrip, HelperStrip, SongStrip, useFfmpeg, useHelper } from './SongStrips'
 import { useMainState } from './useMainState'
 
 const NO_GROUPS: MediaGroup[] = []
@@ -72,6 +72,7 @@ export function MediaMenu() {
   const groups = useMainState(NO_GROUPS, readMedia, followMedia, 'the found media')
   const downloads = useMainState(NO_DOWNLOADS, readDownloads, followDownloads, 'the downloads')
   const helper = useHelper()
+  const ffmpeg = useFfmpeg()
   const empty = groups.length === 0
 
   return (
@@ -84,7 +85,8 @@ export function MediaMenu() {
       </header>
       <div className="media-body">
         <HelperStrip helper={helper} />
-        <SongStrip helper={helper} />
+        <FfmpegStrip helper={helper} ffmpeg={ffmpeg} />
+        <SongStrip helper={helper} ffmpeg={ffmpeg} />
         {empty && <p className="media-empty">No video or audio file found yet. Start the video on the page. Streams sent in pieces are not found yet.</p>}
         {groups.map((group) => (
           <section key={group.tabId} className="media-group" aria-label={group.title}>

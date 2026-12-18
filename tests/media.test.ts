@@ -91,6 +91,7 @@ test('found files share the download list and its places', async () => {
   const running: Array<{ folder: string; end(outcome: FileOutcome | null): void }> = []
   const deps: SongDownloadDeps = {
     helper: () => null,
+    ffmpeg: () => null,
     currentUrl: () => '',
     pageTitle: () => '',
     musicFolder: () => null,

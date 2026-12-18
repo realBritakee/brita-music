@@ -1,9 +1,9 @@
 import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
-import type { DownloadItem, SongDownloadState } from '../shared/types.ts'
+import type { DownloadItem, DownloadKind, SongDownloadState } from '../shared/types.ts'
 import type { FileProgress, FileRequest, FileTransfer } from './fileDownload.ts'
 import { DEFAULT_DOWNLOADS_AT_ONCE } from '../shared/choices.ts'
-import { DOWNLOADS_FOLDER, downloadArgs, failureMessage, idle, nameFromPageTitle, parseOutputLine, percentOf, SONG_MESSAGES, songName, videoLink } from './songDownloadModel.ts'
+import { DOWNLOADS_FOLDER, downloadArgs, failureMessage, idle, nameFromPageTitle, parseOutputLine, percentOf, SONG_MESSAGES, songName, videoDownloadArgs, videoLink, VIDEOS_FOLDER } from './songDownloadModel.ts'
 
 /** A started helper: how it ended, and a way to end it early. */
 export interface RunningHelper {
@@ -15,6 +15,8 @@ export interface RunningHelper {
 export interface SongDownloadDeps {
   /** The full path of the downloader, or null while it is not ready. */
   helper(): string | null
+  /** The full path of ffmpeg (needed for music videos), or null while it is not ready. */
+  ffmpeg(): string | null
   /** The address the browser view shows right now. */
   currentUrl(): string
   /** The title of the page the browser view shows right now. */
@@ -47,8 +49,11 @@ export interface FileJobRequest {
 export interface SongDownload {
   state(): SongDownloadState
   list(): DownloadItem[]
-  /** Adds the video the browser shows to the list. Only the person's click starts this. Resolves when that download has ended. */
-  download(): Promise<void>
+  /**
+   * Adds the video the browser shows to the list, as a song (`audio`, the default) or as a music video (`video`).
+   * Only the person's click starts this. Resolves when that download has ended.
+   */
+  download(kind?: DownloadKind): Promise<void>
   /** Adds a found media file to the list. It shares the places with the songs. Resolves when it has ended. */
   addFile(request: FileJobRequest): Promise<void>
   /** Stops a waiting or running download and takes it off the list. */
@@ -66,6 +71,7 @@ export interface SongDownload {
 
 interface Job {
   item: DownloadItem
+  kind: DownloadKind
   link: string
   home: string
   /** The title the helper reported, or null before that. */
@@ -109,8 +115,10 @@ async function removeTemp(folder: string): Promise<void> {
   }
 }
 
-function newItem(id: number, name: string): DownloadItem {
-  return { id, name, status: 'waiting', received: null, total: null, speed: null, eta: null, already: false, message: null }
+const VIDEO_ENDINGS = new Set(['mp4', 'm4v', 'webm', 'mkv', 'mov', 'avi'])
+
+function newItem(id: number, name: string, kind: DownloadKind): DownloadItem {
+  return { id, name, kind, status: 'waiting', received: null, total: null, speed: null, eta: null, already: false, message: null }
 }
 
 export function createSongDownload(deps: SongDownloadDeps): SongDownload {
@@ -159,12 +167,15 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     }
     const exe = deps.helper()
     if (exe === null) return failed(SONG_MESSAGES.noHelper)
+    const ffmpeg = job.kind === 'video' ? deps.ffmpeg() : null
+    if (job.kind === 'video' && ffmpeg === null) return failed(SONG_MESSAGES.noFfmpeg)
     const before = await namesIn(job.home)
     if (job.cancelled) return null
 
     let ended: { code: number | null; stderr: string }
     try {
-      const helper = deps.start(exe, downloadArgs(job.home, temp, job.link), (line) => read(job, line))
+      const args = ffmpeg === null ? downloadArgs(job.home, temp, job.link) : videoDownloadArgs(job.home, temp, job.link, ffmpeg)
+      const helper = deps.start(exe, args, (line) => read(job, line))
       job.running = helper
       ended = await helper.ended
     } catch (error) {
@@ -174,7 +185,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     if (job.cancelled) return null
     if (ended.code !== 0) {
       console.error('The downloader failed', ended.code, ended.stderr.slice(-600))
-      return failed(failureMessage(ended.stderr))
+      return failed(failureMessage(ended.stderr, job.kind))
     }
     if (job.file === null) return failed(SONG_MESSAGES.noFile)
     const name = path.basename(job.file)
@@ -211,7 +222,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
       job.file = outcome.file
       job.item.already = outcome.already
       job.item.name = songName(outcome.file)
-      shown = { kind: 'done', name: job.item.name, already: outcome.already }
+      shown = { kind: 'done', name: job.item.name, already: outcome.already, ...(job.kind === 'video' ? { video: true as const } : {}) }
     }
     const address = deps.currentUrl()
     if (videoLink(address) === job.link) result = { address, state: shown }
@@ -274,22 +285,24 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     }
   }
 
-  function download(): Promise<void> {
+  function download(kind: DownloadKind = 'audio'): Promise<void> {
     if (deps.helper() === null) return refuse(SONG_MESSAGES.noHelper)
+    if (kind === 'video' && deps.ffmpeg() === null) return refuse(SONG_MESSAGES.noFfmpeg)
     const link = videoLink(deps.currentUrl())
     if (link === null) return refuse(SONG_MESSAGES.notAVideo)
     const music = deps.musicFolder()
     if (music === null) return refuse(SONG_MESSAGES.noMusicFolder)
-    if (jobs.some((job) => job.link === link && isActive(job.item))) return Promise.resolve()
+    if (jobs.some((job) => job.link === link && job.kind === kind && isActive(job.item))) return Promise.resolve()
 
-    // A new try replaces the finished or failed entry of the same video.
-    jobs = jobs.filter((job) => job.link !== link)
+    // A new try replaces the finished or failed entry of the same video and kind (song and music video of one video stay apart).
+    jobs = jobs.filter((job) => job.link !== link || job.kind !== kind)
     result = null
     return new Promise<void>((resolve) => {
       jobs.push({
-        item: newItem(nextId++, nameFromPageTitle(deps.pageTitle())),
+        item: newItem(nextId++, nameFromPageTitle(deps.pageTitle()), kind),
+        kind,
         link,
-        home: path.join(music, DOWNLOADS_FOLDER),
+        home: path.join(music, kind === 'video' ? VIDEOS_FOLDER : DOWNLOADS_FOLDER),
         title: null,
         file: null,
         running: null,
@@ -308,9 +321,11 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     if (jobs.some((job) => job.link === request.url && isActive(job.item))) return Promise.resolve()
     jobs = jobs.filter((job) => job.link !== request.url)
     const name = `${request.name}.${request.ext}`
+    const kind: DownloadKind = VIDEO_ENDINGS.has(request.ext.toLowerCase()) ? 'video' : 'audio'
     return new Promise<void>((resolve) => {
       const job: Job = {
-        item: newItem(nextId++, name),
+        item: newItem(nextId++, name, kind),
+        kind,
         link: request.url,
         home: folder ?? '',
         title: null,
