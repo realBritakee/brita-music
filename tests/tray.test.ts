@@ -7,14 +7,14 @@ const labels = (report: Parameters<typeof trayEntries>[0]) =>
   trayEntries(report).map((entry) => (entry.kind === 'separator' ? '---' : entry.label))
 
 test('tray menu: nothing loaded shows Open, Play and Next (both waiting), Quit, and no song line', () => {
-  assert.deepEqual(labels(NO_SONG), ['Open Brita Music', 'Mini player', '---', 'Play', 'Next', '---', 'Quit'])
+  assert.deepEqual(labels(NO_SONG), ['Open Kira Music', 'Mini player', '---', 'Play', 'Next', '---', 'Quit'])
   const waiting = trayEntries(NO_SONG).filter((entry) => entry.kind === 'item' && (entry.action === 'play-pause' || entry.action === 'next'))
   assert.equal(waiting.length, 2)
   assert.ok(waiting.every((entry) => entry.kind === 'item' && !entry.enabled))
 })
 
 test('tray menu: a paused song shows its name and Play, a playing song shows Pause', () => {
-  assert.deepEqual(labels({ playing: false, song }), ['Wish You Were Here - Pink Floyd', '---', 'Open Brita Music', 'Mini player', '---', 'Play', 'Next', '---', 'Quit'])
+  assert.deepEqual(labels({ playing: false, song }), ['Wish You Were Here - Pink Floyd', '---', 'Open Kira Music', 'Mini player', '---', 'Play', 'Next', '---', 'Quit'])
   assert.ok(labels({ playing: true, song }).includes('Pause'))
   assert.ok(!labels({ playing: true, song }).includes('Play'))
 })
@@ -33,12 +33,12 @@ test('tray menu: Play, Pause and Next are chosen when a song is loaded; the song
 
 test('tray menu: a song without an artist shows only the title', () => {
   assert.equal(labels({ playing: false, song: { title: 'Intro', artist: '', path: '' } })[0], 'Intro')
-  assert.equal(trayTooltip({ playing: false, song: { title: 'Intro', artist: '', path: '' } }), 'Brita Music: Intro')
+  assert.equal(trayTooltip({ playing: false, song: { title: 'Intro', artist: '', path: '' } }), 'Kira Music: Intro')
 })
 
 test('tray tooltip: the app name alone, or the name and the song, and never longer than Windows allows', () => {
-  assert.equal(trayTooltip(NO_SONG), 'Brita Music')
-  assert.equal(trayTooltip({ playing: true, song }), 'Brita Music: Wish You Were Here - Pink Floyd')
+  assert.equal(trayTooltip(NO_SONG), 'Kira Music')
+  assert.equal(trayTooltip({ playing: true, song }), 'Kira Music: Wish You Were Here - Pink Floyd')
   const long = trayTooltip({ playing: true, song: { title: 'x'.repeat(300), artist: 'y', path: '' } })
   assert.equal(long.length, 127)
   assert.ok(long.endsWith('…'))

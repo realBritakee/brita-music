@@ -33,7 +33,7 @@ function FolderList() {
         <li key={folder} className="folder">
           {asking === folder ? (
             <>
-              <p className="folder-ask">Remove “{labels[index]}” from Brita Music? Your files stay where they are.</p>
+              <p className="folder-ask">Remove “{labels[index]}” from Kira Music? Your files stay where they are.</p>
               <div className="folder-buttons">
                 <button type="button" className="btn btn-secondary btn-small" onClick={() => { setAsking(null); void removeFolder(folder) }}>Remove</button>
                 <button type="button" className="btn btn-secondary btn-small" onClick={() => setAsking(null)}>Keep</button>
@@ -47,7 +47,7 @@ function FolderList() {
                 type="button"
                 className="icon-btn"
                 aria-label={`Remove folder ${labels[index]}`}
-                title="Remove this folder from Brita Music"
+                title="Remove this folder from Kira Music"
                 onClick={() => setAsking(folder)}
               >
                 <FolderMinus className="i" aria-hidden />
@@ -106,7 +106,7 @@ const REPEAT_OPTIONS: Option[] = [
 ]
 
 const CLOSE_OPTIONS: Option[] = [
-  { value: 'quit', label: 'Quit Brita Music' },
+  { value: 'quit', label: 'Quit Kira Music' },
   { value: 'tray', label: 'Keep playing in the tray' },
 ]
 
@@ -118,7 +118,7 @@ function PlaybackSettings() {
       <h2 id="settings-playback">Playback</h2>
       <ChoiceField
         id="setting-start"
-        label="When Brita Music starts"
+        label="When Kira Music starts"
         hint="It always loads the song you listened to last."
         value={prefs.startPlaying ? 'playing' : 'paused'}
         options={START_OPTIONS}
@@ -260,7 +260,7 @@ function FolderSettings() {
   return (
     <section className="panel" aria-labelledby="settings-folders">
       <h2 id="settings-folders">Music folders</h2>
-      <p className="muted">Every folder inside a music folder becomes a playlist. Removing a music folder only makes Brita Music forget it, your files stay where they are.</p>
+      <p className="muted">Every folder inside a music folder becomes a playlist. Removing a music folder only makes Kira Music forget it, your files stay where they are.</p>
       {libraryError !== null && <p className="message err" role="alert">{libraryError}</p>}
       <FolderList />
       <AddFolderButton primary={false} />
@@ -319,7 +319,7 @@ function UpdateSettings() {
   return (
     <section className="panel" aria-labelledby="settings-update">
       <h2 id="settings-update">Updates</h2>
-      <p className="muted">{version === null ? 'Brita Music' : `Brita Music ${version}`}. It looks for a new version when it starts and always asks before it downloads anything.</p>
+      <p className="muted">{version === null ? 'Kira Music' : `Kira Music ${version}`}. It looks for a new version when it starts and always asks before it downloads anything.</p>
       {text !== '' && <p className="update-text" role="status">{text}</p>}
       {problem !== undefined && <p className="message err" role="alert">{problem}</p>}
       {update.kind === 'downloading' && <progress className="update-progress" max={100} value={update.percent} aria-label="Download progress" />}
@@ -342,7 +342,7 @@ function DataSettings() {
   return (
     <section className="panel" aria-labelledby="settings-data">
       <h2 id="settings-data">Your data</h2>
-      <p className="muted">Brita Music keeps its own notes here: the list of your songs, these settings and the window position. Your music files are never copied or changed.</p>
+      <p className="muted">Kira Music keeps its own notes here: the list of your songs, these settings and the window position. Your music files are never copied or changed.</p>
       {folder !== null && <p className="data-path">{folder}</p>}
     </section>
   )

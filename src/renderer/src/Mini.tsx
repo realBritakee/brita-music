@@ -72,7 +72,7 @@ export function Mini() {
         </button>
       </div>
       <div className="mini-corner">
-        <button type="button" className="icon-btn" onClick={() => window.brita.showMainWindow()} aria-label="Open Brita Music" title="Open Brita Music">
+        <button type="button" className="icon-btn" onClick={() => window.brita.showMainWindow()} aria-label="Open Kira Music" title="Open Kira Music">
           <Maximize2 className="i" aria-hidden />
         </button>
         <button type="button" className="icon-btn" onClick={() => window.brita.closeMiniPlayer()} aria-label="Close the mini player" title="Close the mini player (the music goes on)">

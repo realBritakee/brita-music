@@ -1,8 +1,8 @@
 {
   "name": "brita-music",
-  "productName": "Brita Music",
+  "productName": "Kira Music",
   "private": true,
-  "version": "0.4.7",
+  "version": "0.4.8",
   "description": "A desktop player for your own music files. Folders are playlists.",
   "author": "Britakee Studios",
   "main": "./out/main/index.js",
@@ -36,7 +36,7 @@
   },
   "build": {
     "appId": "com.britakee.music",
-    "productName": "Brita Music",
+    "productName": "Kira Music",
     "copyright": "Copyright © Britakee Studios",
     "directories": {
       "buildResources": "build",
@@ -62,7 +62,7 @@
       "icon": "build/icon.ico"
     },
     "nsis": {
-      "artifactName": "Brita-Music-Setup-${version}.${ext}",
+      "artifactName": "Kira-Music-Setup-${version}.${ext}",
       "oneClick": true,
       "perMachine": false,
       "createDesktopShortcut": true,

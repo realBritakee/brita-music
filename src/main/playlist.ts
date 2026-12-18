@@ -41,7 +41,7 @@ function errorMessage(error: unknown, name: string): string {
 export async function createPlaylist(folders: string[], folder: unknown, rawName: unknown): Promise<CreateResult> {
   if (typeof folder !== 'string' || typeof rawName !== 'string') return { ok: false, message: 'The playlist could not be created.' }
   const root = folders.find((item) => item.toLowerCase() === folder.toLowerCase())
-  if (root === undefined) return { ok: false, message: 'That music folder is not in Brita Music.' }
+  if (root === undefined) return { ok: false, message: 'That music folder is not in Kira Music.' }
 
   const name = rawName.trim()
   const problem = nameProblem(name)

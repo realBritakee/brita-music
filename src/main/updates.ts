@@ -12,7 +12,7 @@ export interface UpdaterLike {
   quitAndInstall(): void
 }
 
-export const CHECK_FAILED = 'Brita Music could not look for updates. Check your internet connection and try again.'
+export const CHECK_FAILED = 'Kira Music could not look for updates. Check your internet connection and try again.'
 export const NOT_INSTALLED = 'Updates are only checked in the installed program.'
 export const DOWNLOAD_FAILED = 'The update could not be downloaded. Check your internet connection and try again.'
 

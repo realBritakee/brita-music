@@ -505,7 +505,7 @@ async function pressWhen(page, label) {
   await page(press(label))
 }
 
-const browserLink = `[...document.querySelectorAll('.s-link')].find((item) => item.textContent === 'Browser')`
+const browserLink = `[...document.querySelectorAll('.top-link')].find((item) => item.textContent === 'Browser')`
 
 async function checkDownloadPage(page, window) {
   const site = await startTestSite()
@@ -1124,7 +1124,7 @@ async function checkSongDownload(mainPage) {
 }
 
 // Step 27b: the Downloads page. Four videos with a limit of 3 (then 2), all held by the stand-in helper until the gate file appears.
-const transfersLink = `[...document.querySelectorAll('.s-link')].find((item) => item.textContent === 'Downloads')`
+const transfersLink = `[...document.querySelectorAll('.top-link')].find((item) => item.textContent === 'Downloads')`
 const entryNames = `[...document.querySelectorAll('.transfer-name')].map((item) => item.textContent)`
 const entryInfos = `[...document.querySelectorAll('.transfer-info')].map((item) => item.textContent)`
 const totalLine = `(document.querySelector('.transfer-total')?.textContent ?? '')`
@@ -2376,7 +2376,7 @@ const sidebar = `[...document.querySelectorAll('.s-item')].map((item) => item.te
 
 // Step 8: the music folders live on the settings page, opened with the gear button in the sidebar.
 const onSettings = `document.querySelector('.settings') !== null`
-const gear = `[...document.querySelectorAll('.s-link')].find((item) => item.textContent === 'Settings')`
+const gear = `[...document.querySelectorAll('.top-link')].find((item) => item.textContent === 'Settings')`
 const addFolderClick = `[...document.querySelectorAll('.settings .btn')].find((item) => item.textContent.includes('Add folder')).click()`
 
 async function openSettings(page) {
@@ -2741,7 +2741,7 @@ async function checkSettingsPage(page, window) {
       title: document.querySelector('.settings h1')?.textContent,
       selects: document.querySelectorAll('.settings select').length,
       above: ['setting-start', 'setting-restart', 'setting-shuffle', 'setting-repeat', 'setting-close', 'setting-adblock', 'setting-home-page'].every(above),
-      gearOn: [...document.querySelectorAll('.s-link')].find((item) => item.textContent === 'Settings')?.classList.contains('on') === true,
+      gearOn: [...document.querySelectorAll('.top-link')].find((item) => item.textContent === 'Settings')?.classList.contains('on') === true,
       listsOn: document.querySelectorAll('.s-item.on').length,
       dataPath: document.querySelector('.data-path')?.textContent ?? '',
       values: ${choiceValues},
@@ -2953,11 +2953,11 @@ async function checkMiniPlayer(page, window) {
   await miniPage(miniPress('Pause'))
   report(await waitFor(page, `${playLabel} === 'Play'`, 3000), 'the mini Pause button pauses the main window')
 
-  // "Open Brita Music" brings the main window back.
+  // "Open Kira Music" brings the main window back.
   window.hide()
   report(!window.isVisible(), 'the main window is hidden for the next try')
-  await miniPage(miniPress('Open Brita Music'))
-  report(await until(() => window.isVisible()), 'the "Open Brita Music" button of the mini player brings the main window back')
+  await miniPage(miniPress('Open Kira Music'))
+  report(await until(() => window.isVisible()), 'the "Open Kira Music" button of the mini player brings the main window back')
 
   // Pressing the button in the player bar again does not make a second one.
   await page(press('Mini player'))
@@ -3036,7 +3036,7 @@ async function checkTray(page, window) {
 
   await openSettings(page)
   const before = await page(`(() => { const s = document.getElementById('setting-close'); return { value: s?.value, options: [...(s?.options ?? [])].map((o) => o.textContent) } })()`)
-  report(before.value === 'quit' && same(before.options, ['Quit Brita Music', 'Keep playing in the tray']), 'the settings page offers "When I close the window": quit (the default) or keep playing in the tray', JSON.stringify(before))
+  report(before.value === 'quit' && same(before.options, ['Quit Kira Music', 'Keep playing in the tray']), 'the settings page offers "When I close the window": quit (the default) or keep playing in the tray', JSON.stringify(before))
   report(trays.length === 0 && !fakeClose(window), 'by default there is no tray icon and the close button is left alone (the program quits)')
 
   await choose(page, 'setting-close', 'tray')
@@ -3048,14 +3048,14 @@ async function checkTray(page, window) {
   await page(clickNav('The White Buffalo'))
   await playAndWait(page, 'Wild Hunt')
   await page(press('Pause'))
-  report(await trayLabelsAre(['Wild Hunt - Björk', '---', 'Open Brita Music', 'Mini player', '---', 'Play', 'Next', '---', 'Quit']), 'the tray menu shows the song, Open, Mini player, Play, Next and Quit', trayLabels().join(' | '))
-  report(await until(() => trayNow().tip === 'Brita Music: Wild Hunt - Björk'), 'the tray tooltip names the song', trayNow().tip)
-  const enabled = ['Play', 'Next', 'Open Brita Music', 'Mini player', 'Quit'].every((label) => trayItem(label)?.enabled === true)
+  report(await trayLabelsAre(['Wild Hunt - Björk', '---', 'Open Kira Music', 'Mini player', '---', 'Play', 'Next', '---', 'Quit']), 'the tray menu shows the song, Open, Mini player, Play, Next and Quit', trayLabels().join(' | '))
+  report(await until(() => trayNow().tip === 'Kira Music: Wild Hunt - Björk'), 'the tray tooltip names the song', trayNow().tip)
+  const enabled = ['Play', 'Next', 'Open Kira Music', 'Mini player', 'Quit'].every((label) => trayItem(label)?.enabled === true)
   report(enabled && trayItem('Wild Hunt - Björk')?.enabled === false, 'the entries can be chosen; the song line is only a label')
 
   trayItem('Play').click()
   report(await waitFor(page, `document.querySelector('.play').getAttribute('aria-label') === 'Pause'`, 3000), 'the tray entry Play starts the song')
-  report(await trayLabelsAre(['Wild Hunt - Björk', '---', 'Open Brita Music', 'Mini player', '---', 'Pause', 'Next', '---', 'Quit']), 'while it plays the entry says Pause', trayLabels().join(' | '))
+  report(await trayLabelsAre(['Wild Hunt - Björk', '---', 'Open Kira Music', 'Mini player', '---', 'Pause', 'Next', '---', 'Quit']), 'while it plays the entry says Pause', trayLabels().join(' | '))
   trayItem('Next').click()
   report(await waitFor(page, `${nowTitle} !== 'Wild Hunt'`, 3000), 'the tray entry Next goes to the next song', await page(nowTitle))
   // From here on a song that surely plays.
@@ -3102,8 +3102,8 @@ async function checkTray(page, window) {
   report(await until(() => window.isVisible()), 'a click on the tray icon opens the window')
   window.close()
   await sleep(300)
-  trayItem('Open Brita Music').click()
-  report(await until(() => window.isVisible()), 'the tray entry "Open Brita Music" opens the window')
+  trayItem('Open Kira Music').click()
+  report(await until(() => window.isVisible()), 'the tray entry "Open Kira Music" opens the window')
   window.close()
   await sleep(300)
   report(await startSecondCopy(window), 'starting the program a second time opens the hidden window and the second copy quits')
@@ -3112,7 +3112,7 @@ async function checkTray(page, window) {
   await openSettings(page)
   const count = trays.length
   await choose(page, 'setting-close', 'quit')
-  report(await until(() => trays[count - 1].isDestroyed()), 'choosing "Quit Brita Music" removes the tray icon')
+  report(await until(() => trays[count - 1].isDestroyed()), 'choosing "Quit Kira Music" removes the tray icon')
   report(!fakeClose(window), 'with the choice off the close button is left alone again')
   await choose(page, 'setting-close', 'tray')
   report(await until(() => trays.length === count + 1 && trayIsOn()), 'choosing the tray again brings the icon back')
@@ -3150,7 +3150,7 @@ async function checkTrayAfterRestart(page, window) {
   window.focus = () => {}
   report(trays.length === 1 && trayIsOn(), 'after a restart the tray icon is there from the start')
   const labels = trayLabels()
-  report(labels.length >= 6 && labels.includes('Open Brita Music') && labels.includes('Quit') && labels[0] !== 'Open Brita Music', 'the restored song is in the tray menu', labels.join(' | '))
+  report(labels.length >= 6 && labels.includes('Open Kira Music') && labels.includes('Quit') && labels[0] !== 'Open Kira Music', 'the restored song is in the tray menu', labels.join(' | '))
   window.close()
   await sleep(500)
   report(!window.isDestroyed() && !window.isVisible(), 'after a restart the close button still hides the window')

@@ -78,8 +78,8 @@ export function createMiniPlayer(options: MiniPlayerOptions): MiniPlayerControll
       alwaysOnTop: true,
       skipTaskbar: true,
       show: false,
-      backgroundColor: '#202020',
-      title: 'Brita Music mini player',
+      backgroundColor: '#1d1e22',
+      title: 'Kira Music mini player',
       webPreferences: {
         preload: options.preload,
         contextIsolation: true,

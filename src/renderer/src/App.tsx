@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
-  ArrowDown, ArrowUp, ArrowUpToLine, Check, Copy, Disc3, Download, FolderOpen, FolderPlus, Globe, Heart, History,Library as LibraryIcon, ListEnd, ListMusic, ListOrdered, ListPlus, Music,
-  Moon, Pause, PictureInPicture2, Play, RefreshCw, Repeat, Repeat1, Search, Settings as SettingsIcon, Shuffle, SkipBack, SkipForward, Speaker, User, Volume1, Volume2,
+  ArrowDown, ArrowUp, ArrowUpToLine, Check, Copy, Disc3, FolderOpen, FolderPlus, Heart, History,Library as LibraryIcon, ListEnd, ListMusic, ListOrdered, ListPlus, Music,
+  Moon, Pause, PictureInPicture2, Play, RefreshCw, Repeat, Repeat1, Search, Shuffle, SkipBack, SkipForward, Speaker, User, Volume1, Volume2,
   TrendingUp, Video, VolumeX, X, type LucideIcon,
 } from 'lucide-react'
 import logo from '../../../build/icon.png'
@@ -169,20 +169,23 @@ export function App() {
   return (
     <div className={`app${queueOpen ? ' with-queue' : ''}`}>
       <Sidebar dragging={dragging} />
-      <main className="main">
-        {dragging && (
-          <div className="drop-hint" role="status">
-            <FolderPlus className="i" aria-hidden />
-            <strong>Drop a folder to add it as a music folder</strong>
-            <span>To copy songs into a playlist, drop them onto that playlist in the sidebar.</span>
-          </div>
-        )}
-        <UpdateBanner />
-        {page === 'settings' && <SettingsPage />}
-        {page === 'download' && <DownloadPage />}
-        {page === 'transfers' && <DownloadsPage />}
-        {page === 'library' && (hasFolder || loading ? <SongList /> : <FirstStart />)}
-      </main>
+      <div className="content">
+        <TopNav />
+        <main className="main">
+          {dragging && (
+            <div className="drop-hint" role="status">
+              <FolderPlus className="i" aria-hidden />
+              <strong>Drop a folder to add it as a music folder</strong>
+              <span>To copy songs into a playlist, drop them onto that playlist in the sidebar.</span>
+            </div>
+          )}
+          <UpdateBanner />
+          {page === 'settings' && <SettingsPage />}
+          {page === 'download' && <DownloadPage />}
+          {page === 'transfers' && <DownloadsPage />}
+          {page === 'library' && (hasFolder || loading ? <SongList /> : <FirstStart />)}
+        </main>
+      </div>
       {queueOpen && <QueuePanel />}
       <PlayerBar />
     </div>
@@ -430,18 +433,13 @@ function Sidebar({ dragging }: { dragging: boolean }) {
   const library = useMusic((state) => state.library)
   const view = useMusic((state) => state.view)
   const setView = useMusic((state) => state.setView)
-  const page = useMusic((state) => state.page)
-  const setPage = useMusic((state) => state.setPage)
-  const inLibrary = page === 'library'
-  const inSettings = page === 'settings'
-  const inDownload = page === 'download'
-  const inTransfers = page === 'transfers'
+  const inLibrary = useMusic((state) => state.page === 'library')
 
   return (
     <aside className="side">
       <div className="brand">
         <img className="brand-mark" src={logo} alt="" />
-        Brita Music
+        Kira Music
       </div>
       <nav className="side-scroll" aria-label="Library">
         <button type="button" className={`s-item${inLibrary && view === 'all' ? ' on' : ''}`} onClick={() => setView('all')}>
@@ -485,36 +483,39 @@ function Sidebar({ dragging }: { dragging: boolean }) {
           </button>
         ))}
       </nav>
-      <div className="side-foot">
-        <button
-          type="button"
-          className={`s-link${inDownload ? ' on' : ''}`}
-          aria-current={inDownload ? 'page' : undefined}
-          onClick={() => setPage(inDownload ? 'library' : 'download')}
-        >
-          <Globe className="i" aria-hidden />
-          <span className="s-name">Browser</span>
-        </button>
-        <button
-          type="button"
-          className={`s-link${inTransfers ? ' on' : ''}`}
-          aria-current={inTransfers ? 'page' : undefined}
-          onClick={() => setPage(inTransfers ? 'library' : 'transfers')}
-        >
-          <Download className="i" aria-hidden />
-          <span className="s-name">Downloads</span>
-        </button>
-        <button
-          type="button"
-          className={`s-link${inSettings ? ' on' : ''}`}
-          aria-current={inSettings ? 'page' : undefined}
-          onClick={() => setPage(inSettings ? 'library' : 'settings')}
-        >
-          <SettingsIcon className="i" aria-hidden />
-          <span className="s-name">Settings</span>
-        </button>
-      </div>
     </aside>
+  )
+}
+
+/** The pages, in the order of the top navigation. */
+const PAGES: Array<{ page: 'library' | 'download' | 'transfers' | 'settings'; label: string }> = [
+  { page: 'library', label: 'Library' },
+  { page: 'download', label: 'Browser' },
+  { page: 'transfers', label: 'Downloads' },
+  { page: 'settings', label: 'Settings' },
+]
+
+/** The top navigation in capitals. Pressing the open page again goes back to the library, as before. */
+function TopNav() {
+  const page = useMusic((state) => state.page)
+  const setPage = useMusic((state) => state.setPage)
+  return (
+    <nav className="top-nav" aria-label="Pages">
+      {PAGES.map((item) => {
+        const on = page === item.page
+        return (
+          <button
+            type="button"
+            key={item.page}
+            className={`top-link${on ? ' on' : ''}`}
+            aria-current={on ? 'page' : undefined}
+            onClick={() => setPage(on ? 'library' : item.page)}
+          >
+            {item.label}
+          </button>
+        )
+      })}
+    </nav>
   )
 }
 
@@ -597,7 +598,7 @@ function FirstStart() {
     <div className="first-start">
       <img className="first-mark" src={logo} alt="" />
       <h1>Add your music folder</h1>
-      <p className="muted first-lead">Pick the folder where your songs are. Brita Music only reads it, your files stay as they are.</p>
+      <p className="muted first-lead">Pick the folder where your songs are. Kira Music only reads it, your files stay as they are.</p>
       <ul className="first-steps">
         <li><ListMusic className="i" aria-hidden /><span>Every folder inside it becomes a playlist.</span></li>
         <li><RefreshCw className="i" aria-hidden /><span>Songs and folders you add later show up by themselves.</span></li>
@@ -755,7 +756,7 @@ function SongList() {
       {libraryError !== null && <p className="message err" role="alert">{libraryError}</p>}
       {library.missing.length > 0 && (
         <p className="message warn" role="status">
-          {missingText(library.missing)} Is the drive connected? Brita Music looks again by itself.
+          {missingText(library.missing)} Is the drive connected? Kira Music looks again by itself.
         </p>
       )}
       {library.unreadable.length > 0 && (

@@ -34,7 +34,7 @@ function songLine(report: PlaybackReport): string {
 /** The text that appears when the mouse rests on the tray icon. */
 export function trayTooltip(report: PlaybackReport): string {
   const line = songLine(report)
-  const text = line === '' ? 'Brita Music' : `Brita Music: ${line}`
+  const text = line === '' ? 'Kira Music' : `Kira Music: ${line}`
   return text.length > TOOLTIP_LIMIT ? `${text.slice(0, TOOLTIP_LIMIT - 1)}…` : text
 }
 
@@ -47,7 +47,7 @@ export function trayEntries(report: PlaybackReport): TrayEntry[] {
     entries.push({ kind: 'item', label: line, enabled: false, action: null }, { kind: 'separator' })
   }
   entries.push(
-    { kind: 'item', label: 'Open Brita Music', enabled: true, action: 'open' },
+    { kind: 'item', label: 'Open Kira Music', enabled: true, action: 'open' },
     { kind: 'item', label: 'Mini player', enabled: true, action: 'mini' },
     { kind: 'separator' },
     { kind: 'item', label: report.playing ? 'Pause' : 'Play', enabled: hasSong, action: 'play-pause' },

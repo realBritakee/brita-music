@@ -66,7 +66,7 @@ export function FfmpegStrip({ helper, ffmpeg }: { helper: DownloaderState; ffmpe
   const text = (): string => {
     if (ffmpeg.kind === 'working') return 'Getting ffmpeg… it is about 200 MB, this takes a moment.'
     if (ffmpeg.kind === 'error') return ffmpeg.message
-    return 'To save music videos, Brita Music needs ffmpeg (about 200 MB). It is fetched once from its official page.'
+    return 'To save music videos, Kira Music needs ffmpeg (about 200 MB). It is fetched once from its official page.'
   }
   const get = () => {
     window.brita.getFfmpeg().catch((error: unknown) => console.error('Getting ffmpeg failed', error))
@@ -89,7 +89,7 @@ export function HelperStrip({ helper }: { helper: DownloaderState }) {
   const text = (): string => {
     if (helper.kind === 'working') return 'Getting the downloader…'
     if (helper.kind === 'error') return helper.message
-    return 'To save songs, Brita Music needs a small helper program, the downloader. It is fetched once from its official page.'
+    return 'To save songs, Kira Music needs a small helper program, the downloader. It is fetched once from its official page.'
   }
   const get = () => {
     window.brita.getDownloader().catch((error: unknown) => console.error('Getting the downloader failed', error))

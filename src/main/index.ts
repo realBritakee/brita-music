@@ -41,13 +41,17 @@ import { createWatcher } from './watch.ts'
 import { DEFAULT_SIZE, loadWindowState, MIN_HEIGHT, MIN_WIDTH, saveWindowState, type WindowState } from './windowState.ts'
 import type { CreateResult, DropResult, Library, MediaKey, Progress } from '../shared/types.ts'
 import trayIcon from '../../build/icon.ico?asset'
+import { dataFolder } from './dataFolder.ts'
 
 const SAVE_EVERY_MS = 15000
+
+// Kira Music keeps the data folder of Brita Music, so favorites, history and settings stay (before anything reads it).
+app.setPath('userData', dataFolder(app.getPath('userData'), app.getName(), app.getPath('appData')))
 
 // With the window hidden in the tray, starting the program again must open that window, not a second copy.
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
-  console.error('Brita Music is already running.')
+  console.error('Kira Music is already running.')
   app.quit()
 }
 
@@ -377,8 +381,8 @@ function createWindow(): BrowserWindow {
     ...(saved?.x === undefined ? {} : { x: saved.x, y: saved.y }),
     minWidth: MIN_WIDTH,
     minHeight: MIN_HEIGHT,
-    backgroundColor: '#1B1B1B',
-    title: 'Brita Music',
+    backgroundColor: '#16171a',
+    title: 'Kira Music',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,

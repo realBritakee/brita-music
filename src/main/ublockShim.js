@@ -1,4 +1,4 @@
-// Brita Music's own file, added to uBlock Origin's background page before uBlock starts.
+// Kira Music's own file, added to uBlock Origin's background page before uBlock starts.
 // Electron lacks some Chrome functions uBlock needs. Most get an empty stand-in. Page navigations are real:
 // the app hands them in through `britaNavigation`.
 'use strict'

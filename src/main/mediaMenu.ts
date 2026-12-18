@@ -37,7 +37,7 @@ export function createMediaMenu(window: BrowserWindow, options: MediaMenuOptions
     const next = new WebContentsView({
       webPreferences: { preload: options.preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
     })
-    next.setBackgroundColor('#202020')
+    next.setBackgroundColor('#1d1e22')
     const wide = Math.min(WIDTH, width - 2 * MARGIN)
     next.setBounds({
       x: Math.max(Math.min(right, width - MARGIN) - wide, MARGIN),

@@ -1,5 +1,5 @@
-/* Brita Music theme: colours, fonts and shapes taken from the DMZ site (DMZ/site/src/styles/theme.css).
-   Greys, orange accent, square corners, uppercase Saira headings. Fonts are local files only. */
+/* Kira Music theme: colours, fonts and shapes of Kira Launcher (see DESIGN.md).
+   Dark greys, a black sidebar, Kira orange accent, 8 px corners, Saira. Fonts are local files only. */
 
 @font-face {
   font-family: 'Saira';
@@ -27,46 +27,58 @@
 }
 
 :root {
-  --bg: #1B1B1B;
-  --raised: #202020;
-  --surface: #252525;
-  --surface-hover: #2D2D2D;
-  --border: #353535;
-  --border-strong: #4A4A4A;
-  --accent: #FF6F00;
-  --accent-hover: #FF8A2E;
-  --accent-tint: #2A1B0E;
-  --accent-line: rgba(255, 111, 0, 0.38);
-  --accent-soft: rgba(255, 111, 0, 0.14);
-  --text: #FFFFFF;
-  --text-2: #A1A1AA;
-  --text-3: #8F8F97;
+  /* Kira Launcher tokens (its DESIGN.md). Old names kept so every component follows. */
+  --side-bg: #000000;
+  --bg: #16171a;
+  --raised: #1d1e22;
+  --surface: #26272c;
+  --surface-hover: #2e2f35;
+  --border: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.28);
+  /* Kira orange is the accent; Brita orange is the second colour (the playing song, progress). */
+  --accent: #ffa400;
+  --accent-hover: #ffb933;
+  --accent-tint: #322817;
+  --accent-line: rgba(255, 164, 0, 0.38);
+  --accent-soft: rgba(255, 164, 0, 0.12);
+  --accent-2: #FF6F00;
+  --accent-2-line: rgba(255, 111, 0, 0.38);
+  --accent-2-soft: rgba(255, 111, 0, 0.12);
+  --light: #e9e9eb;
+  --text: #ffffff;
+  --text-2: #9a9ba1;
+  --text-3: #6b6c72;
   --on-accent: #111114;
-  --err: #F87171;     --err-bg: #4D1A1A;
-  --warn: #F59E0B;    --warn-bg: #3A2A0C;
+  --ok: #3ccf6e;
+  --err: #f0524f;     --err-text: #ff7b78;    --err-bg: rgba(240, 82, 79, 0.12);   --err-line: rgba(240, 82, 79, 0.35);
+  --warn: #f2b233;    --warn-bg: rgba(242, 178, 51, 0.12);  --warn-line: rgba(242, 178, 51, 0.35);
 
-  --rad-sm: 2px;
-  --f-ui: 'Saira', sans-serif;
-  --f-head: 'Saira', sans-serif;
-  --head-track: 0.03em;
+  --rad-xs: 4px;
+  --rad-sm: 6px;
+  --rad-md: 8px;
+  --f-ui: 'Saira', 'Segoe UI', sans-serif;
+  --f-head: 'Saira', 'Segoe UI', sans-serif;
+  --f-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+  --head-track: 0;
+  --nav-track: 0.12em;
 
-  --side-w: 248px;
+  --side-w: 280px;
   --player-h: 88px;
   color-scheme: dark;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { height: 100%; }
-body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--f-ui); font-size: 15px; line-height: 1.55; -webkit-font-smoothing: antialiased; overflow: hidden; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--f-ui); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; overflow: hidden; }
 button { font: inherit; color: inherit; cursor: pointer; }
-h1 { margin: 0; line-height: 1.1; font-family: var(--f-head); font-weight: 900; text-transform: uppercase; letter-spacing: var(--head-track); }
+h1 { margin: 0; line-height: 1.15; font-family: var(--f-head); font-weight: 700; letter-spacing: var(--head-track); }
 p { margin: 0; }
 ol { margin: 0; padding: 0; list-style: none; }
 svg { display: block; }
-::selection { background: rgba(255, 111, 0, 0.35); }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--rad-sm); }
+::selection { background: rgba(255, 164, 0, 0.35); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--rad-xs); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 0; border: 2px solid var(--bg); }
+::-webkit-scrollbar-thumb { background: #33343a; border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 .i { width: 1.1em; height: 1.1em; stroke-width: 2; flex: none; }

@@ -157,7 +157,7 @@ async function checkNewer(page) {
     line: ${updateLine},
     buttons: ${settingsButtons},
   })`)
-  const expectedVersion = `Brita Music ${app.getVersion()}.`
+  const expectedVersion = `Kira Music ${app.getVersion()}.`
   report(shown.panel.includes('Updates') && shown.version.startsWith(expectedVersion), 'the settings page has an Updates panel with the current version', shown.version.slice(0, 60))
   report(shown.line === 'Version 99.0.0 is available. Download and restart?' && shown.buttons.includes('Update') && shown.buttons.includes('Check for updates'), 'after "Later" the settings page still offers Update and Check for updates', `${shown.line} | ${shown.buttons.join(', ')}`)
 
@@ -211,7 +211,7 @@ async function checkOffline(page) {
   await page(clickIn('.settings', 'Check for updates'))
   const answered = await waitFor(page, `document.querySelector('.settings .message.err') !== null`, 15000)
   const message = await page(`document.querySelector('.settings .message.err')?.textContent ?? ''`)
-  report(answered && message === 'Brita Music could not look for updates. Check your internet connection and try again.', 'asking shows a plain message', message)
+  report(answered && message === 'Kira Music could not look for updates. Check your internet connection and try again.', 'asking shows a plain message', message)
   report(!/ECONN|ENOTFOUND|net::|Error/.test(message), 'the message holds no technical text')
   const enabled = await page(`[...document.querySelectorAll('.settings .btn')].find((item) => item.textContent.trim() === 'Check for updates').disabled === false`)
   report(enabled, 'the button works again after a failed check')
