@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { downloadArgs, failureMessage, FILE_TAG, nameFromPageTitle, parseOutputLine, percentOf, PROGRESS_TAG, SONG_MESSAGES, songName, TITLE_TAG, videoLink } from '../src/main/songDownloadModel.ts'
+import { downloadArgs, failureMessage, FILE_TAG, nameFromPageTitle, parseOutputLine, percentOf, PROGRESS_TAG, SONG_MESSAGES, songName, TITLE_TAG, VIDEO_FORMAT, videoDownloadArgs, videoLink } from '../src/main/songDownloadModel.ts'
 
 const ID = 'jNQXAC9IVRw'
 const LINK = `https://www.youtube.com/watch?v=${ID}`
@@ -39,6 +39,30 @@ test('downloadArgs is a fixed list: one video, M4A audio, never overwriting, the
   assert.ok(!args.includes('-x') && !args.includes('--yes-playlist') && !args.includes('--force-overwrites'))
   // Only the link is a free value, and it is a rebuilt, checked address.
   assert.equal(args.filter((arg) => arg.includes('youtube.com')).length, 1)
+})
+
+test('videoDownloadArgs: picture up to 1080p merged to MP4 with the given ffmpeg, otherwise the same safe list', () => {
+  const ffmpeg = 'C:\\Data\\ffmpeg.exe'
+  const args = videoDownloadArgs('C:\\Music\\Music Videos', 'C:\\Data\\tmp', LINK, ffmpeg)
+  assert.equal(args[args.length - 1], LINK)
+  assert.equal(args[args.length - 2], '--')
+  for (const wanted of ['--ignore-config', '--no-playlist', '--no-overwrites', '--windows-filenames']) assert.ok(args.includes(wanted), wanted)
+  assert.equal(args[args.indexOf('-f') + 1], VIDEO_FORMAT)
+  assert.equal(args[args.indexOf('--merge-output-format') + 1], 'mp4')
+  assert.equal(args[args.indexOf('--ffmpeg-location') + 1], ffmpeg)
+  assert.ok(args.includes('home:C:\\Music\\Music Videos') && args.includes('temp:C:\\Data\\tmp'))
+  assert.ok(!args.includes('-x') && !args.includes('--yes-playlist') && !args.includes('--force-overwrites'))
+  assert.equal(args.filter((arg) => arg.includes('youtube.com')).length, 1)
+  // Every choice in the format is capped at 1080p, so a 4K video never comes down.
+  for (const part of VIDEO_FORMAT.split('/')) assert.ok(part.includes('height<=1080'), part)
+  // Songs stay as they were: no ffmpeg, no merge.
+  const song = downloadArgs('h', 't', LINK)
+  assert.ok(!song.includes('--ffmpeg-location') && !song.includes('--merge-output-format'))
+})
+
+test('the song and the video list differ only in what they choose', () => {
+  const strip = (args: string[]) => args.filter((arg, i) => !['-f', '--merge-output-format', '--ffmpeg-location'].includes(args[i - 1] ?? '') && !['-f', '--merge-output-format', '--ffmpeg-location'].includes(arg))
+  assert.deepEqual(strip(videoDownloadArgs('h', 't', LINK, 'f.exe')), strip(downloadArgs('h', 't', LINK)))
 })
 
 test('parseOutputLine reads progress, title and file lines and ignores the rest', () => {

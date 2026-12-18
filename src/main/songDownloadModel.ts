@@ -2,6 +2,8 @@
 import type { SongDownloadState } from '../shared/types.ts'
 
 export const DOWNLOADS_FOLDER = 'Downloads'
+/** Where music videos are saved, inside the first music folder, so they show up as a playlist. */
+export const VIDEOS_FOLDER = 'Music Videos'
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
 const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'])
@@ -40,11 +42,27 @@ export const FILE_TAG = 'BRITA-FILE'
  * file moved into `home`. Config files and the cache of the helper are ignored. The link comes last, after `--`.
  */
 export function downloadArgs(home: string, temp: string, link: string): string[] {
+  return baseArgs(home, temp, link, ['-f', 'bestaudio[ext=m4a]'])
+}
+
+/**
+ * Best picture up to 1080p, preferring H.264 (plays in every player) with M4A sound, joined into one MP4 by ffmpeg.
+ * Falls back step by step: other codecs, other sound, then a ready-made single file up to 1080p. Never above 1080p.
+ */
+export const VIDEO_FORMAT =
+  'bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]'
+
+/** The same fixed list for a music video: picture and sound as MP4. `ffmpeg` is the full path of the ffmpeg helper. */
+export function videoDownloadArgs(home: string, temp: string, link: string, ffmpeg: string): string[] {
+  return baseArgs(home, temp, link, ['-f', VIDEO_FORMAT, '--merge-output-format', 'mp4', '--ffmpeg-location', ffmpeg])
+}
+
+function baseArgs(home: string, temp: string, link: string, choice: string[]): string[] {
   return [
     '--ignore-config', '--no-playlist', '--no-warnings', '--no-cache-dir', '--no-mtime',
     // Without this the helper prints titles in the PC's old code page and umlauts or symbols arrive as "?" (proven on the real helper).
     '--encoding', 'utf-8',
-    '-f', 'bestaudio[ext=m4a]',
+    ...choice,
     '--windows-filenames', '--trim-filenames', '120',
     '--no-overwrites',
     '-P', `home:${home}`, '-P', `temp:${temp}`,
