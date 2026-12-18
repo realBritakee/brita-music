@@ -231,6 +231,13 @@ export type DownloaderState =
   | { kind: 'ready'; version: string }
   | { kind: 'error'; message: string }
 
+/** The second helper, ffmpeg, which joins the picture and the sound of a video. It is fetched once and never updated by the app. */
+export type FfmpegState =
+  | { kind: 'missing' }
+  | { kind: 'working' }
+  | { kind: 'ready'; version: string }
+  | { kind: 'error'; message: string }
+
 /** One entry of the Downloads page. Sizes are bytes, `speed` is bytes per second, `eta` is seconds; null while unknown. */
 export interface DownloadItem {
   id: number
