@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   ArrowDown, ArrowUp, ArrowUpToLine, Check, Copy, Disc3, FolderOpen, FolderPlus, Heart, History,Library as LibraryIcon, ListEnd, ListMusic, ListOrdered, ListPlus, Music,
-  Moon, Pause, PictureInPicture2, Play, RefreshCw, Repeat, Repeat1, Search, Shuffle, SkipBack, SkipForward, Speaker, User, Volume1, Volume2,
+  Moon, PanelLeftClose, PanelLeftOpen, Pause, PictureInPicture2, Play, RefreshCw, Repeat, Repeat1, Search, Shuffle, SkipBack, SkipForward, Speaker, User, Volume1, Volume2,
   TrendingUp, Video, VolumeX, X, type LucideIcon,
 } from 'lucide-react'
 import logo from '../../../build/icon.png'
@@ -165,9 +165,10 @@ export function App() {
   const loading = useMusic((state) => state.loading)
   const page = useMusic((state) => state.page)
   const queueOpen = useMusic((state) => state.queueOpen)
+  const sideFolded = useMusic((state) => state.sideFolded)
   const dragging = useFileDrag()
   return (
-    <div className={`app${queueOpen ? ' with-queue' : ''}`}>
+    <div className={`app${queueOpen ? ' with-queue' : ''}${sideFolded ? ' side-folded' : ''}`}>
       <Sidebar dragging={dragging} />
       <div className="content">
         <TopNav />
@@ -434,32 +435,36 @@ function Sidebar({ dragging }: { dragging: boolean }) {
   const view = useMusic((state) => state.view)
   const setView = useMusic((state) => state.setView)
   const inLibrary = useMusic((state) => state.page === 'library')
+  const folded = useMusic((state) => state.sideFolded)
+  /** Folded, the names are hidden, so each row says its name on hover. */
+  const tip = (name: string) => (folded ? name : undefined)
 
   return (
-    <aside className="side">
-      <div className="brand">
+    <aside className={`side${folded ? ' folded' : ''}`}>
+      <div className="brand" title={tip('Kira Music')}>
         <img className="brand-mark" src={logo} alt="" />
-        Kira Music
+        <span className="s-name">Kira Music</span>
       </div>
       <nav className="side-scroll" aria-label="Library">
-        <button type="button" className={`s-item${inLibrary && view === 'all' ? ' on' : ''}`} onClick={() => setView('all')}>
+        <button type="button" className={`s-item${inLibrary && view === 'all' ? ' on' : ''}`} title={tip('All songs')} onClick={() => setView('all')}>
           <LibraryIcon className="i" aria-hidden />
           <span className="s-name">All songs</span>
         </button>
         {AUTOMATIC_LISTS.map(({ view: key, title, Icon }) => (
-          <button type="button" key={key} className={`s-item${inLibrary && view === key ? ' on' : ''}`} onClick={() => setView(key)}>
+          <button type="button" key={key} className={`s-item${inLibrary && view === key ? ' on' : ''}`} title={tip(title)} onClick={() => setView(key)}>
             <Icon className="i" aria-hidden />
             <span className="s-name">{title}</span>
           </button>
         ))}
         <div className="s-group">Playlists</div>
-        <NewPlaylist />
+        <NewPlaylist folded={folded} />
         {library.playlists.length === 0 && <p className="s-empty">Folders inside your music folder appear here.</p>}
         {library.playlists.map((playlist) => (
           <button
             type="button"
             key={playlist.key}
             className={`s-item${inLibrary && view === playlist.key ? ' on' : ''}${dragging && dropKey === playlist.key ? ' drop-on' : ''}${dragging ? ' can-drop' : ''}`}
+            title={tip(playlist.name)}
             onClick={() => setView(playlist.key)}
             data-drop-playlist={playlist.key}
             onDragOver={(event) => {
@@ -483,7 +488,21 @@ function Sidebar({ dragging }: { dragging: boolean }) {
           </button>
         ))}
       </nav>
+      <FoldButton folded={folded} />
     </aside>
+  )
+}
+
+/** Folds the sidebar to icons or opens it again, on any page. */
+function FoldButton({ folded }: { folded: boolean }) {
+  const toggleSide = useMusic((state) => state.toggleSide)
+  const label = folded ? 'Open sidebar' : 'Fold sidebar'
+  const Icon = folded ? PanelLeftOpen : PanelLeftClose
+  return (
+    <button type="button" className="s-fold" title={label} aria-label={label} aria-expanded={!folded} onClick={toggleSide}>
+      <Icon className="i" aria-hidden />
+      <span className="s-name">{label}</span>
+    </button>
   )
 }
 
@@ -520,10 +539,11 @@ function TopNav() {
 }
 
 /** "New playlist" opens a small form; creating it makes a real, empty folder inside a music folder. */
-function NewPlaylist() {
+function NewPlaylist({ folded }: { folded: boolean }) {
   const folders = useMusic((state) => state.library.folders)
   const missing = useMusic((state) => state.library.missing)
   const createPlaylist = useMusic((state) => state.createPlaylist)
+  const toggleSide = useMusic((state) => state.toggleSide)
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [target, setTarget] = useState('')
@@ -551,7 +571,11 @@ function NewPlaylist() {
 
   if (!open) {
     return (
-      <button type="button" className="s-action" onClick={() => setOpen(true)} disabled={usable.length === 0}>
+      <button type="button" className="s-action" title={folded ? 'New playlist' : undefined} onClick={() => {
+        // The form needs the full width, so a folded sidebar opens first.
+        if (folded) toggleSide()
+        setOpen(true)
+      }} disabled={usable.length === 0}>
         <ListPlus className="i" aria-hidden />
         <span className="s-name">New playlist</span>
       </button>

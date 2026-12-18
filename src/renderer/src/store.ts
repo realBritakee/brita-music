@@ -7,6 +7,7 @@ import { listOutputs, pickOutput, type OutputDevice } from './output'
 import { repeatAtStart, restartsSong, shuffleAtStart } from './prefs'
 import { isInsideAny, neighbour, placeAfter, placeLast, shuffled, upcoming, without } from './queue'
 import { filterSongs, nextSort, sortSongs, type Sort, type SortKey } from './search'
+import { foldedAfter } from './sidebar'
 import { fadeFactor, FADE_SECONDS, secondsLeft, sleepAfter, SLEEP_OFF, type SleepTimer } from './sleep'
 
 /** "all" shows every song; FAVORITES_VIEW, RECENT_VIEW and MOST_VIEW are the automatic lists; any other value is the key of a playlist. */
@@ -60,6 +61,8 @@ function refreshed(current: Song | null, library: Library): Song | null {
 interface MusicState {
   library: Library
   page: Page
+  /** True while the sidebar shows icons only. */
+  sideFolded: boolean
   /** What the person chose on the settings page. */
   prefs: Preferences
   view: View
@@ -134,6 +137,8 @@ interface MusicState {
   createPlaylist(folder: string, name: string): Promise<CreateResult>
   /** Shows the song list or the settings. */
   setPage(page: Page): void
+  /** The sidebar button: folds the sidebar to icons, or opens it again. */
+  toggleSide(): void
   setPreference<K extends keyof Preferences>(key: K, value: Preferences[K]): void
   setView(view: View): void
   setQuery(query: string): void
@@ -168,6 +173,7 @@ interface MusicState {
 export const useMusic = create<MusicState>((set, get) => ({
   library: EMPTY_LIBRARY,
   page: 'library',
+  sideFolded: false,
   prefs: DEFAULT_PREFERENCES,
   view: 'all',
   query: '',
@@ -339,7 +345,12 @@ export const useMusic = create<MusicState>((set, get) => ({
   },
 
   setPage(page) {
-    set({ page })
+    const { page: from, sideFolded } = get()
+    set({ page, sideFolded: foldedAfter(from, page, sideFolded) })
+  },
+
+  toggleSide() {
+    set({ sideFolded: !get().sideFolded })
   },
 
   setPreference(key, value) {
@@ -349,7 +360,8 @@ export const useMusic = create<MusicState>((set, get) => ({
 
   setView(view) {
     // A search belongs to the list it was typed in. Picking a list also leaves the settings.
-    set({ view, query: '', page: 'library' })
+    const { page: from, sideFolded } = get()
+    set({ view, query: '', page: 'library', sideFolded: foldedAfter(from, 'library', sideFolded) })
   },
 
   setQuery(query) {
@@ -497,7 +509,8 @@ export const useMusic = create<MusicState>((set, get) => ({
   },
 
   goTo(value) {
-    set({ view: 'all', page: 'library', query: value })
+    const { page: from, sideFolded } = get()
+    set({ view: 'all', page: 'library', query: value, sideFolded: foldedAfter(from, 'library', sideFolded) })
   },
 }))
 

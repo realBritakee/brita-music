@@ -675,6 +675,41 @@ async function checkDownloadPage(page, window) {
   }
 }
 
+// Step 2b: the Browser folds the sidebar to icons, the library opens it again, the button switches it any time.
+const sideFolded = `document.querySelector('.side').classList.contains('folded')`
+const sideWidth = `Math.round(document.querySelector('.side').getBoundingClientRect().width)`
+const foldButton = `document.querySelector('.s-fold')`
+
+async function viewFitsBox(page, window) {
+  const view = window.contentView.children.find((child) => child.webContents !== undefined)
+  const box = await page(`(() => { const r = document.querySelector('.browse-box').getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } })()`)
+  const placed = view.getBounds()
+  return ['x', 'y', 'width', 'height'].every((key) => Math.abs(placed[key] - box[key]) <= 1)
+}
+
+async function checkFoldingSidebar(page, window) {
+  report(!(await page(sideFolded)) && (await page(sideWidth)) === 280, 'the sidebar is open in the library', `${await page(sideWidth)} px`)
+  await page(`${browserLink}.click()`)
+  report(await waitFor(page, `${sideFolded} && ${sideWidth} === 88`, 3000), 'opening the Browser folds the sidebar to icons', `${await page(sideWidth)} px`)
+  report(await page(`[...document.querySelectorAll('.side .s-name')].every((name) => name.offsetParent === null)`), 'the folded sidebar shows no names')
+  report(await page(`[...document.querySelectorAll('.side .s-item')].every((item) => item.title === item.textContent)`), 'each folded row names itself on hover')
+  report(await until(() => viewFitsBox(page, window), 3000), 'the browser view fills the wider page area')
+  await page(`${foldButton}.click()`)
+  report(await waitFor(page, `!${sideFolded} && ${sideWidth} === 280`, 3000), 'the button opens the sidebar on the Browser page')
+  report(await until(() => viewFitsBox(page, window), 3000), 'the browser view moves with the opened sidebar')
+  await page(`${foldButton}.click()`)
+  report(await waitFor(page, sideFolded, 3000), 'the button folds it again')
+  await page(clickNav('All songs'))
+  report(await waitFor(page, `!${sideFolded} && ${sideWidth} === 280`, 3000), 'going back to the library opens the sidebar')
+  await page(`${foldButton}.click()`)
+  report(await waitFor(page, sideFolded, 3000), 'the sidebar can be folded in the library too')
+  await page(clickNav('Favorites'))
+  report(await page(sideFolded), 'picking a list in the library keeps the folded sidebar')
+  await page(clickNav('All songs'))
+  await page(`${foldButton}.click()`)
+  report(await waitFor(page, `!${sideFolded}`, 3000), 'and the button opens it again')
+}
+
 // Step 28: bookmarks, pinned tabs, history and the start page. The test site keeps one port, so that the saved
 // addresses still work after the restart.
 const PAGES_PORT = 49996
@@ -3380,6 +3415,7 @@ async function firstStart(page) {
   await guard('drag and drop', () => checkDragAndDrop(page, window0))
   await guard('settings page', () => checkSettingsPage(page, window0))
   await guard('browser page', () => checkDownloadPage(page, window0))
+  await guard('folding sidebar', () => checkFoldingSidebar(page, window0))
   await guard('ad blocking', () => checkAdblock(page, window0))
   await guard('downloader', () => checkDownloader(page))
   await guard('download this song', () => checkSongDownload(page))
