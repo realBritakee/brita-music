@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
-  ArrowDown, ArrowUp, ArrowUpToLine, Check, Copy, Disc3, FolderOpen, FolderPlus, Heart, History,Library as LibraryIcon, ListEnd, ListMusic, ListOrdered, ListPlus, Music,
+  ArrowDown, ArrowUp, ArrowUpToLine, Check, Copy, Disc3, FolderOpen, FolderPlus, Heart, History,Library as LibraryIcon, ListEnd, ListMusic, ListOrdered, ListPlus, Maximize, Music,
   Moon, PanelLeftClose, PanelLeftOpen, Pause, PictureInPicture2, Play, RefreshCw, Repeat, Repeat1, Search, Shuffle, SkipBack, SkipForward, Speaker, User, Volume1, Volume2,
   TrendingUp, Video, VolumeX, X, type LucideIcon,
 } from 'lucide-react'
@@ -14,7 +14,8 @@ import { SLEEP_MINUTES, sleepLabel, sleepTitle } from './sleep'
 import { DownloadPage } from './Download'
 import { DownloadsPage } from './Downloads'
 import { AddFolderButton, SettingsPage, UpdateActions, updateText } from './Settings'
-import { songsInView, useMusic, visibleSongs } from './store'
+import { isVideoExt } from '../../shared/videos'
+import { pictureFullScreen, showPictureIn, songsInView, useMusic, visibleSongs } from './store'
 import { formatTime } from './time'
 
 const SEARCH_ID = 'song-search'
@@ -186,10 +187,40 @@ export function App() {
           {page === 'transfers' && <DownloadsPage />}
           {page === 'library' && (hasFolder || loading ? <SongList /> : <FirstStart />)}
         </main>
+        <VideoArea />
       </div>
       {queueOpen && <QueuePanel />}
       <PlayerBar />
     </div>
+  )
+}
+
+/** The picture of the music video that plays, in a corner above the player bar. The video keeps playing when it is put away. */
+function VideoArea() {
+  const current = useMusic((state) => state.current)
+  const hidden = useMusic((state) => state.pictureHidden)
+  const togglePicture = useMusic((state) => state.togglePicture)
+  const shown = current !== null && isVideoExt(current.ext) && !hidden
+  const host = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    if (!shown || host.current === null) return
+    return showPictureIn(host.current)
+  }, [shown])
+
+  if (!shown) return null
+  return (
+    <section className="video-area" aria-label={`Music video: ${current.title}`}>
+      <div className="video-host" ref={host} onDoubleClick={pictureFullScreen} />
+      <div className="video-tools">
+        <button type="button" className="icon-btn" onClick={pictureFullScreen} aria-label="Full screen" title="Full screen (double-click the picture)">
+          <Maximize className="i" aria-hidden />
+        </button>
+        <button type="button" className="icon-btn" onClick={togglePicture} aria-label="Hide the picture" title="Hide the picture; the video keeps playing">
+          <X className="i" aria-hidden />
+        </button>
+      </div>
+    </section>
   )
 }
 
@@ -856,6 +887,8 @@ function PlayerBar() {
   const seek = useMusic((state) => state.seek)
   const toggleShuffle = useMusic((state) => state.toggleShuffle)
   const cycleRepeat = useMusic((state) => state.cycleRepeat)
+  const pictureHidden = useMusic((state) => state.pictureHidden)
+  const togglePicture = useMusic((state) => state.togglePicture)
 
   // With a video on, the bar shows and controls the video; shuffle and repeat belong to the music.
   const watching = source === 'video' && video !== null
@@ -872,7 +905,12 @@ function PlayerBar() {
     <footer className="player">
       <div className="now">
         {watching && <span className="now-cover video-cover"><Video className="i" aria-hidden /></span>}
-        {!watching && current !== null && <Cover key={current.path} song={current} className="now-cover" />}
+        {!watching && current !== null && !isVideoExt(current.ext) && <Cover key={current.path} song={current} className="now-cover" />}
+        {!watching && current !== null && isVideoExt(current.ext) && (
+          <button type="button" className="now-picture" onClick={togglePicture} aria-pressed={!pictureHidden} title={pictureHidden ? 'Show the picture' : 'Hide the picture'}>
+            <Cover key={current.path} song={current} className="now-cover" />
+          </button>
+        )}
         <div className="now-text">
           {watching && <span className="now-title">{video.title}</span>}
           {!watching && (current === null ? <span className="dim">Pick a song to play</span> : <span className="now-title">{current.title}</span>)}

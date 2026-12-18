@@ -61,8 +61,23 @@ test('videoDownloadArgs: picture up to 1080p merged to MP4 with the given ffmpeg
 })
 
 test('the song and the video list differ only in what they choose', () => {
-  const strip = (args: string[]) => args.filter((arg, i) => !['-f', '--merge-output-format', '--ffmpeg-location'].includes(args[i - 1] ?? '') && !['-f', '--merge-output-format', '--ffmpeg-location'].includes(arg))
+  const choices = ['-f', '--merge-output-format', '--ffmpeg-location', '--convert-thumbnails', '--embed-thumbnail']
+  const strip = (args: string[]) => args.filter((arg, i) => !choices.includes(args[i - 1] ?? '') && !choices.includes(arg))
   assert.deepEqual(strip(videoDownloadArgs('h', 't', LINK, 'f.exe')), strip(downloadArgs('h', 't', LINK)))
+  assert.deepEqual(strip(downloadArgs('h', 't', LINK, 'f.exe')), strip(downloadArgs('h', 't', LINK)))
+})
+
+test('the thumbnail becomes the cover as JPEG: always for a video, for a song only when ffmpeg is there', () => {
+  const ffmpeg = 'C:\\Data\\ffmpeg.exe'
+  const hasCover = (args: string[]) => args.includes('--embed-thumbnail') && args[args.indexOf('--convert-thumbnails') + 1] === 'jpg'
+  assert.ok(hasCover(videoDownloadArgs('h', 't', LINK, ffmpeg)))
+  const song = downloadArgs('h', 't', LINK, ffmpeg)
+  assert.ok(hasCover(song))
+  assert.equal(song[song.indexOf('--ffmpeg-location') + 1], ffmpeg)
+  assert.equal(song[song.indexOf('-f') + 1], 'bestaudio[ext=m4a]', 'the sound is still taken as it is, not converted')
+  const bare = downloadArgs('h', 't', LINK)
+  assert.ok(!bare.includes('--embed-thumbnail') && !bare.includes('--ffmpeg-location'), 'without ffmpeg a song is saved without a cover')
+  for (const args of [song, bare]) assert.equal(args[args.length - 1], LINK)
 })
 
 test('parseOutputLine reads progress, title and file lines and ignores the rest', () => {

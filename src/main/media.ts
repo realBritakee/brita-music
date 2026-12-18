@@ -15,6 +15,8 @@ const CONTENT_TYPES: Record<string, string> = {
   oga: 'audio/ogg',
   opus: 'audio/ogg',
   wav: 'audio/wav',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
 }
 
 export interface ByteRange {

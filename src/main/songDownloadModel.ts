@@ -41,9 +41,16 @@ export const FILE_TAG = 'BRITA-FILE'
  * conversion, so no ffmpeg), Windows-safe file names, never overwriting, unfinished files in `temp` and the finished
  * file moved into `home`. Config files and the cache of the helper are ignored. The link comes last, after `--`.
  */
-export function downloadArgs(home: string, temp: string, link: string): string[] {
-  return baseArgs(home, temp, link, ['-f', 'bestaudio[ext=m4a]'])
+export function downloadArgs(home: string, temp: string, link: string, ffmpeg: string | null = null): string[] {
+  const cover = ffmpeg === null ? [] : [...COVER_ARGS, '--ffmpeg-location', ffmpeg]
+  return baseArgs(home, temp, link, ['-f', 'bestaudio[ext=m4a]', ...cover])
 }
+
+/**
+ * The video's thumbnail goes into the saved file as its cover. YouTube sends it as WebP, which M4A and MP4 cannot
+ * hold, so ffmpeg turns it into JPEG first. Without ffmpeg a song is saved without a cover.
+ */
+export const COVER_ARGS = ['--embed-thumbnail', '--convert-thumbnails', 'jpg']
 
 /**
  * Best picture up to 1080p, preferring H.264 (plays in every player) with M4A sound, joined into one MP4 by ffmpeg.
@@ -54,7 +61,7 @@ export const VIDEO_FORMAT =
 
 /** The same fixed list for a music video: picture and sound as MP4. `ffmpeg` is the full path of the ffmpeg helper. */
 export function videoDownloadArgs(home: string, temp: string, link: string, ffmpeg: string): string[] {
-  return baseArgs(home, temp, link, ['-f', VIDEO_FORMAT, '--merge-output-format', 'mp4', '--ffmpeg-location', ffmpeg])
+  return baseArgs(home, temp, link, ['-f', VIDEO_FORMAT, '--merge-output-format', 'mp4', ...COVER_ARGS, '--ffmpeg-location', ffmpeg])
 }
 
 function baseArgs(home: string, temp: string, link: string, choice: string[]): string[] {

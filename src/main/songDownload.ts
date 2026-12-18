@@ -176,14 +176,15 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     }
     const exe = deps.helper()
     if (exe === null) return failed(SONG_MESSAGES.noHelper)
-    const ffmpeg = job.kind === 'video' ? deps.ffmpeg() : null
+    // A song uses ffmpeg only for its cover, if it is there; a music video cannot be saved without it.
+    const ffmpeg = deps.ffmpeg()
     if (job.kind === 'video' && ffmpeg === null) return failed(SONG_MESSAGES.noFfmpeg)
     const before = await namesIn(job.home)
     if (job.cancelled) return null
 
     let ended: { code: number | null; stderr: string }
     try {
-      const args = ffmpeg === null ? downloadArgs(job.home, temp, job.link) : videoDownloadArgs(job.home, temp, job.link, ffmpeg)
+      const args = job.kind === 'video' && ffmpeg !== null ? videoDownloadArgs(job.home, temp, job.link, ffmpeg) : downloadArgs(job.home, temp, job.link, ffmpeg)
       const helper = deps.start(exe, args, (line) => read(job, line))
       job.running = helper
       ended = await helper.ended

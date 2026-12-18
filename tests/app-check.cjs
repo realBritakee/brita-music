@@ -26,6 +26,7 @@ const cacheFile = path.join(base, 'userData', 'library-cache.json')
 const settingsFile = path.join(base, 'userData', 'settings.json')
 const screenshot = process.env.BRITA_SCREENSHOT
 const buffalo = 'The White Buffalo'
+const videoSamples = path.join(base, 'video-samples')
 let failures = 0
 let chosen = music
 
@@ -328,11 +329,11 @@ function setSlider(page, selector, value) {
   })()`)
 }
 
-// The audio element lives inside the app. The debugger lets the check look at it without a test hook in the app.
+// The player (a video element since 0.5, it plays songs too) lives inside the app. The debugger lets the check look at it without a test hook in the app.
 async function audioState(window) {
   const debug = window.webContents.debugger
   if (!debug.isAttached()) debug.attach('1.3')
-  const proto = await debug.sendCommand('Runtime.evaluate', { expression: 'HTMLAudioElement.prototype' })
+  const proto = await debug.sendCommand('Runtime.evaluate', { expression: 'HTMLVideoElement.prototype' })
   const found = await debug.sendCommand('Runtime.queryObjects', { prototypeObjectId: proto.result.objectId })
   const out = await debug.sendCommand('Runtime.callFunctionOn', {
     objectId: found.objects.objectId,
@@ -2499,6 +2500,61 @@ async function timed(page, expression, timeout = LIVE_WAIT) {
   return { ok, ms: Date.now() - started }
 }
 
+// Step 3 (0.5): music videos in the library and the player. The generated clips are copied in, played, and taken out again.
+const picture = `(() => { const video = document.querySelector('.video-area video'); return video !== null && video.readyState >= 2 && video.videoWidth > 0 })()`
+const playingNow = `document.querySelector('.play').getAttribute('aria-label') === 'Pause'`
+
+async function checkMusicVideos(page) {
+  const clips = fs.existsSync(videoSamples) ? fs.readdirSync(videoSamples) : []
+  if (clips.length === 0) {
+    console.log('NOTE  no test video could be generated here, so music videos are not tested')
+    return
+  }
+  const folder = path.join(music, 'Music Videos')
+  fs.mkdirSync(folder, { recursive: true })
+  for (const clip of clips) fs.copyFileSync(path.join(videoSamples, clip), path.join(folder, clip))
+  const names = clips.map((clip) => clip.replace(/\.[^.]+$/, '')).sort()
+  const listed = await timed(page, `${sidebar}.includes('Music Videos')`)
+  await page(clickNav('Music Videos'))
+  const rows = await waitFor(page, `${JSON.stringify(names)}.every((name) => ${titles}.includes(name))`, 5000)
+  report(listed.ok && rows, 'MP4 and WebM files in a music folder appear as songs of their playlist', clips.join(', '))
+
+  await page(clickSong(names[0]))
+  const shown = await waitFor(page, `${picture} && ${playingNow} && document.querySelector('.clock').textContent !== '0:00'`, 8000)
+  report(shown, `a music video (${clips[0]}) plays with its picture in the video area`, await page(`document.querySelector('.now-error')?.textContent ?? ''`))
+  report(await page(`document.querySelector('.view-head h1').textContent === 'Music Videos' && document.querySelector('.video-area').getBoundingClientRect().bottom <= document.querySelector('.player').getBoundingClientRect().top`), 'the video area sits above the player bar')
+
+  await page(`document.querySelector('.now-picture').click()`)
+  const hidden = await waitFor(page, `document.querySelector('.video-area') === null`, 2000)
+  await sleep(300)
+  report(hidden && (await page(playingNow)), 'hiding the picture keeps the video playing')
+  await page(`document.querySelector('.now-picture').click()`)
+  report(await waitFor(page, picture, 3000), 'the picture comes back and still moves on')
+
+  if (names.length > 1) {
+    await page(press('Next song'))
+    const next = await waitFor(page, `${nowTitle} === ${JSON.stringify(names[1])} && ${picture} && ${playingNow}`, 8000)
+    report(next, 'next goes on to the next music video, with its picture', await page(nowTitle))
+  }
+
+  // In All songs the clips lie between loose.wav and the playlists; next after the last clip is a plain song.
+  await page(clickNav('All songs'))
+  await sleep(200)
+  const all = await page(titles)
+  const last = names[names.length - 1]
+  const after = all[all.indexOf(last) + 1]
+  await page(clickSong(last))
+  await waitFor(page, `${nowTitle} === ${JSON.stringify(last)} && ${playingNow}`, 5000)
+  await page(press('Next song'))
+  const song = await waitFor(page, `${nowTitle} === ${JSON.stringify(after)} && ${playingNow} && document.querySelector('.video-area') === null && document.querySelector('.now-cover') !== null`, 5000)
+  report(song, 'next after a music video plays the next song, and the video area goes away', `${last} -> ${after}`)
+  await page(press('Pause'))
+
+  fs.rmSync(folder, { recursive: true, force: true })
+  const gone = await timed(page, `!${sidebar}.includes('Music Videos')`)
+  report(gone.ok, 'the test videos are taken out again')
+}
+
 async function checkLiveFolders(page, window) {
   const messages = countLibraryMessages(window)
   await page(clickNav('All songs'))
@@ -3412,6 +3468,7 @@ async function firstStart(page) {
   await guard('missing folder', () => checkMissingFolder(page))
   await guard('new playlist', () => checkNewPlaylist(page))
   await guard('second folder cleanup', () => removeSecondFolder(page))
+  await guard('music videos', () => checkMusicVideos(page))
   await guard('drag and drop', () => checkDragAndDrop(page, window0))
   await guard('settings page', () => checkSettingsPage(page, window0))
   await guard('browser page', () => checkDownloadPage(page, window0))
@@ -3472,6 +3529,48 @@ async function run(window, started) {
   }
 }
 
+// Step 3 (0.5): a short music video, recorded from a moving picture and a tone. Null if this Chromium cannot record the type.
+async function recordVideo(mimeType) {
+  const win = new BrowserWindow({ show: false, webPreferences: { backgroundThrottling: false } })
+  await win.loadURL('about:blank')
+  win.webContents.setAudioMuted(true)
+  const base64 = await win.webContents.executeJavaScript(`(async () => {
+    if (!MediaRecorder.isTypeSupported(${JSON.stringify(mimeType)})) return null
+    const canvas = document.createElement('canvas')
+    canvas.width = 320
+    canvas.height = 180
+    const draw = canvas.getContext('2d')
+    let frame = 0
+    const paint = setInterval(() => {
+      draw.fillStyle = '#ffa400'
+      draw.fillRect(0, 0, 320, 180)
+      draw.fillStyle = '#000'
+      draw.fillRect((frame++ * 8) % 320, 60, 40, 60)
+    }, 40)
+    const context = new AudioContext()
+    const target = context.createMediaStreamDestination()
+    const tone = context.createOscillator()
+    tone.connect(target)
+    tone.start()
+    const stream = new MediaStream([...canvas.captureStream(25).getVideoTracks(), ...target.stream.getAudioTracks()])
+    const recorder = new MediaRecorder(stream, { mimeType: ${JSON.stringify(mimeType)} })
+    const parts = []
+    recorder.ondataavailable = (event) => parts.push(event.data)
+    const done = new Promise((resolve) => { recorder.onstop = resolve })
+    recorder.start()
+    await new Promise((resolve) => setTimeout(resolve, 6000))
+    recorder.stop()
+    await done
+    clearInterval(paint)
+    const bytes = new Uint8Array(await new Blob(parts).arrayBuffer())
+    let text = ''
+    for (const byte of bytes) text += String.fromCharCode(byte)
+    return btoa(text)
+  })()`, true)
+  win.destroy()
+  return base64 === null ? null : Buffer.from(base64, 'base64')
+}
+
 async function recordSample(mimeType) {
   const win = new BrowserWindow({ show: false })
   await win.loadURL('about:blank')
@@ -3525,6 +3624,19 @@ async function makeSongs() {
   }
   if (m4a === null) console.log('NOTE  M4A could not be generated here, so it is not tested')
   else put(`${buffalo}/recorded-m4a.m4a`, m4a)
+
+  // Kept outside the music folder; the music video check copies them in while the app runs and takes them out again.
+  fs.mkdirSync(videoSamples, { recursive: true })
+  for (const [name, type] of [['clip-mp4.mp4', 'video/mp4;codecs=avc1,mp4a.40.2'], ['clip-webm.webm', 'video/webm;codecs=vp8,opus']]) {
+    let video = null
+    try {
+      video = await recordVideo(type)
+    } catch (error) {
+      console.log(`NOTE  the helper window for ${name} failed (${error.code ?? error.message})`)
+    }
+    if (video === null) console.log(`NOTE  ${name} could not be generated here, so it is not tested`)
+    else fs.writeFileSync(path.join(videoSamples, name), video)
+  }
 }
 
 // Between the two starts: change what the app cannot know about, and plant a marker in the remembered

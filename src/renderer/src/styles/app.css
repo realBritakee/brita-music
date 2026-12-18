@@ -2,7 +2,18 @@
 
 /* ---------- shell ---------- */
 .app { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) var(--player-h); height: 100%; }
-.content { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.content { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+
+/* ---------- music video picture (a corner above the player bar) ---------- */
+.video-area { position: absolute; right: 16px; bottom: 16px; z-index: 5; width: min(480px, 50%); aspect-ratio: 16 / 9; background: #000; border: 1px solid var(--border-strong); border-radius: var(--rad-md); overflow: hidden; }
+.video-host, .video-picture { width: 100%; height: 100%; display: block; }
+.video-picture { object-fit: contain; background: #000; }
+.video-tools { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; opacity: 0; transition: opacity 0.15s; }
+.video-area:hover .video-tools, .video-tools:focus-within { opacity: 1; }
+.video-tools .icon-btn { background: rgba(0, 0, 0, 0.6); color: var(--text); }
+.video-tools .icon-btn:hover { background: var(--surface-hover); }
+.now-picture { flex: none; padding: 0; background: none; border: 0; border-radius: var(--rad-md); }
+.now-picture[aria-pressed='false'] .now-cover { border-color: var(--accent-line); }
 .main { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; }
 .app.with-queue { grid-template-columns: var(--side-w) minmax(0, 1fr) 320px; }
 

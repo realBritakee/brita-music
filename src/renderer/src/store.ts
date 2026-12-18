@@ -24,7 +24,27 @@ const OPEN_NEW_PLAYLIST_SECONDS = 15
 /** The queue panel lists at most this many songs; a library of 20,000 songs must not become 20,000 rows. */
 const QUEUE_SHOWN = 200
 
-const audio = new Audio()
+/**
+ * The one player for songs and music videos (a video element plays sound files too). It waits in a hidden place
+ * and the video area borrows it while a music video plays; moving it does not stop it.
+ */
+const audio = document.createElement('video')
+audio.className = 'video-picture'
+const parking = document.createElement('div')
+parking.hidden = true
+parking.append(audio)
+document.body.append(parking)
+
+/** Shows the player's picture inside `host`. Returns the function that puts it back out of sight. */
+export function showPictureIn(host: HTMLElement): () => void {
+  host.append(audio)
+  return () => parking.append(audio)
+}
+
+/** Shows the music video over the whole screen. */
+export function pictureFullScreen(): void {
+  audio.requestFullscreen().catch((error: unknown) => console.error('Full screen failed', error))
+}
 
 let gotFreshLibrary = false
 
@@ -63,6 +83,8 @@ interface MusicState {
   page: Page
   /** True while the sidebar shows icons only. */
   sideFolded: boolean
+  /** True while the person has put the music video's picture away (the video keeps playing). */
+  pictureHidden: boolean
   /** What the person chose on the settings page. */
   prefs: Preferences
   view: View
@@ -139,6 +161,8 @@ interface MusicState {
   setPage(page: Page): void
   /** The sidebar button: folds the sidebar to icons, or opens it again. */
   toggleSide(): void
+  /** Hides the music video's picture, or shows it again. */
+  togglePicture(): void
   setPreference<K extends keyof Preferences>(key: K, value: Preferences[K]): void
   setView(view: View): void
   setQuery(query: string): void
@@ -174,6 +198,7 @@ export const useMusic = create<MusicState>((set, get) => ({
   library: EMPTY_LIBRARY,
   page: 'library',
   sideFolded: false,
+  pictureHidden: false,
   prefs: DEFAULT_PREFERENCES,
   view: 'all',
   query: '',
@@ -351,6 +376,10 @@ export const useMusic = create<MusicState>((set, get) => ({
 
   toggleSide() {
     set({ sideFolded: !get().sideFolded })
+  },
+
+  togglePicture() {
+    set({ pictureHidden: !get().pictureHidden })
   },
 
   setPreference(key, value) {

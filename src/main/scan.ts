@@ -1,9 +1,12 @@
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
 import type { Details, Library, Playlist, Song } from '../shared/types.ts'
+import { VIDEO_EXTENSIONS } from '../shared/videos.ts'
 
+/** Everything the library lists and the player plays: songs and music videos. */
 export const MUSIC_EXTENSIONS = new Set([
   'mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'ape', 'aif', 'aiff',
+  ...VIDEO_EXTENSIONS,
 ])
 
 const SYSTEM_FOLDERS = new Set(['$recycle.bin', 'system volume information'])

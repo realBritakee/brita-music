@@ -119,7 +119,7 @@ test('a saved song reports title and progress, ends done, and asks the library t
   assert.equal(songs.fileOf(1), path.join(r.downloads, 'Me at the zoo.m4a'))
   assert.equal(r.saved.count, 1)
   assert.equal(run.exe, 'C:\\data\\yt-dlp.exe')
-  assert.deepEqual(run.args, downloadArgs(r.downloads, path.join(r.deps.tempFolder, '1'), LINK))
+  assert.deepEqual(run.args, downloadArgs(r.downloads, path.join(r.deps.tempFolder, '1'), LINK, 'C:\\data\\ffmpeg.exe'), 'with ffmpeg there, the song gets its cover')
   assert.ok(existsSync(r.downloads), 'the Downloads folder was made')
   assert.ok(!existsSync(run.temp), 'the unfinished-files folder of the run is gone')
 })
@@ -364,6 +364,7 @@ test('a music video without ffmpeg starts nothing and says so; a song still work
   assert.equal(songs.list().length, 0)
   await songs.download('audio')
   assert.equal(r.starts.length, 1)
+  assert.deepEqual(r.starts[0].args, downloadArgs(r.downloads, path.join(r.deps.tempFolder, '1'), LINK), 'without ffmpeg the song is saved without a cover')
 })
 
 test('the song and the music video of one video are separate entries and run side by side', async () => {

@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
-import { isInsideFolder, parseRange } from '../src/main/media.ts'
+import { isInsideFolder, parseRange, serveSong } from '../src/main/media.ts'
 import { buildLibrary, scanFolder } from '../src/main/scan.ts'
+import { isVideoExt } from '../src/shared/videos.ts'
 
 let base: string
 
@@ -88,4 +89,31 @@ test('only files inside an added folder count as inside', () => {
   assert.equal(isInsideFolder(path.join('G:', 'Musik2', 'b.mp3'), folder), false)
   assert.equal(isInsideFolder(path.join(folder, '..', 'secret.mp3'), folder), false)
   assert.equal(isInsideFolder(folder, folder), false)
+})
+
+test('music videos (MP4, WebM) are found like songs and marked by their type; other videos are not', async () => {
+  await put('Clips/Music Videos/clip.mp4')
+  await put('Clips/Music Videos/live.WEBM')
+  await put('Clips/Music Videos/film.mkv')
+  const library = buildLibrary([await scanFolder(path.join(base, 'Clips'))])
+  assert.deepEqual(library.songs.map((song) => `${song.title}.${song.ext}`).sort(), ['clip.mp4', 'live.webm'])
+  assert.ok(library.songs.every((song) => isVideoExt(song.ext) && song.playlist === 'music videos'))
+  assert.equal(isVideoExt('m4a'), false)
+  assert.equal(isVideoExt('MP4'), true)
+})
+
+test('a music video is served with its video type and byte ranges', async () => {
+  const folder = path.join(base, 'Served')
+  const file = path.join(folder, 'clip.mp4')
+  await mkdir(folder, { recursive: true })
+  await writeFile(file, '0123456789')
+  const ask = (range?: string) => serveSong(new Request(`http://media/${encodeURIComponent(file)}`, { headers: range ? { range } : {} }), () => [folder])
+  const whole = await ask()
+  assert.equal(whole.status, 200)
+  assert.equal(whole.headers.get('Content-Type'), 'video/mp4')
+  const part = await ask('bytes=2-4')
+  assert.equal(part.status, 206)
+  assert.equal(await part.text(), '234')
+  await writeFile(path.join(folder, 'clip.webm'), 'x')
+  assert.equal((await serveSong(new Request(`http://media/${encodeURIComponent(path.join(folder, 'clip.webm'))}`), () => [folder])).headers.get('Content-Type'), 'video/webm')
 })
