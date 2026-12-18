@@ -172,10 +172,10 @@ export function songName(file: string): string {
   return name.replace(/\.[A-Za-z0-9]{1,5}$/, '')
 }
 
-/** How a video folder is named in the Downloads texts: `the video folder “Videos”`. */
+/** Where music videos go when there is a video folder, as the Downloads texts name it: `the folder “Videos\Downloads”`. */
 export function videoFolderWhere(folder: string): string {
   const name = folder.split(/[\\/]/).filter((part) => part !== '').pop() ?? folder
-  return `the video folder “${name}”`
+  return `the folder “${name}\\${DOWNLOADS_FOLDER}”`
 }
 
 export function idle(canSave: boolean): SongDownloadState {

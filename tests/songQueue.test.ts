@@ -355,7 +355,7 @@ test('a music video is saved into Music Videos with the video arguments and ffmp
   assert.equal(songs.fileOf(1), path.join(videos, 'Me at the zoo.mp4'))
 })
 
-test('with a video folder, a music video goes straight into it and says so; a song still goes into Downloads', async () => {
+test('with a video folder, a music video goes into its Downloads folder and says so; a song still goes into the music Downloads', async () => {
   const r = await rig()
   const videos = path.join(path.dirname(r.music), 'My Videos')
   await mkdir(videos)
@@ -365,11 +365,13 @@ test('with a video folder, a music video goes straight into it and says so; a so
   const done = songs.download('video')
   await until(() => r.starts.length === 1, 'the helper starts')
   const run = r.starts[0]
-  assert.deepEqual(run.args, videoDownloadArgs(videos, path.join(r.deps.tempFolder, '1'), LINK, 'C:\\data\\ffmpeg.exe'))
-  run.print(`${FILE_TAG}|${path.join(videos, 'Me at the zoo.mp4')}`)
+  const home = path.join(videos, 'Downloads')
+  assert.deepEqual(run.args, videoDownloadArgs(home, path.join(r.deps.tempFolder, '1'), LINK, 'C:\\data\\ffmpeg.exe'))
+  run.print(`${FILE_TAG}|${path.join(home, 'Me at the zoo.mp4')}`)
   run.end(0)
   await done
-  const where = 'the video folder “My Videos”'
+  assert.ok(existsSync(home), 'the Downloads folder was made in the video folder')
+  const where = 'the folder “My Videos\\Downloads”'
   assert.deepEqual(last(r), { kind: 'done', name: 'Me at the zoo', already: false, video: true, where })
   assert.equal(songs.list()[0].where, where)
   assert.ok(!existsSync(path.join(r.music, 'Music Videos')), 'nothing was made in the music folder')

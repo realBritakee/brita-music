@@ -305,10 +305,10 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     }
   }
 
-  /** Where a download of this kind goes: a music video into the first video folder, else a playlist of the first music folder. */
+  /** Where a download of this kind goes: a music video into Downloads of the first video folder, else a playlist of the first music folder. */
   function placeFor(kind: DownloadKind): { home: string; root: string; where?: string } | null {
     const videos = kind === 'video' ? deps.videoFolder() : null
-    if (videos !== null) return { home: videos, root: videos, where: videoFolderWhere(videos) }
+    if (videos !== null) return { home: path.join(videos, DOWNLOADS_FOLDER), root: videos, where: videoFolderWhere(videos) }
     const music = deps.musicFolder()
     if (music === null) return null
     return { home: path.join(music, kind === 'video' ? VIDEOS_FOLDER : DOWNLOADS_FOLDER), root: music }

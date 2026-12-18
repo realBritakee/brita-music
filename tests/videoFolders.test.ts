@@ -135,6 +135,6 @@ test('without ffmpeg or for a video ffmpeg cannot read, there is no still, and a
 })
 
 test('the Downloads texts name a video folder by its last part', () => {
-  assert.equal(videoFolderWhere('D:\\Benutzer\\Britakee\\Videos'), 'the video folder “Videos”')
-  assert.equal(videoFolderWhere('E:\\'), 'the video folder “E:”')
+  assert.equal(videoFolderWhere('D:\\Benutzer\\Britakee\\Videos'), 'the folder “Videos\\Downloads”')
+  assert.equal(videoFolderWhere('E:\\'), 'the folder “E:\\Downloads”')
 })

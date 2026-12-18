@@ -285,7 +285,7 @@ function VideoFolderSettings() {
   return (
     <section className="panel" aria-labelledby="settings-video-folders">
       <h2 id="settings-video-folders">Video folders</h2>
-      <p className="muted">The Videos page shows these folders. Their videos do not appear under All songs. Music videos you download go into the first video folder; without one, into the playlist Music Videos.</p>
+      <p className="muted">The Videos page shows these folders. Their videos do not appear under All songs. Music videos you download go into a folder Downloads inside the first video folder; without one, into the playlist Music Videos.</p>
       <FolderList folders={folders} missing={[]} removeFolder={removeVideoFolder} none="No video folder yet." />
       <AddVideoFolderButton primary={false} />
     </section>
