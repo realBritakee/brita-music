@@ -34,6 +34,11 @@ fs.mkdirSync(userData, { recursive: true })
 fs.mkdirSync(out, { recursive: true })
 makeSongs()
 fs.writeFileSync(path.join(userData, 'folders.json'), JSON.stringify({ folders: [music] }))
+// The Videos page: a video folder with folders and (empty, so picture-less) videos.
+const videoLib = path.join(base, 'Filme')
+for (const name of ['Concerts', 'Live 2025', 'Trailers']) fs.mkdirSync(path.join(videoLib, name), { recursive: true })
+for (const name of ['Intro.mp4', 'Making of.mkv', 'Tour diary.webm']) fs.writeFileSync(path.join(videoLib, name), '')
+fs.writeFileSync(path.join(userData, 'video-folders.json'), JSON.stringify({ folders: [videoLib] }))
 app.setPath('userData', userData)
 app.setPath('videos', path.join(base, 'Videos'))
 process.env.BRITA_TEST_BROWSER_HOME = 'http://127.0.0.1:49999/'
@@ -84,7 +89,7 @@ async function run(window) {
   await page(`document.querySelector('button[aria-label="Playing next"]')?.click()`)
   await shoot(window, '3b-queue')
   await page(`document.querySelector('button[aria-label="Playing next"]')?.click()`)
-  for (const [label, name] of [['Browser', '4-browser'], ['Downloads', '5-downloads'], ['Settings', '6-settings']]) {
+  for (const [label, name] of [['Videos', '3c-videos'], ['Browser', '4-browser'], ['Downloads', '5-downloads'], ['Settings', '6-settings']]) {
     if (!(await page(clickButton(label)))) console.log(`MISS  no button "${label}"`)
     await shoot(window, name)
   }

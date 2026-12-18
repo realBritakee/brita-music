@@ -2407,7 +2407,8 @@ async function checkPlayingRow(page) {
   report((await row('rows.length === 1 && rows[0].querySelector(".song-no svg") === null && /^\\d+$/.test(rows[0].querySelector(".song-no").textContent)')) === true, 'a paused song stays highlighted and shows its number again')
 }
 
-const folderNames = `[...document.querySelectorAll('.folder-name')].map((name) => name.textContent)`
+// Only the music folders panel; the video folders panel (Step 3b) has its own list.
+const folderNames = `[...document.querySelectorAll('[aria-labelledby="settings-folders"] .folder-name')].map((name) => name.textContent)`
 const sidebar = `[...document.querySelectorAll('.s-item')].map((item) => item.textContent)`
 
 // Step 8: the music folders live on the settings page, opened with the gear button in the sidebar.
@@ -2553,6 +2554,134 @@ async function checkMusicVideos(page) {
   fs.rmSync(folder, { recursive: true, force: true })
   const gone = await timed(page, `!${sidebar}.includes('Music Videos')`)
   report(gone.ok, 'the test videos are taken out again')
+}
+
+// Step 3b (0.5): video folders and the Videos page. A folder "Clips" inside the music folder becomes a video folder,
+// so its videos must leave the songs; it is forgotten and removed again at the end.
+const videosLink = `[...document.querySelectorAll('.top-link')].find((item) => item.textContent === 'Videos')`
+const tileNames = `[...document.querySelectorAll('.tiles .tile-name')].map((item) => item.textContent)`
+const clickTile = (name) => `[...document.querySelectorAll('.tiles .tile')].find((item) => item.querySelector('.tile-name').textContent === ${JSON.stringify(name)}).click()`
+const trailText = `[...document.querySelectorAll('.trail .trail-step')].map((item) => item.textContent).join(' > ')`
+const stagePicture = `(() => { const video = document.querySelector('.stage video'); return video !== null && video.readyState >= 2 && video.videoWidth > 0 })()`
+
+async function checkVideoFolders(page) {
+  const clips = fs.existsSync(videoSamples) ? fs.readdirSync(videoSamples).sort() : []
+  if (clips.length < 2) {
+    console.log('NOTE  fewer than two test videos could be generated here, so the Videos page is not tested')
+    return
+  }
+  const folder = path.join(music, 'Clips')
+  fs.mkdirSync(path.join(folder, 'Concerts'), { recursive: true })
+  fs.mkdirSync(path.join(folder, 'Empty Sub'), { recursive: true })
+  fs.copyFileSync(path.join(videoSamples, clips[0]), path.join(folder, 'Concerts', `a first${path.extname(clips[0])}`))
+  fs.copyFileSync(path.join(videoSamples, clips[1]), path.join(folder, 'Concerts', `b second${path.extname(clips[1])}`))
+  const webm = clips.find((clip) => clip.endsWith('.webm'))
+  // A WebM file is a Matroska file, so with the ending .mkv it is a real MKV.
+  if (webm !== undefined) fs.copyFileSync(path.join(videoSamples, webm), path.join(folder, 'c matroska.mkv'))
+  fs.writeFileSync(path.join(folder, 'd broken.mkv'), 'this is not a video')
+  fs.writeFileSync(path.join(folder, 'notes.txt'), 'not a video')
+  const listed = await timed(page, `${sidebar}.includes('Clips')`)
+  report(listed.ok, 'before it is a video folder, Clips is a playlist of the music folder')
+
+  await page(`${videosLink}.click()`)
+  const empty = await waitFor(page, `document.querySelector('.videos-empty .btn') !== null && document.querySelector('.view-head h1').textContent === 'Videos'`, 3000)
+  report(empty, 'the Videos page without a video folder offers "Add video folder"')
+
+  chosen = folder
+  await page(`document.querySelector('.videos-empty .btn').click()`)
+  const tiles = await waitFor(page, `${JSON.stringify(['Concerts', 'Empty Sub', 'c matroska', 'd broken'])}.every((name) => ${tileNames}.includes(name))`, 8000)
+  report(tiles && !(await page(tileNames)).includes('notes'), 'after adding a video folder its folders and videos show as tiles, other files do not', (await page(tileNames)).join(', '))
+  report((await page(trailText)) === 'Clips', 'the path at the top names the video folder', await page(trailText))
+  const gone = await timed(page, `!${sidebar}.includes('Clips')`)
+  report(gone.ok, 'a video folder inside the music folder is no longer a playlist')
+  await page(clickNav('All songs'))
+  await sleep(300)
+  report(!(await page(titles)).some((title) => ['a first', 'b second', 'c matroska'].includes(title)), 'its videos are not under All songs')
+
+  await page(`${videosLink}.click()`)
+  await waitFor(page, `${tileNames}.includes('Concerts')`, 3000)
+  const icons = await page(`[...document.querySelectorAll('.tiles .tile-video .tile-picture')].every((box) => box.querySelector('svg') !== null || (box.querySelector('img')?.naturalWidth ?? 0) > 0)`)
+  report(icons, 'a video without a picture shows an icon, never a broken image')
+  await page(clickTile('Concerts'))
+  const opened = await waitFor(page, `${trailText} === 'Clips > Concerts' && ${tileNames}.join('|') === 'a first|b second'`, 5000)
+  report(opened, 'a folder tile opens the folder, the path shows the way back', await page(trailText))
+
+  await page(clickTile('a first'))
+  const big = await waitFor(page, `${stagePicture} && ${playingNow} && document.querySelector('.video-area') === null`, 8000)
+  report(big, 'a video tile plays the video large on the page, with the player bar, and no corner picture', await page(`document.querySelector('.now-error')?.textContent ?? ''`))
+  report(await page(`document.querySelector('.tile.playing .tile-name')?.textContent === 'a first' && document.querySelector('.stage-title').textContent === 'a first'`), 'the playing tile is marked and the title shows under the picture')
+  await page(press('Next song'))
+  const next = await waitFor(page, `${nowTitle} === 'b second' && ${stagePicture} && ${playingNow}`, 8000)
+  report(next, 'next plays the next video of the folder', await page(nowTitle))
+
+  await page(`[...document.querySelectorAll('.stage-bar .btn')].find((item) => item.textContent === 'Close').click()`)
+  const corner = await waitFor(page, `document.querySelector('.stage') === null && document.querySelector('.video-area video') !== null`, 3000)
+  await sleep(300)
+  report(corner && (await page(playingNow)), '"Close" puts the large picture away; the video plays on in the corner')
+
+  await page(`[...document.querySelectorAll('.trail-link')].find((item) => item.textContent === 'Clips').click()`)
+  const back = await waitFor(page, `${trailText} === 'Clips' && ${tileNames}.includes('Concerts')`, 3000)
+  report(back, 'the path leads back to the video folder')
+  if (webm !== undefined) {
+    await page(clickTile('c matroska'))
+    const mkv = await waitFor(page, `${nowTitle} === 'c matroska' && ${stagePicture} && ${playingNow}`, 8000)
+    report(mkv, 'an MKV video plays', await page(`document.querySelector('.now-error')?.textContent ?? ''`))
+  }
+  await page(clickTile('d broken'))
+  const broken = await waitFor(page, `(document.querySelector('.now-error')?.textContent ?? '').startsWith('This video cannot be played.')`, 5000)
+  report(broken, 'a video that cannot play says so in plain words', await page(`document.querySelector('.now-error')?.textContent ?? ''`))
+
+  await openSettings(page)
+  const named = await page(`[...document.querySelectorAll('.folder-name')].map((item) => item.textContent)`)
+  report(named.includes('Clips'), 'the settings page lists the video folder', named.join(', '))
+  await page(press('Remove folder Clips'))
+  await page(`[...document.querySelectorAll('.folder-buttons .btn')].find((item) => item.textContent === 'Remove').click()`)
+  const back2 = await timed(page, `${sidebar}.includes('Clips') && ![...document.querySelectorAll('.folder-name')].some((item) => item.textContent === 'Clips')`)
+  report(back2.ok, 'forgetting the video folder makes Clips a playlist again')
+  report((await page(nowTitle)) === '', 'the video that was loaded from the forgotten video folder stops')
+  await closeSettings(page)
+  chosen = music
+  fs.rmSync(folder, { recursive: true, force: true })
+  const removed = await timed(page, `!${sidebar}.includes('Clips')`)
+  report(removed.ok, 'the test video folder is taken out again')
+}
+
+// Second start: a video folder written while the app was closed, and ffmpeg (linked from the real program, when it is
+// there) makes the pictures of videos without one.
+const realFfmpeg = path.join(process.env.APPDATA ?? '', 'Brita Music', 'ffmpeg', 'ffmpeg.exe')
+const stillLib = path.join(base, 'VideoLib')
+
+function prepareVideoRestart() {
+  const clips = fs.existsSync(videoSamples) ? fs.readdirSync(videoSamples) : []
+  if (clips.length === 0) return
+  fs.mkdirSync(stillLib, { recursive: true })
+  fs.copyFileSync(path.join(videoSamples, clips[0]), path.join(stillLib, `still test${path.extname(clips[0])}`))
+  fs.writeFileSync(path.join(base, 'userData', 'video-folders.json'), JSON.stringify({ folders: [fs.realpathSync.native(stillLib)] }))
+  if (!fs.existsSync(realFfmpeg)) return
+  fs.mkdirSync(path.join(base, 'userData', 'ffmpeg'), { recursive: true })
+  try {
+    fs.linkSync(realFfmpeg, path.join(base, 'userData', 'ffmpeg', 'ffmpeg.exe'))
+  } catch (error) {
+    console.log(`NOTE  ffmpeg could not be linked for the check (${error.code})`)
+  }
+}
+
+async function checkVideoFoldersAfterRestart(page) {
+  if (!fs.existsSync(stillLib)) {
+    console.log('NOTE  no test video, so the Videos page after a restart is not tested')
+    return
+  }
+  await page(`${videosLink}.click()`)
+  const opened = await waitFor(page, `${trailText} === 'VideoLib' && ${tileNames}.includes('still test')`, 8000)
+  report(opened, 'a remembered single video folder opens by itself on the Videos page', await page(trailText))
+  if (!fs.existsSync(path.join(base, 'userData', 'ffmpeg', 'ffmpeg.exe'))) {
+    console.log('NOTE  ffmpeg is not on this PC, so stills from videos are not tested')
+    return
+  }
+  const still = await waitFor(page, `(document.querySelector('.tile-video img')?.naturalWidth ?? 0) > 0`, 20000)
+  const kept = fs.existsSync(path.join(base, 'userData', 'stills')) ? fs.readdirSync(path.join(base, 'userData', 'stills')).filter((name) => name.endsWith('.jpg')) : []
+  report(still && kept.length === 1, 'a video without its own picture gets a still made by ffmpeg, kept in the app data folder', kept.join(', '))
+  await page(clickNav('All songs'))
 }
 
 async function checkLiveFolders(page, window) {
@@ -3469,6 +3598,7 @@ async function firstStart(page) {
   await guard('new playlist', () => checkNewPlaylist(page))
   await guard('second folder cleanup', () => removeSecondFolder(page))
   await guard('music videos', () => checkMusicVideos(page))
+  await guard('video folders', () => checkVideoFolders(page))
   await guard('drag and drop', () => checkDragAndDrop(page, window0))
   await guard('settings page', () => checkSettingsPage(page, window0))
   await guard('browser page', () => checkDownloadPage(page, window0))
@@ -3515,6 +3645,7 @@ async function run(window, started) {
     await guard('remembered choices', () => checkRememberedChoices(page))
     await guard('window position', () => checkWindowRestored())
     await guard('remembered history', () => checkRememberedHistory(page))
+    await guard('video folders after restart', () => checkVideoFoldersAfterRestart(page))
     await guard('downloader after restart', () => checkDownloaderAfterRestart(page))
     await guard('bookmarks, pins and history after restart', () => checkSavedPagesAfterRestart(page, window))
     await guard('ad blocking after restart', () => checkAdblockAfterRestart(page, window))
@@ -3658,6 +3789,7 @@ function changeThingsWhileClosed() {
   put(`${buffalo}/Tagged/with-tags.opus`, makeOpus({ title: 'Opus Song two', artist: 'Someone', album: 'Else' }))
   put(`${buffalo}/Tagged/brand-new.mp3`, makeMp3({ title: 'Brand New' }))
   fs.rmSync(path.join(music, buffalo, 'damaged.mp3'))
+  prepareVideoRestart()
 }
 
 // Cleaning up must never stop the check from ending: Windows keeps some of the app's own files locked until it exits.

@@ -13,6 +13,7 @@ import type { SortKey } from './search'
 import { SLEEP_MINUTES, sleepLabel, sleepTitle } from './sleep'
 import { DownloadPage } from './Download'
 import { DownloadsPage } from './Downloads'
+import { VideosPage } from './Videos'
 import { AddFolderButton, SettingsPage, UpdateActions, updateText } from './Settings'
 import { isVideoExt } from '../../shared/videos'
 import { pictureFullScreen, showPictureIn, songsInView, useMusic, visibleSongs } from './store'
@@ -185,6 +186,7 @@ export function App() {
           {page === 'settings' && <SettingsPage />}
           {page === 'download' && <DownloadPage />}
           {page === 'transfers' && <DownloadsPage />}
+          {page === 'videos' && <VideosPage />}
           {page === 'library' && (hasFolder || loading ? <SongList /> : <FirstStart />)}
         </main>
         <VideoArea />
@@ -200,7 +202,9 @@ function VideoArea() {
   const current = useMusic((state) => state.current)
   const hidden = useMusic((state) => state.pictureHidden)
   const togglePicture = useMusic((state) => state.togglePicture)
-  const shown = current !== null && isVideoExt(current.ext) && !hidden
+  // On the Videos page with its large picture open, the picture is there instead.
+  const onStage = useMusic((state) => state.page === 'videos' && state.stageOpen)
+  const shown = current !== null && isVideoExt(current.ext) && !hidden && !onStage
   const host = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
@@ -387,7 +391,8 @@ function SongMenu({ target, onClose }: { target: MenuTarget; onClose: (restoreFo
     const left = Math.max(MENU_EDGE, Math.min(target.x, window.innerWidth - box.offsetWidth - MENU_EDGE))
     const top = Math.max(MENU_EDGE, Math.min(target.y, window.innerHeight - box.offsetHeight - MENU_EDGE))
     setPlace({ left, top })
-    enabledItems()[0]?.focus()
+    // Without preventScroll the focus could scroll the list while the menu still sits at the click point, and that scroll closed the menu again.
+    enabledItems()[0]?.focus({ preventScroll: true })
   }, [target])
 
   // Anything outside the menu closes it: a click, a scroll, a resized or deactivated window.
@@ -538,8 +543,9 @@ function FoldButton({ folded }: { folded: boolean }) {
 }
 
 /** The pages, in the order of the top navigation. */
-const PAGES: Array<{ page: 'library' | 'download' | 'transfers' | 'settings'; label: string }> = [
+const PAGES: Array<{ page: 'library' | 'videos' | 'download' | 'transfers' | 'settings'; label: string }> = [
   { page: 'library', label: 'Library' },
+  { page: 'videos', label: 'Videos' },
   { page: 'download', label: 'Browser' },
   { page: 'transfers', label: 'Downloads' },
   { page: 'settings', label: 'Settings' },

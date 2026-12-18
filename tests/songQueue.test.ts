@@ -32,7 +32,7 @@ interface Rig {
   saved: { count: number }
   /** What the stand-in helper does when started; with `hold` it waits for the test to end it. */
   script: { lines: string[]; code: number; stderr: string; throws: boolean; hold: boolean }
-  over: { url: string; title: string; helper: string | null; ffmpeg: string | null; folder: string | null }
+  over: { url: string; title: string; helper: string | null; ffmpeg: string | null; folder: string | null; videos: string | null }
 }
 
 async function rig(): Promise<Rig> {
@@ -44,13 +44,14 @@ async function rig(): Promise<Rig> {
   const starts: Started[] = []
   const saved = { count: 0 }
   const script: Rig['script'] = { lines: [], code: 0, stderr: '', throws: false, hold: false }
-  const over: Rig['over'] = { url: LINK, title: 'Page title - YouTube', helper: 'C:\\data\\yt-dlp.exe', ffmpeg: 'C:\\data\\ffmpeg.exe', folder: music }
+  const over: Rig['over'] = { url: LINK, title: 'Page title - YouTube', helper: 'C:\\data\\yt-dlp.exe', ffmpeg: 'C:\\data\\ffmpeg.exe', folder: music, videos: null }
   const deps: SongDownloadDeps = {
     helper: () => over.helper,
     ffmpeg: () => over.ffmpeg,
     currentUrl: () => over.url,
     pageTitle: () => over.title,
     musicFolder: () => over.folder,
+    videoFolder: () => over.videos,
     tempFolder: path.join(root, 'tmp'),
     start: (exe, args, onLine) => {
       if (script.throws) throw new Error('cannot start')
@@ -352,6 +353,40 @@ test('a music video is saved into Music Videos with the video arguments and ffmp
   assert.ok(existsSync(videos), 'the Music Videos folder was made')
   assert.ok(!existsSync(r.downloads), 'nothing was made in Downloads')
   assert.equal(songs.fileOf(1), path.join(videos, 'Me at the zoo.mp4'))
+})
+
+test('with a video folder, a music video goes straight into it and says so; a song still goes into Downloads', async () => {
+  const r = await rig()
+  const videos = path.join(path.dirname(r.music), 'My Videos')
+  await mkdir(videos)
+  r.over.videos = videos
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const done = songs.download('video')
+  await until(() => r.starts.length === 1, 'the helper starts')
+  const run = r.starts[0]
+  assert.deepEqual(run.args, videoDownloadArgs(videos, path.join(r.deps.tempFolder, '1'), LINK, 'C:\\data\\ffmpeg.exe'))
+  run.print(`${FILE_TAG}|${path.join(videos, 'Me at the zoo.mp4')}`)
+  run.end(0)
+  await done
+  const where = 'the video folder “My Videos”'
+  assert.deepEqual(last(r), { kind: 'done', name: 'Me at the zoo', already: false, video: true, where })
+  assert.equal(songs.list()[0].where, where)
+  assert.ok(!existsSync(path.join(r.music, 'Music Videos')), 'nothing was made in the music folder')
+  r.script.hold = false
+  await songs.download('audio')
+  assert.deepEqual(r.starts[1].args, downloadArgs(r.downloads, path.join(r.deps.tempFolder, '2'), LINK, 'C:\\data\\ffmpeg.exe'))
+  assert.equal(songs.list()[1].where, undefined)
+})
+
+test('a music video needs no music folder when a video folder is there; a missing video folder fails in plain words', async () => {
+  const r = await rig()
+  r.over.folder = null
+  r.over.videos = path.join(r.music, 'not there')
+  const songs = createSongDownload(r.deps)
+  await songs.download('video')
+  assert.equal(r.starts.length, 0)
+  assert.deepEqual(songs.list().map((item) => [item.status, item.message]), [['failed', SONG_MESSAGES.folderGone]])
 })
 
 test('a music video without ffmpeg starts nothing and says so; a song still works', async () => {

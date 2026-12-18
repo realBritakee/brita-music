@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { DownloadItem, DownloadKind, SongDownloadState } from '../shared/types.ts'
 import type { FileProgress, FileRequest, FileTransfer } from './fileDownload.ts'
 import { DEFAULT_DOWNLOADS_AT_ONCE } from '../shared/choices.ts'
-import { DOWNLOADS_FOLDER, downloadArgs, failureMessage, idle, nameFromPageTitle, parseOutputLine, percentOf, SONG_MESSAGES, songName, videoDownloadArgs, videoLink, VIDEOS_FOLDER } from './songDownloadModel.ts'
+import { DOWNLOADS_FOLDER, downloadArgs, videoFolderWhere, failureMessage, idle, nameFromPageTitle, parseOutputLine, percentOf, SONG_MESSAGES, songName, videoDownloadArgs, videoLink, VIDEOS_FOLDER } from './songDownloadModel.ts'
 
 /** A started helper: how it ended, and a way to end it early. */
 export interface RunningHelper {
@@ -23,6 +23,8 @@ export interface SongDownloadDeps {
   pageTitle(): string
   /** The first music folder, or null if none was added. */
   musicFolder(): string | null
+  /** The first video folder, or null if none was added. Music videos go there; without one, into the music folder. */
+  videoFolder(): string | null
   /** Where the helper keeps unfinished files (inside the app's own data). Every download gets its own folder in it. */
   tempFolder: string
   /** Starts the helper with a list of arguments and calls `onLine` for each line it prints. */
@@ -73,7 +75,12 @@ interface Job {
   item: DownloadItem
   kind: DownloadKind
   link: string
+  /** The folder the file is saved in. */
   home: string
+  /** The folder that must be there before anything starts (the music or video folder); `home` is made inside it. */
+  root: string
+  /** Where it is saved in plain words, or undefined for a playlist of the music folder. */
+  where?: string
   /** The title the helper reported, or null before that. */
   title: string | null
   file: string | null
@@ -166,7 +173,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
 
   /** Runs the helper for one job. Returns how it ended, or null if the person cancelled it. */
   async function work(job: Job, temp: string): Promise<Outcome | null> {
-    if (!(await isFolder(path.dirname(job.home)))) return failed(SONG_MESSAGES.folderGone)
+    if (!(await isFolder(job.root))) return failed(SONG_MESSAGES.folderGone)
     try {
       await mkdir(job.home, { recursive: true })
       await mkdir(temp, { recursive: true })
@@ -232,9 +239,10 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     } else {
       job.file = outcome.file
       job.item.already = outcome.already
+      if (job.where !== undefined) job.item.where = job.where
       if (outcome.size !== undefined) Object.assign(job.item, { received: outcome.size, total: outcome.size })
       job.item.name = songName(outcome.file)
-      shown = { kind: 'done', name: job.item.name, already: outcome.already, ...(job.kind === 'video' ? { video: true as const } : {}) }
+      shown = { kind: 'done', name: job.item.name, already: outcome.already, ...(job.kind === 'video' ? { video: true as const } : {}), ...(job.where === undefined ? {} : { where: job.where }) }
     }
     const address = deps.currentUrl()
     if (videoLink(address) === job.link) result = { address, state: shown }
@@ -297,13 +305,22 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     }
   }
 
+  /** Where a download of this kind goes: a music video into the first video folder, else a playlist of the first music folder. */
+  function placeFor(kind: DownloadKind): { home: string; root: string; where?: string } | null {
+    const videos = kind === 'video' ? deps.videoFolder() : null
+    if (videos !== null) return { home: videos, root: videos, where: videoFolderWhere(videos) }
+    const music = deps.musicFolder()
+    if (music === null) return null
+    return { home: path.join(music, kind === 'video' ? VIDEOS_FOLDER : DOWNLOADS_FOLDER), root: music }
+  }
+
   function download(kind: DownloadKind = 'audio'): Promise<void> {
     if (deps.helper() === null) return refuse(SONG_MESSAGES.noHelper)
     if (kind === 'video' && deps.ffmpeg() === null) return refuse(SONG_MESSAGES.noFfmpeg)
     const link = videoLink(deps.currentUrl())
     if (link === null) return refuse(SONG_MESSAGES.notAVideo)
-    const music = deps.musicFolder()
-    if (music === null) return refuse(SONG_MESSAGES.noMusicFolder)
+    const place = placeFor(kind)
+    if (place === null) return refuse(SONG_MESSAGES.noMusicFolder)
     if (jobs.some((job) => job.link === link && job.kind === kind && isActive(job.item))) return Promise.resolve()
 
     // A new try replaces the finished or failed entry of the same video and kind (song and music video of one video stay apart).
@@ -314,7 +331,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
         item: newItem(nextId++, nameFromPageTitle(deps.pageTitle()), kind),
         kind,
         link,
-        home: path.join(music, kind === 'video' ? VIDEOS_FOLDER : DOWNLOADS_FOLDER),
+        ...place,
         title: null,
         file: null,
         running: null,
@@ -340,6 +357,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
         kind,
         link: request.url,
         home: folder ?? '',
+        root: folder ?? '',
         title: null,
         file: null,
         running: null,

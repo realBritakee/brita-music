@@ -32,6 +32,25 @@ export interface Library {
   missing: string[]
 }
 
+/** A folder tile of the Videos page. `picture` is the path of a video inside it whose picture stands for it, or null. */
+export interface VideoFolderTile {
+  name: string
+  path: string
+  picture: string | null
+}
+
+/** What the Videos page shows for one folder: its subfolders and its videos (as songs: title is the file name). */
+export interface VideoListing {
+  /** The opened folder. */
+  folder: string
+  /** From the video folder down to the opened folder, for the path at the top. */
+  trail: VideoFolderTile[]
+  folders: VideoFolderTile[]
+  videos: Song[]
+  /** Plain words if the folder could not be read, else null. */
+  problem: string | null
+}
+
 /** The answer to "New playlist": the folder was made, or a plain-words reason why not. */
 export type CreateResult = { ok: true; name: string } | { ok: false; message: string }
 
@@ -255,6 +274,8 @@ export interface DownloadItem {
   already: boolean
   /** Plain words about why it failed, or null. */
   message: string | null
+  /** Where it is saved, in plain words, such as `the video folder “Videos”`; absent means the playlist Downloads or Music Videos. */
+  where?: string
 }
 
 /** What the Browser page says about the song of the video it shows. */
@@ -266,7 +287,7 @@ export type SongDownloadState =
   /** `percent` is null until the helper knows the size. */
   | { kind: 'working'; title: string | null; percent: number | null }
   /** `already` is true when the song was in Downloads before, so nothing was written. */
-  | { kind: 'done'; name: string; already: boolean; /** Set only for a music video. */ video?: true }
+  | { kind: 'done'; name: string; already: boolean; /** Set only for a music video. */ video?: true; /** As `DownloadItem.where`. */ where?: string }
   | { kind: 'error'; message: string }
 
 export interface BritaApi {
@@ -386,6 +407,16 @@ export interface BritaApi {
   controlPlayer(key: MiniKey): void
   /** Called when a media key is pressed (or a tray menu entry is chosen). Returns a function that stops listening. */
   onMediaKey(listener: (key: MediaKey) => void): () => void
+  /** The video folders, in the order they were added. The first one gets downloaded music videos. */
+  videoFolders(): Promise<string[]>
+  /** Opens the folder window for a video folder. The new list, or null if nothing was chosen. */
+  addVideoFolder(): Promise<string[] | null>
+  /** Makes the app forget a video folder; the files stay. Returns the new list. */
+  removeVideoFolder(folder: string): Promise<string[]>
+  /** The subfolders and videos of a folder inside a video folder. */
+  listVideos(folder: string): Promise<VideoListing>
+  /** Called when something inside a video folder changed. Returns a function that stops listening. */
+  onVideosChanged(listener: () => void): () => void
   /** Called when a fresh library is ready. Returns a function that stops listening. */
   onLibrary(listener: (library: Library) => void): () => void
   /** Called while song details are read. null means reading is finished. */

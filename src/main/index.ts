@@ -23,7 +23,9 @@ import { createDownloader } from './downloader.ts'
 import { createFfmpeg, extractWithTar } from './ffmpeg.ts'
 import { createSongDownload, type SongDownload } from './songDownload.ts'
 import { createVideoRemote, type VideoRemote } from './videoRemote.ts'
-import { serveCover } from './covers.ts'
+import { serveCover, type StillMaker } from './covers.ts'
+import { createStills } from './stills.ts'
+import { listVideoFolder } from './videoFolders.ts'
 import { describeSongs, type KnownMap } from './describe.ts'
 import { handleDrop } from './drop.ts'
 import { MEDIA_SCHEME, serveSong } from './media.ts'
@@ -31,7 +33,7 @@ import { isMiniKey } from './miniModel.ts'
 import { createMiniPlayer } from './miniPlayer.ts'
 import { loadCache, loadFavorites, loadFolders, loadHistory, loadSettings, sanitizeFavorites, sanitizePlays, saveCache, saveFavorites, saveFolders, saveHistory, saveSettings, sanitizeSettings, type Stamp } from './persist.ts'
 import { createPlaylist } from './playlist.ts'
-import { buildLibrary, scanFolder } from './scan.ts'
+import { buildLibrary, scanFolder, withoutVideoFolders } from './scan.ts'
 import { findSong, isSongPath } from './songActions.ts'
 import { createThumbar, type ThumbarController } from './thumbar.ts'
 import { createTrayController } from './tray.ts'
@@ -110,6 +112,10 @@ const tray = createTrayController(trayIcon, {
 })
 
 let folders: string[] = []
+/** The folders of the Videos page. Their files are never songs. */
+let videoFolders: string[] = []
+/** Makes a picture of a video that has none (needs ffmpeg); set once ffmpeg is looked for. */
+let stillMaker: StillMaker | undefined
 let remembered: Library | null = null
 let known: KnownMap = new Map()
 let refreshCount = 0
@@ -122,11 +128,17 @@ const watcher = createWatcher(() => {
   if (shownIn !== null && !shownIn.isDestroyed()) void refresh(shownIn, true)
 })
 
+/** Tells the Videos page that something in a video folder changed, so it reads its folder again. */
+const videoWatcher = createWatcher(() => {
+  if (shownIn !== null && !shownIn.isDestroyed()) shownIn.send('videos:changed')
+})
+
 protocol.registerSchemesAsPrivileged([
   { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
 ])
 
 const foldersFile = () => path.join(app.getPath('userData'), 'folders.json')
+const videoFoldersFile = () => path.join(app.getPath('userData'), 'video-folders.json')
 const cacheFile = () => path.join(app.getPath('userData'), 'library-cache.json')
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json')
 const windowFile = () => path.join(app.getPath('userData'), 'window.json')
@@ -143,6 +155,7 @@ function sameFolders(a: string[], b: string[]): boolean {
 async function restoreState(): Promise<void> {
   try {
     folders = await loadFolders(foldersFile())
+    videoFolders = await loadFolders(videoFoldersFile())
     const cache = await loadCache(cacheFile())
     if (cache === null) return
     remembered = cache.library
@@ -194,7 +207,8 @@ async function refresh(sender: WebContents, quiet = false): Promise<void> {
   }
 
   try {
-    const base = buildLibrary(await Promise.all(folders.map(scanFolder)))
+    const scans = await Promise.all(folders.map(scanFolder))
+    const base = buildLibrary(scans.map((scan) => withoutVideoFolders(scan, videoFolders)))
     let lastSave = Date.now()
     const result = await describeSongs(base.songs, known, {
       isCancelled: cancelled,
@@ -244,6 +258,24 @@ async function adoptFolder(folder: string): Promise<void> {
   await saveFolders(foldersFile(), next)
   folders = next
   watcher.sync(folders)
+}
+
+/** Asks for a video folder and remembers it. The new list, or null if nothing new was chosen. */
+async function addVideoFolder(window: BrowserWindow): Promise<string[] | null> {
+  const result = await dialog.showOpenDialog(window, { title: 'Choose a video folder', properties: ['openDirectory'] })
+  if (result.canceled || result.filePaths.length === 0) return null
+  const folder = await realpath(result.filePaths[0])
+  if (videoFolders.some((item) => item.toLowerCase() === folder.toLowerCase())) return videoFolders
+  await storeVideoFolders([...videoFolders, folder], window.webContents)
+  return videoFolders
+}
+
+/** Saves the video folders, watches them, and reads the music folders again (their videos may now be hidden or shown). */
+async function storeVideoFolders(next: string[], sender: WebContents): Promise<void> {
+  await saveFolders(videoFoldersFile(), next)
+  videoFolders = next
+  videoWatcher.sync(videoFolders)
+  void refresh(sender)
 }
 
 /** Something was dropped on the window: folders become music folders, songs dropped on a playlist are copied into it. */
@@ -414,12 +446,13 @@ app.whenReady().then(async () => {
   await restoreState()
   protocol.handle(MEDIA_SCHEME, (request) => {
     const isCover = new URL(request.url).host === 'cover'
-    return isCover ? serveCover(request, () => folders) : serveSong(request, () => folders)
+    return isCover ? serveCover(request, () => folders, () => videoFolders, stillMaker) : serveSong(request, () => folders, () => videoFolders)
   })
   ipcMain.handle('library:load', (event) => {
     shownIn = event.sender
     lastSent = ''
     watcher.sync(folders)
+    videoWatcher.sync(videoFolders)
     if (folders.length > 0) void refresh(event.sender)
     return rememberedLibrary()
   })
@@ -431,6 +464,22 @@ app.whenReady().then(async () => {
   ipcMain.handle('library:remove-folder', (event, folder: unknown) => {
     if (typeof folder !== 'string') throw new Error('A folder path is needed.')
     return removeFolder(folder, event.sender)
+  })
+  ipcMain.handle('videos:folders', () => videoFolders)
+  ipcMain.handle('videos:add-folder', (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (window === null) throw new Error('The app window is gone.')
+    return addVideoFolder(window)
+  })
+  ipcMain.handle('videos:remove-folder', async (event, folder: unknown) => {
+    if (typeof folder !== 'string') throw new Error('A folder path is needed.')
+    const next = videoFolders.filter((item) => item.toLowerCase() !== folder.toLowerCase())
+    if (next.length !== videoFolders.length) await storeVideoFolders(next, event.sender)
+    return videoFolders
+  })
+  ipcMain.handle('videos:list', (_event, folder: unknown) => {
+    if (typeof folder !== 'string') throw new Error('A folder path is needed.')
+    return listVideoFolder(path.resolve(folder), videoFolders)
   })
   ipcMain.handle('library:create-playlist', (event, folder: unknown, name: unknown) => newPlaylist(folder, name, event.sender))
   ipcMain.handle('drop:items', (event, paths: unknown, playlist: unknown) => dropped(paths, playlist, event.sender))
@@ -583,6 +632,15 @@ app.whenReady().then(async () => {
     report: (state) => toUi('ffmpeg:state', state),
   })
   void ffmpeg.find()
+  const stills = createStills({
+    folder: path.join(app.getPath('userData'), 'stills'),
+    ffmpeg: () => ffmpeg.exePath(),
+    run: (exe, args) => new Promise((resolve, reject) => {
+      execFile(exe, [...args], { timeout: 30000, windowsHide: true }, (error) => (error === null ? resolve() : reject(error)))
+    }),
+  })
+  // The cover server only asks for files it allows (inside a music or video folder).
+  stillMaker = (file) => stills.get(file)
   ipcMain.handle('ffmpeg:state', () => ffmpeg.state())
   ipcMain.handle('ffmpeg:get', (event) => (fromUi(event.sender) ? ffmpeg.download() : undefined))
   // Only the app check may put a script in front of the helper's arguments (so a stand-in can play the helper); the installed program never does.
@@ -606,6 +664,7 @@ app.whenReady().then(async () => {
       return state?.tabs.find((tab) => tab.id === state.activeTab)?.title ?? ''
     },
     musicFolder: () => folders[0] ?? null,
+    videoFolder: () => videoFolders[0] ?? null,
     tempFolder,
     start: (exe, args, onLine) => {
       const child = spawn(exe, testScript === undefined ? [...args] : [testScript, ...args], { windowsHide: true })
@@ -709,5 +768,6 @@ app.on('will-quit', () => {
   songs?.stopAll()
   globalShortcut.unregisterAll()
   watcher.close()
+  videoWatcher.close()
 })
 app.on('window-all-closed', () => app.quit())

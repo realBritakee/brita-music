@@ -1,12 +1,12 @@
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
 import type { Details, Library, Playlist, Song } from '../shared/types.ts'
-import { VIDEO_EXTENSIONS } from '../shared/videos.ts'
+import { MUSIC_VIDEO_EXTENSIONS } from '../shared/videos.ts'
 
 /** Everything the library lists and the player plays: songs and music videos. */
 export const MUSIC_EXTENSIONS = new Set([
   'mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'wma', 'ape', 'aif', 'aiff',
-  ...VIDEO_EXTENSIONS,
+  ...MUSIC_VIDEO_EXTENSIONS,
 ])
 
 const SYSTEM_FOLDERS = new Set(['$recycle.bin', 'system volume information'])
@@ -75,6 +75,28 @@ export async function scanFolder(root: string): Promise<FolderScan> {
     }
   }
   return scan
+}
+
+/** True if `target` is `folder` itself or lies anywhere inside it (Windows paths, any case). */
+export function isSameOrInside(target: string, folder: string): boolean {
+  const relative = path.relative(folder, target)
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
+}
+
+/**
+ * Takes out of one music folder's scan what lies in a video folder: those videos belong to the Videos page, so they
+ * are neither songs nor playlists.
+ */
+export function withoutVideoFolders(scan: FolderScan, videoFolders: string[]): FolderScan {
+  if (videoFolders.length === 0) return scan
+  const isVideoPlace = (target: string) => videoFolders.some((folder) => isSameOrInside(target, folder))
+  if (isVideoPlace(scan.root)) return { ...scan, playlists: [], songs: [], unreadable: [] }
+  return {
+    ...scan,
+    playlists: scan.playlists.filter((name) => !isVideoPlace(path.join(scan.root, name))),
+    songs: scan.songs.filter((song) => !isVideoPlace(song.path)),
+    unreadable: scan.unreadable.filter((dir) => !isVideoPlace(dir)),
+  }
 }
 
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })

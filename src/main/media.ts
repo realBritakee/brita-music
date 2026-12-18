@@ -3,6 +3,7 @@ import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { isMusicFile } from './scan.ts'
+import { isVideoFile } from './videoFolders.ts'
 
 export const MEDIA_SCHEME = 'brita-media'
 
@@ -17,6 +18,8 @@ const CONTENT_TYPES: Record<string, string> = {
   wav: 'audio/wav',
   mp4: 'video/mp4',
   webm: 'video/webm',
+  m4v: 'video/mp4',
+  mkv: 'video/x-matroska',
 }
 
 export interface ByteRange {
@@ -50,10 +53,10 @@ function bodyOf(filePath: string, range: ByteRange): BodyInit {
 }
 
 /**
- * Finds the song a request asks for. Only music files inside the added folders are allowed;
- * anything else gets the error response to send back.
+ * Finds the song a request asks for. Only music files inside the music folders and video files inside the video
+ * folders are allowed; anything else gets the error response to send back.
  */
-export async function locateSong(request: Request, folders: string[]): Promise<{ filePath: string; size: number } | Response> {
+export async function locateSong(request: Request, folders: string[], videoFolders: string[] = []): Promise<{ filePath: string; size: number } | Response> {
   const requested = decodeURIComponent(new URL(request.url).pathname.slice(1))
 
   let filePath: string
@@ -65,14 +68,16 @@ export async function locateSong(request: Request, folders: string[]): Promise<{
     return new Response('Song not found', { status: 404 })
   }
 
-  const allowed = isMusicFile(filePath) && folders.some((folder) => isInsideFolder(filePath, folder))
+  const inMusic = isMusicFile(filePath) && folders.some((folder) => isInsideFolder(filePath, folder))
+  const inVideos = isVideoFile(filePath) && videoFolders.some((folder) => isInsideFolder(filePath, folder))
+  const allowed = inMusic || inVideos
   if (!allowed) return new Response('Not allowed', { status: 403 })
   return { filePath, size }
 }
 
 /** Answers the player's requests for a song. It supports byte ranges, because the seek bar depends on them. */
-export async function serveSong(request: Request, folders: () => string[]): Promise<Response> {
-  const located = await locateSong(request, folders())
+export async function serveSong(request: Request, folders: () => string[], videoFolders: () => string[] = () => []): Promise<Response> {
+  const located = await locateSong(request, folders(), videoFolders())
   if (located instanceof Response) return located
   const { filePath, size } = located
 

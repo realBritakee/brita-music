@@ -34,8 +34,8 @@ export function SongStrip({ helper, ffmpeg }: { helper: DownloaderState; ffmpeg:
     if (song.kind === 'waiting') return 'Waiting for its turn. The Downloads page shows the list.'
     if (song.kind === 'working') return `Saving ${song.title === null ? 'the song' : `"${song.title}"`}${percent === null ? '…' : `… ${percent}%`}`
     if (song.kind === 'done') {
-      const playlist = song.video === true ? 'Music Videos' : 'Downloads'
-      return song.already ? `"${song.name}" is already in the playlist ${playlist}.` : `Saved "${song.name}" to the playlist ${playlist}.`
+      const place = song.where ?? `the playlist ${song.video === true ? 'Music Videos' : 'Downloads'}`
+      return song.already ? `"${song.name}" is already in ${place}.` : `Saved "${song.name}" to ${place}.`
     }
     if (song.kind === 'error') return song.message
     return onVideo ? 'Save the sound of this video as an M4A song, or the picture and sound as an MP4 music video.' : 'Open a single YouTube video to save its song.'

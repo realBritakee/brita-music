@@ -8,6 +8,7 @@ import { repeatAtStart, restartsSong, shuffleAtStart } from './prefs'
 import { isInsideAny, neighbour, placeAfter, placeLast, shuffled, upcoming, without } from './queue'
 import { filterSongs, nextSort, sortSongs, type Sort, type SortKey } from './search'
 import { foldedAfter } from './sidebar'
+import { isVideoExt } from '../../shared/videos'
 import { fadeFactor, FADE_SECONDS, secondsLeft, sleepAfter, SLEEP_OFF, type SleepTimer } from './sleep'
 
 /** "all" shows every song; FAVORITES_VIEW, RECENT_VIEW and MOST_VIEW are the automatic lists; any other value is the key of a playlist. */
@@ -15,7 +16,7 @@ export type View = 'all' | string
 
 /** The two screens of the window: the song list, or the settings. */
 /** `download` is the Browser page; `transfers` is the Downloads page. */
-export type Page = 'library' | 'settings' | 'download' | 'transfers'
+export type Page = 'library' | 'videos' | 'settings' | 'download' | 'transfers'
 
 const EMPTY_LIBRARY: Library = { folders: [], playlists: [], songs: [], unreadable: [], missing: [] }
 const DEFAULT_PREFERENCES: Preferences = { startPlaying: false, restartAfter: DEFAULT_RESTART_AFTER, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true, downloadsAtOnce: DEFAULT_DOWNLOADS_AT_ONCE, homePage: '' }
@@ -69,6 +70,8 @@ let automatic = false
 let skips = 0
 /** A playlist the person just made: shown as soon as the library lists it. */
 let openNext: { key: string; until: number } | null = null
+/** Videos of video folders the player was given (they are not in the library), by path. */
+const extraSongs = new Map<string, Song>()
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -85,6 +88,12 @@ interface MusicState {
   sideFolded: boolean
   /** True while the person has put the music video's picture away (the video keeps playing). */
   pictureHidden: boolean
+  /** The folders of the Videos page; the first one gets downloaded music videos. */
+  videoFolders: string[]
+  /** The folder the Videos page shows, or null for its start (the video folders). */
+  videoFolder: string | null
+  /** True while the Videos page shows the playing video large. */
+  stageOpen: boolean
   /** What the person chose on the settings page. */
   prefs: Preferences
   view: View
@@ -163,6 +172,14 @@ interface MusicState {
   toggleSide(): void
   /** Hides the music video's picture, or shows it again. */
   togglePicture(): void
+  addVideoFolder(): Promise<void>
+  removeVideoFolder(folder: string): Promise<void>
+  /** Shows a folder on the Videos page (null: the list of video folders). */
+  openVideoFolder(folder: string | null): void
+  /** Plays a video of a video folder large on the Videos page; next plays the next video of `list`, in its order. */
+  playVideo(video: Song, list: Song[]): void
+  /** Puts the large picture of the Videos page away; the video keeps playing. */
+  closeStage(): void
   setPreference<K extends keyof Preferences>(key: K, value: Preferences[K]): void
   setView(view: View): void
   setQuery(query: string): void
@@ -199,6 +216,9 @@ export const useMusic = create<MusicState>((set, get) => ({
   page: 'library',
   sideFolded: false,
   pictureHidden: false,
+  videoFolders: [],
+  videoFolder: null,
+  stageOpen: false,
   prefs: DEFAULT_PREFERENCES,
   view: 'all',
   query: '',
@@ -248,6 +268,7 @@ export const useMusic = create<MusicState>((set, get) => ({
     await restoreFavorites()
     await restorePlays()
     watchOutputs()
+    void restoreVideoFolders()
     window.brita.onUpdate((update) => set({ update }))
     window.brita.updateState().then((update) => set((state) => (state.update.kind === 'idle' ? { update } : {}))).catch((error: unknown) => console.error('Could not read the update state', error))
     window.brita.onMediaKey(handleMediaKey)
@@ -380,6 +401,48 @@ export const useMusic = create<MusicState>((set, get) => ({
 
   togglePicture() {
     set({ pictureHidden: !get().pictureHidden })
+  },
+
+  async addVideoFolder() {
+    try {
+      const folders = await window.brita.addVideoFolder()
+      if (folders !== null) set({ videoFolders: folders })
+    } catch (error) {
+      console.error('Adding a video folder failed', error)
+      showNotice('That video folder could not be added. Try another one.')
+    }
+  },
+
+  async removeVideoFolder(folder) {
+    try {
+      const videoFolders = await window.brita.removeVideoFolder(folder)
+      const shown = get().videoFolder
+      const gone = shown !== null && !isInsideAny(shown, videoFolders) && !videoFolders.includes(shown)
+      set({ videoFolders, ...(gone ? { videoFolder: null } : {}) })
+      const current = get().current
+      if (current !== null && extraSongs.has(current.path) && !isInsideAny(current.path, videoFolders)) stopPlayback()
+    } catch (error) {
+      console.error('Removing a video folder failed', error)
+      showNotice('That video folder could not be removed.')
+    }
+  },
+
+  openVideoFolder(folder) {
+    set({ videoFolder: folder })
+  },
+
+  playVideo(video, list) {
+    for (const item of list) extraSongs.set(item.path, item)
+    extraSongs.set(video.path, video)
+    // A folder of videos plays in its order, also while shuffle is on for the music.
+    queue = list.map((item) => item.path)
+    order = queue
+    set({ stageOpen: true, pictureHidden: false })
+    load(video, true, false)
+  },
+
+  closeStage() {
+    set({ stageOpen: false })
   },
 
   setPreference(key, value) {
@@ -592,6 +655,16 @@ function flushSettings(): void {
 
 window.addEventListener('pagehide', flushSettings)
 
+// ---------- video folders ----------
+
+async function restoreVideoFolders(): Promise<void> {
+  try {
+    useMusic.setState({ videoFolders: await window.brita.videoFolders() })
+  } catch (error) {
+    console.error('Loading the video folders failed', error)
+  }
+}
+
 // ---------- favorites ----------
 
 async function restoreFavorites(): Promise<void> {
@@ -778,7 +851,7 @@ function setQueue(paths: string[], first: string | null): void {
 /** After a restart the queue is empty: continue with the playlist of the loaded song. */
 function ensureQueue(): void {
   const { current, library } = useMusic.getState()
-  if (order.length > 0 || current === null) return
+  if (order.length > 0 || current === null || extraSongs.has(current.path)) return
   const songs = current.playlist === null ? library.songs : library.songs.filter((song) => song.playlist === current.playlist)
   setQueue(songs.map((song) => song.path), current.path)
 }
@@ -788,7 +861,7 @@ function publishUpcoming(): void {
   ensureQueue()
   const { current, library } = useMusic.getState()
   const paths = upcoming(order, current?.path ?? null)
-  const byPath = new Map(library.songs.map((song) => [song.path, song]))
+  const byPath = songsByPath(library)
   const songs: Song[] = []
   for (const path of paths) {
     const song = byPath.get(path)
@@ -799,11 +872,18 @@ function publishUpcoming(): void {
   useMusic.setState({ upcoming: songs, upcomingCount: paths.length })
 }
 
+/** Every song the player can go to: the library's, and the videos of video folders it was given. */
+function songsByPath(library: Library): Map<string, Song> {
+  const byPath = new Map(library.songs.map((song) => [song.path, song]))
+  for (const [path, song] of extraSongs) if (!byPath.has(path)) byPath.set(path, song)
+  return byPath
+}
+
 /** The song after (1) or before (-1) the current one, or null at the end of the list. */
 function step(direction: 1 | -1): Song | null {
   ensureQueue()
   const { current, repeat, library } = useMusic.getState()
-  const byPath = new Map(library.songs.map((song) => [song.path, song]))
+  const byPath = songsByPath(library)
   let from = current?.path ?? null
   for (let tries = 0; tries < order.length; tries++) {
     const path = neighbour(order, from, direction, repeat)
@@ -866,9 +946,9 @@ function afterLibrary(library: Library): void {
       openNext = null
     }
   }
-  const { view, current } = useMusic.getState()
+  const { view, current, videoFolders } = useMusic.getState()
   if (view !== 'all' && !isAutomaticView(view) && !library.playlists.some((playlist) => playlist.key === view)) useMusic.setState({ view: 'all', query: '' })
-  if (current !== null && !isInsideAny(current.path, library.folders)) stopPlayback()
+  if (current !== null && !isInsideAny(current.path, [...library.folders, ...videoFolders])) stopPlayback()
   if (restorePath !== null && useMusic.getState().current === null) {
     const song = library.songs.find((item) => item.path === restorePath)
     if (song !== undefined) load(song, useMusic.getState().prefs.startPlaying, false)
@@ -960,11 +1040,16 @@ audio.addEventListener('error', () => {
       return
     }
   }
-  const type = current === null ? 'this' : current.ext.toUpperCase()
-  useMusic.setState({ playing: false, playError: `This song cannot be played. ${type} files may not be supported, or the file is damaged.` })
+  useMusic.setState({ playing: false, playError: playErrorText(current) })
 })
 
-/** Every song of a list, in the order of the folders. */
+/** Plain words for a file the player cannot play. */
+function playErrorText(current: Song | null): string {
+  const type = current === null ? 'this' : current.ext.toUpperCase()
+  if (current !== null && isVideoExt(current.ext)) return `This video cannot be played. Its ${type} file may hold a picture or sound format the player does not know, or it is damaged.`
+  return `This song cannot be played. ${type} files may not be supported, or the file is damaged.`
+}
+
 // ---------- Windows media controls (volume flyout, lock screen) ----------
 
 /** True while the active player (music or video) plays. */

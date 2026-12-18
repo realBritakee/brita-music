@@ -18,13 +18,10 @@ export function AddFolderButton({ primary }: { primary: boolean }) {
   )
 }
 
-/** The added music folders, each with a button that makes the app forget it. The files stay on the PC. */
-function FolderList() {
-  const folders = useMusic((state) => state.library.folders)
-  const missing = useMusic((state) => state.library.missing)
-  const removeFolder = useMusic((state) => state.removeFolder)
+/** The added music or video folders, each with a button that makes the app forget it. The files stay on the PC. */
+function FolderList({ folders, missing, removeFolder, none }: { folders: string[]; missing: string[]; removeFolder: (folder: string) => Promise<void>; none: string }) {
   const [asking, setAsking] = useState<string | null>(null)
-  if (folders.length === 0) return <p className="muted">No music folder yet.</p>
+  if (folders.length === 0) return <p className="muted">{none}</p>
   const labels = folderLabels(folders)
 
   return (
@@ -257,13 +254,40 @@ function BrowserSettings() {
 
 function FolderSettings() {
   const libraryError = useMusic((state) => state.libraryError)
+  const folders = useMusic((state) => state.library.folders)
+  const missing = useMusic((state) => state.library.missing)
+  const removeFolder = useMusic((state) => state.removeFolder)
   return (
     <section className="panel" aria-labelledby="settings-folders">
       <h2 id="settings-folders">Music folders</h2>
       <p className="muted">Every folder inside a music folder becomes a playlist. Removing a music folder only makes Kira Music forget it, your files stay where they are.</p>
       {libraryError !== null && <p className="message err" role="alert">{libraryError}</p>}
-      <FolderList />
+      <FolderList folders={folders} missing={missing} removeFolder={removeFolder} none="No music folder yet." />
       <AddFolderButton primary={false} />
+    </section>
+  )
+}
+
+/** "Add video folder": used on the settings page and on the empty Videos page. */
+export function AddVideoFolderButton({ primary }: { primary: boolean }) {
+  const addVideoFolder = useMusic((state) => state.addVideoFolder)
+  return (
+    <button type="button" className={`btn ${primary ? 'btn-primary' : 'btn-secondary'}`} onClick={() => void addVideoFolder()}>
+      <FolderPlus className="i" aria-hidden />
+      Add video folder
+    </button>
+  )
+}
+
+function VideoFolderSettings() {
+  const folders = useMusic((state) => state.videoFolders)
+  const removeVideoFolder = useMusic((state) => state.removeVideoFolder)
+  return (
+    <section className="panel" aria-labelledby="settings-video-folders">
+      <h2 id="settings-video-folders">Video folders</h2>
+      <p className="muted">The Videos page shows these folders. Their videos do not appear under All songs. Music videos you download go into the first video folder; without one, into the playlist Music Videos.</p>
+      <FolderList folders={folders} missing={[]} removeFolder={removeVideoFolder} none="No video folder yet." />
+      <AddVideoFolderButton primary={false} />
     </section>
   )
 }
@@ -361,6 +385,7 @@ export function SettingsPage() {
       <div className="settings-body">
         <PlaybackSettings />
         <FolderSettings />
+        <VideoFolderSettings />
         <BrowserSettings />
         <UpdateSettings />
         <DataSettings />

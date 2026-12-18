@@ -95,6 +95,7 @@ test('found files share the download list and its places', async () => {
     currentUrl: () => '',
     pageTitle: () => '',
     musicFolder: () => null,
+    videoFolder: () => null,
     tempFolder: path.join(os.tmpdir(), 'brita-media-none'),
     start: () => { throw new Error('no helper is needed for a file') },
     report: () => undefined,
