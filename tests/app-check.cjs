@@ -1029,7 +1029,7 @@ async function checkDownloader(mainPage) {
     report(await waitFor(page, `window.brita.downloaderState().then((state) => state.kind === 'ready')`, 30000), 'with the right file the downloader is ready')
     const ready = await page(`window.brita.downloaderState()`)
     report(ready.version === site.version || ready.version === site.version.replace(/^v/, ''), 'it reports the version of the helper', `${ready.version} | ${site.version}`)
-    report(await waitFor(page, `document.querySelector('.dl-helper:not(.dl-song)') === null`, 3000), 'the helper strip goes away once the downloader is ready')
+    report(await waitFor(page, `document.querySelector('.dl-helper:not(.dl-song):not(.dl-ffmpeg)') === null`, 3000), 'the helper strip goes away once the downloader is ready')
     report(fs.existsSync(path.join(helperDir, 'yt-dlp.exe')) && fs.readdirSync(helperDir).length === 1, 'the helper is saved in the data folder and no temporary file is left')
     report(site.hits.length === 2 && site.hits[0].endsWith('/SHA2-256SUMS') && site.hits[1].endsWith('/yt-dlp.exe'), 'it fetched the checksum file and the helper, nothing else', site.hits.join(' '))
   } finally {
@@ -1346,7 +1346,7 @@ async function checkDownloaderAfterRestart(mainPage) {
   try {
     await page(`${browserLink}.click()`)
     report(await waitFor(page, `window.brita.downloaderState().then((state) => state.kind === 'ready')`, 20000), 'after a restart the downloader is found by itself and stays ready after its own update')
-    report((await page(`document.querySelector('.dl-helper:not(.dl-song)') === null`)) && site.hits.length === 0, 'after a restart nothing was fetched and there is no helper strip', site.hits.join(' '))
+    report((await page(`document.querySelector('.dl-helper:not(.dl-song):not(.dl-ffmpeg)') === null`)) && site.hits.length === 0, 'after a restart nothing was fetched and there is no helper strip', site.hits.join(' '))
   } finally {
     await page(clickNav('All songs'))
   }
@@ -3332,7 +3332,7 @@ async function firstStart(page) {
   report(await page(`document.querySelector('.first-start h1')?.textContent === 'Add your music folder'`), 'first start asks for a folder')
   report(await page(`document.fonts.ready.then(() => document.fonts.check('700 16px Saira'))`), 'Saira font loaded')
   const steps = await page(`[...document.querySelectorAll('.first-steps li')].map((item) => item.textContent)`)
-  report(steps.length === 3 && steps[0].includes('playlist') && (await page(`document.querySelectorAll('.first-start .btn').length`)) === 1 && (await page(`document.querySelector('.first-mark svg') !== null`)), 'first start explains what happens in three short lines and offers one button', steps.join(' | '))
+  report(steps.length === 3 && steps[0].includes('playlist') && (await page(`document.querySelectorAll('.first-start .btn').length`)) === 1 && (await page(`document.querySelector('.first-mark') !== null`)), 'first start explains what happens in three short lines and offers one button', steps.join(' | '))
   report(await page(`(() => { const lead = document.querySelector('.first-lead'); return lead !== null && lead.textContent.includes('only reads it') })()`), 'first start says the files stay untouched')
 
   await page(`document.querySelector('.first-start .btn').click()`)

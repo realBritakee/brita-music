@@ -73,7 +73,7 @@ export function FfmpegStrip({ helper, ffmpeg }: { helper: DownloaderState; ffmpe
   }
 
   return (
-    <div className="dl-helper" role="status">
+    <div className="dl-helper dl-ffmpeg" role="status">
       <p className={`dl-helper-text${ffmpeg.kind === 'error' ? ' warn' : ''}`}>{text()}</p>
       <button type="button" className="btn btn-secondary" disabled={working} onClick={get}>
         Get ffmpeg
