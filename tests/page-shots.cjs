@@ -42,7 +42,8 @@ process.env.BRITA_TEST_FFMPEG_URL = 'http://127.0.0.1:49999/ffmpeg'
 process.env.BRITA_TEST_UBLOCK_URL = 'http://127.0.0.1:49999/ublock'
 
 const created = new Promise((resolve) => app.once('browser-window-created', (_event, window) => resolve(window)))
-require(path.join(__dirname, '../out/main/index.js'))
+// BRITA_MAIN points it at the packed program (`dist/win-unpacked/resources/app.asar/out/main/index.js`) instead of `out/`.
+require(process.env.BRITA_MAIN ?? path.join(__dirname, '../out/main/index.js'))
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
