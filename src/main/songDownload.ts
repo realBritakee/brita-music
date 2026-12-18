@@ -85,7 +85,8 @@ interface Job {
   settle(): void
 }
 
-type Outcome = { status: 'done'; file: string; already: boolean } | { status: 'failed'; message: string }
+/** `size` is the saved file's real size when it could be read: a video's progress only counts its last stream (the sound). */
+type Outcome = { status: 'done'; file: string; already: boolean; size?: number } |{ status: 'failed'; message: string }
 
 const failed = (message: string): Outcome => ({ status: 'failed', message })
 
@@ -96,6 +97,14 @@ async function isFolder(folder: string): Promise<boolean> {
     return (await stat(folder)).isDirectory()
   } catch {
     return false
+  }
+}
+
+async function sizeOf(file: string): Promise<number | undefined> {
+  try {
+    return (await stat(file)).size
+  } catch {
+    return undefined
   }
 }
 
@@ -191,7 +200,8 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     const name = path.basename(job.file)
     // A file still in the unfinished folder was not moved: a song of that name is in Downloads already.
     const stayed = job.file.toLowerCase().startsWith(`${temp.toLowerCase()}${path.sep}`)
-    return { status: 'done', file: path.join(job.home, name), already: stayed || before.has(name.toLowerCase()) }
+    const file = path.join(job.home, name)
+    return { status: 'done', file, already: stayed || before.has(name.toLowerCase()), size: await sizeOf(file) }
   }
 
   /** One line of the helper's output. */
@@ -221,6 +231,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     } else {
       job.file = outcome.file
       job.item.already = outcome.already
+      if (outcome.size !== undefined) Object.assign(job.item, { received: outcome.size, total: outcome.size })
       job.item.name = songName(outcome.file)
       shown = { kind: 'done', name: job.item.name, already: outcome.already, ...(job.kind === 'video' ? { video: true as const } : {}) }
     }

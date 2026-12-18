@@ -389,3 +389,20 @@ test('a missing video format gets its own words, a missing M4A keeps the old one
   await songs.download('audio')
   assert.equal(songs.list().find((item) => item.kind === 'audio')?.message, SONG_MESSAGES.noM4a)
 })
+
+test('a finished entry shows the real size of the saved file, not the last stream the helper counted', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const done = songs.download('video')
+  await until(() => r.starts.length === 1, 'the helper starts')
+  const file = path.join(r.music, 'Music Videos', 'Clip.mp4')
+  await mkdir(path.dirname(file), { recursive: true })
+  await writeFile(file, 'x'.repeat(5000))
+  r.starts[0].print(`${PROGRESS_TAG}|finished|400|400|NA|NA|NA`)
+  r.starts[0].print(`${FILE_TAG}|${file}`)
+  r.starts[0].end(0)
+  await done
+  assert.equal(songs.list()[0].total, 5000)
+  assert.equal(songs.list()[0].received, 5000)
+})

@@ -50,3 +50,8 @@ test('the total line leaves out what is unknown and says when nothing runs', () 
   assert.equal(totalText([]), 'Nothing is downloading.')
   assert.equal(totalText([item({ status: 'failed' })]), 'Nothing is downloading.')
 })
+
+test('a finished music video names its own playlist', () => {
+  assert.equal(itemText(item({ kind: 'video', status: 'done', total: 2 * MB })), 'Done. 2.0 MB saved to the playlist Music Videos.')
+  assert.equal(itemText(item({ kind: 'video', status: 'done', already: true })), 'Done. It was in the playlist Music Videos already.')
+})

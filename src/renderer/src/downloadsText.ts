@@ -27,8 +27,10 @@ export function itemText(item: DownloadItem): string {
   if (item.status === 'waiting') return 'Waiting'
   if (item.status === 'failed') return `Failed. ${item.message ?? ''}`.trim()
   if (item.status === 'done') {
-    if (item.already) return 'Done. It was in the playlist Downloads already.'
-    return item.total === null ? 'Done. Saved to the playlist Downloads.' : `Done. ${formatBytes(item.total)} saved to the playlist Downloads.`
+    // Music videos saved from YouTube go into their own playlist. (Found video files go to the Windows Videos folder; their line still says Downloads, as before.)
+    const playlist = item.kind === 'video' ? 'Music Videos' : 'Downloads'
+    if (item.already) return `Done. It was in the playlist ${playlist} already.`
+    return item.total === null ? `Done. Saved to the playlist ${playlist}.` : `Done. ${formatBytes(item.total)} saved to the playlist ${playlist}.`
   }
   const percent = percentOfItem(item)
   const parts = [
