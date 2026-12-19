@@ -27,6 +27,8 @@ export interface MediaList {
   retitle(tabId: number, pageUrl: string, title: string): void
   rename(id: number, name: string): void
   setThumbnail(id: number, thumbnail: string): void
+  /** The picture of the newest file found in this tab that has one, or null. */
+  pictureOf(tabId: number): string | null
   get(id: number): MediaEntry | undefined
   all(): MediaEntry[]
   count(): number
@@ -103,6 +105,9 @@ export function createMediaList(onChange: () => void): MediaList {
       if (entry === undefined) return
       entry.thumbnail = thumbnail
       onChange()
+    },
+    pictureOf(tabId) {
+      return entries.findLast((entry) => entry.tabId === tabId && entry.thumbnail !== null)?.thumbnail ?? null
     },
     get: find,
     all: () => [...entries],

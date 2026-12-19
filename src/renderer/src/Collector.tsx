@@ -22,7 +22,7 @@ function Picture({ entry }: { entry: CollectorEntry }) {
 }
 
 function Row({ entry, chosen, onChoose, run }: { entry: CollectorEntry; chosen: boolean; onChoose: (on: boolean) => void; run: (action: CollectorAction) => void }) {
-  const name = entry.title ?? entry.link
+  const name = entry.file === undefined ? entry.title ?? entry.link : `${entry.title ?? entry.file.kind}.${entry.file.ext}`
   const inList = entry.list !== undefined
   return (
     <li className={`transfer collect${inList ? ' in-list' : ''}${chosen ? ' chosen' : ''}`}>
@@ -32,7 +32,9 @@ function Row({ entry, chosen, onChoose, run }: { entry: CollectorEntry; chosen: 
         <span className="transfer-name" title={`${name}\n${entry.link}`}>{name}</span>
         <span className={`transfer-info${entry.state === 'problem' ? ' warn' : ''}`}>{entryInfo(entry)}</span>
       </div>
-      <FormatSelect value={entry.format} label={`Save ${name} as`} onPick={(format) => run({ type: 'format', links: [entry.link], format })} />
+      {entry.file === undefined
+        ? <FormatSelect value={entry.format} label={`Save ${name} as`} onPick={(format) => run({ type: 'format', links: [entry.link], format })} />
+        : <span className="collect-fixed" title="A found file is saved as it is.">{entry.file.ext.toUpperCase()}</span>}
       <button type="button" className="icon-btn collect-remove" aria-label={`Remove ${name}`} title="Remove" onClick={() => run({ type: 'remove', links: [entry.link] })}>
         <X className="i" aria-hidden />
       </button>
@@ -152,7 +154,7 @@ export function CollectorPage() {
         </div>
       )}
       {entries.length === 0
-        ? <p className="muted transfer-empty">No links yet. Copy YouTube video or playlist links and press “Paste links”, or switch on Auto collect (the list button in the Browser’s address bar): every video or playlist you open there lands here. A playlist’s songs are saved into a folder of its name, which is then a playlist here.</p>
+        ? <p className="muted transfer-empty">No links yet. Copy YouTube video or playlist links and press “Paste links”, or switch on Auto collect (the list button in the Browser’s address bar): every video or playlist you open there lands here. Video and audio files found on other sites come here from the download menu (“Add to collector”). A playlist’s songs are saved into a folder of its name, which is then a playlist here.</p>
         : (
           <ul className="transfer-list">
             {collectorBlocks(entries).map((block) => (block.type === 'single'

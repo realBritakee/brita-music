@@ -9,6 +9,8 @@ import { FILE_MESSAGES, startFileDownload, type Fetcher, type FileOutcome } from
 import { createSongDownload, type SongDownloadDeps } from '../src/main/songDownload.ts'
 import { sanitizeMediaAction } from '../src/main/mediaActions.ts'
 import { createMediaList } from '../src/main/mediaList.ts'
+import { createPageCard, type ShownPage } from '../src/main/mediaPage.ts'
+import type { MediaPageCard } from '../src/shared/types.ts'
 import { mediaFrom, mediaKey, MIN_MEDIA_BYTES, safeFileName, type FoundMedia } from '../src/main/mediaModel.ts'
 
 const BIG = String(MIN_MEDIA_BYTES * 4)
@@ -60,6 +62,10 @@ test('the list keeps files by tab, once each, until it is cleared', () => {
   list.add(found('https://a.example/x', 800000), { tabId: 1, url: 'https://a.example/3', title: 'Episode 1' })
   assert.deepEqual(list.groups().map((group) => [group.title, group.items.map((item) => item.name)]), [['Episode 1', ['Episode 1', 'Episode 1 (2)']], ['Episode 2', ['Episode 2']]])
   assert.equal(changes, 3)
+  assert.equal(list.pictureOf(1), null)
+  list.setThumbnail(one!, 'data:image/jpeg;base64,AA')
+  assert.equal(list.pictureOf(1), 'data:image/jpeg;base64,AA', 'a tab shows the picture of its found file')
+  assert.equal(list.pictureOf(2), null)
   list.clear()
   assert.deepEqual(list.groups(), [])
 })
@@ -77,10 +83,43 @@ test('a late page title names the file, unless the person renamed it', () => {
   assert.equal(mediaKey({ url: 'https://a.example/a?x=1', size: null }), 'https://a.example/a?x=1')
 })
 
+test('the menu head names the shown page and shows its picture, a YouTube video its own picture fetched once', async () => {
+  let page: ShownPage | null = null
+  let tabPicture: string | null = null
+  const fetched: string[] = []
+  const reports: MediaPageCard[] = []
+  const card = createPageCard({
+    shown: () => page,
+    tabPicture: () => tabPicture,
+    fetchPicture: async (address) => {
+      fetched.push(address)
+      return 'data:image/jpeg;base64,YT'
+    },
+    report: (next) => reports.push(next),
+  })
+  assert.deepEqual(card.card(), { title: 'Browser', picture: null })
+  page = { tabId: 1, url: 'https://site.example/ep1', title: 'Episode 1' }
+  assert.deepEqual(card.card(), { title: 'Episode 1', picture: null })
+  tabPicture = 'data:image/jpeg;base64,EP'
+  card.refresh()
+  card.refresh()
+  assert.deepEqual(reports, [{ title: 'Episode 1', picture: 'data:image/jpeg;base64,EP' }], 'the menu hears only of a change')
+  tabPicture = null
+  page = { tabId: 2, url: 'https://www.youtube.com/watch?v=bbbbbbbbbb1', title: '(3) My song - YouTube' }
+  card.refresh()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  card.card()
+  assert.deepEqual(fetched, ['https://i.ytimg.com/vi/bbbbbbbbbb1/mqdefault.jpg'])
+  assert.deepEqual(reports.at(-1), { title: 'My song', picture: 'data:image/jpeg;base64,YT' })
+})
+
 test('only well-formed menu requests are accepted', () => {
-  assert.deepEqual(sanitizeMediaAction({ type: 'download', id: 2, url: 'file:///x' }), { type: 'download', id: 2 })
+  assert.deepEqual(sanitizeMediaAction({ type: 'collect', id: 2, url: 'file:///x' }), { type: 'collect', id: 2 })
   assert.deepEqual(sanitizeMediaAction({ type: 'rename', id: 2, name: 'x' }), { type: 'rename', id: 2, name: 'x' })
-  assert.deepEqual(sanitizeMediaAction({ type: 'download-all' }), { type: 'download-all' })
+  assert.deepEqual(sanitizeMediaAction({ type: 'collect-all' }), { type: 'collect-all' })
+  assert.deepEqual(sanitizeMediaAction({ type: 'collect-page', url: 'https://evil.example' }), { type: 'collect-page' })
+  assert.equal(sanitizeMediaAction({ type: 'download', id: 2 }), null, 'found files are no longer saved from the menu itself')
+  assert.equal(sanitizeMediaAction({ type: 'download-all' }), null)
   assert.equal(sanitizeMediaAction({ type: 'rename', id: 2 }), null)
   assert.equal(sanitizeMediaAction({ type: 'copy', id: '2' }), null)
   assert.equal(sanitizeMediaAction({ type: 'open', id: 2 }), null)

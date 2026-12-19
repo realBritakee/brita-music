@@ -13,7 +13,8 @@ import { HOME_URL, sanitizeBounds, sanitizeTabAction } from './browserModel.ts'
 import { BROWSER_PARTITION, createBrowserPane, type BrowserPane } from './browserPane.ts'
 import { openSavedPages } from './savedPages.ts'
 import { startFileDownload } from './fileDownload.ts'
-import { createMediaList } from './mediaList.ts'
+import { createMediaList, type MediaEntry } from './mediaList.ts'
+import { createPageCard, type ShownPage } from './mediaPage.ts'
 import { createMediaMenu, type MediaMenu } from './mediaMenu.ts'
 import { sanitizeMediaAction } from './mediaActions.ts'
 import { isAllowedAddress } from '../shared/address.ts'
@@ -38,7 +39,7 @@ import { COLLECTOR_MESSAGES, linksIn, sanitizeCollectorAction } from './collecto
 import { createAutoCollect } from './autoCollect.ts'
 import { createSources } from './sources.ts'
 import { replaceFile } from './replaceFile.ts'
-import { SONG_MESSAGES } from './songDownloadModel.ts'
+import { nameFromPageTitle, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
 import { createPlaylist } from './playlist.ts'
 import { buildLibrary, scanFolder, withoutVideoFolders } from './scan.ts'
 import { findSong, isSongPath } from './songActions.ts'
@@ -87,6 +88,24 @@ const autoCollect = createAutoCollect((link) => {
 /** The address the Browser shows (the app check may name it in a development run). */
 function shownAddress(): string {
   return (app.isPackaged ? undefined : process.env['BRITA_TEST_VIDEO_URL']) || browser?.state().url || ''
+}
+
+/** The page the Browser shows: its tab, address and title; null before it shows one. */
+function shownPage(): ShownPage | null {
+  const url = shownAddress()
+  const state = browser?.state()
+  if (url === '' || state === undefined) return null
+  const title = state.tabs.find((tab) => tab.id === state.activeTab)?.title ?? ''
+  return { tabId: state.activeTab, url, title }
+}
+
+/** Fetches a web picture (JPEG, PNG or WebP) as a data address, or null. The app check never goes to the web for pictures. */
+async function fetchPicture(address: string): Promise<string | null> {
+  if (!app.isPackaged && process.env['BRITA_TEST_DOWNLOADER_SCRIPT'] !== undefined) return null
+  const response = await net.fetch(address)
+  const type = response.headers.get('content-type') ?? ''
+  if (!response.ok || !/^image\/(?:jpeg|png|webp)$/.test(type)) return null
+  return `data:${type};base64,${Buffer.from(await response.arrayBuffer()).toString('base64')}`
 }
 
 /** Stops a downloader and what it started (its program starts a second process), so no download outlives the app or a cancel. */
@@ -550,29 +569,46 @@ app.whenReady().then(async () => {
     mainWindow.webContents.send(channel, value)
     mediaMenu?.contents()?.send(channel, value)
   }
-  const media = createMediaList(() => toUi('media:list', media.groups()))
+  const media = createMediaList(() => {
+    toUi('media:list', media.groups())
+    pageCard.refresh()
+  })
+  const pageCard = createPageCard({
+    shown: shownPage,
+    tabPicture: (tabId) => media.pictureOf(tabId),
+    fetchPicture,
+    report: (card) => mediaMenu?.contents()?.send('media:page', card),
+  })
   const videosFolder = () => path.join(app.getPath('videos'), 'Brita Music')
-  const saveMedia = (id: number): void => {
-    const entry = media.get(id)
-    if (entry === undefined) return
-    void songs?.addFile({
+  /** Found files wait in the link collector until they are started from there. */
+  const collectMedia = (entries: MediaEntry[]): void => {
+    const message = collector?.addFiles(entries.map((entry) => ({
       url: entry.url,
-      referer: `${new URL(isAllowedAddress(entry.pageUrl) ? entry.pageUrl : entry.url).origin}/`,
       name: entry.name,
-      ext: entry.ext,
-      // Videos go to the Windows Videos folder, sound into the playlist Downloads.
-      folder: entry.kind === 'video' ? videosFolder() : null,
-    })
+      picture: entry.thumbnail,
+      file: { referer: `${new URL(isAllowedAddress(entry.pageUrl) ? entry.pageUrl : entry.url).origin}/`, ext: entry.ext, kind: entry.kind, size: entry.size },
+    })))
+    if (message) console.warn(message)
+  }
+  /** The YouTube video the Browser shows goes into the link collector, named by its page until its title is read. */
+  const collectShownVideo = (): void => {
+    const page = shownPage()
+    const link = videoLink(page?.url)
+    if (page !== null && link !== null) collector?.add([link], nameFromPageTitle(page.title))
   }
   ipcMain.handle('media:list', (event) => (fromUi(event.sender) ? media.groups() : []))
+  ipcMain.handle('media:page', (event) => (fromUi(event.sender) ? pageCard.card() : { title: '', picture: null }))
   ipcMain.on('media:action', (event, value: unknown) => {
     const action = sanitizeMediaAction(value)
     if (!fromUi(event.sender) || action === null) return
     if (!('id' in action)) {
       if (action.type === 'clear') media.clear()
-      else for (const entry of media.all()) saveMedia(entry.id)
-    } else if (action.type === 'download') saveMedia(action.id)
-    else if (action.type === 'rename') media.rename(action.id, action.name)
+      else if (action.type === 'collect-page') collectShownVideo()
+      else collectMedia(media.all())
+    } else if (action.type === 'collect') {
+      const entry = media.get(action.id)
+      if (entry !== undefined) collectMedia([entry])
+    } else if (action.type === 'rename') media.rename(action.id, action.name)
     else {
       const address = media.get(action.id)?.url
       if (address !== undefined) clipboard.writeText(address).catch((error: unknown) => console.error('Could not copy the address', error))
@@ -747,19 +783,20 @@ app.whenReady().then(async () => {
         resolve({ code, stdout, stderr })
       })
     }),
-    // The app check never goes to YouTube for pictures.
-    picture: async (address) => {
-      if (testScript !== undefined) return null
-      const response = await net.fetch(address)
-      const type = response.headers.get('content-type') ?? ''
-      if (!response.ok || !/^image\/(?:jpeg|png|webp)$/.test(type)) return null
-      return `data:${type};base64,${Buffer.from(await response.arrayBuffer()).toString('base64')}`
-    },
+    picture: fetchPicture,
     report: (entries) => toUi('collector:list', entries),
     // null from the queue means "started", so it must not fall through to a message.
     start: (link, format, title, list) => (songs === null ? SONG_MESSAGES.noStart : songs.downloadLink(link, format, title, list)),
+    startFile: (entry) => {
+      if (songs === null || entry.file === undefined) return SONG_MESSAGES.noStart
+      // Videos go to the Windows Videos folder, sound into the playlist Downloads (as found files always did).
+      const folder = entry.file.kind === 'video' ? videosFolder() : null
+      void songs.addFile({ url: entry.link, referer: entry.file.referer, name: entry.title ?? entry.file.kind, ext: entry.file.ext, folder })
+      return null
+    },
   })
-  ipcMain.handle('collector:list', (event) => (fromMainWindow(event.sender) ? collector?.list() ?? [] : []))
+  // The download menu reads it too, to mark files that wait there already.
+  ipcMain.handle('collector:list', (event) => (fromUi(event.sender) ? collector?.list() ?? [] : []))
   ipcMain.handle('collector:action', async (event, value: unknown) => {
     const action = sanitizeCollectorAction(value)
     if (!fromMainWindow(event.sender) || action === null || collector === null) return null
@@ -812,6 +849,7 @@ app.whenReady().then(async () => {
     onState: (state) => {
       songs?.pageChanged()
       autoCollect.pageShown(shownAddress())
+      pageCard.refresh()
       if (!window.isDestroyed()) window.webContents.send('browser:state', state)
     },
     onPageClick: () => mediaMenu?.close(),

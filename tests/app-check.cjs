@@ -1324,6 +1324,13 @@ async function checkCollector(mainPage) {
     await page(`${autoButton}.click()`)
     await waitFor(page, `${autoButton}.getAttribute('aria-pressed') === 'false'`, 3000)
     report((await count()) === 5, 'nothing extra was collected while switching')
+    // Step 6b: the download menu's "Collect" puts the shown video into the collector, without Auto collect.
+    await showPage(ytLink(ids[4]))
+    await page(`document.querySelector('.dl-song-collect').click()`)
+    report(await waitFor(page, `${collectList()}.then((list) => list.length === 6 && list[5].link === ${JSON.stringify(ytLink(ids[4]))})`, 5000), 'the download menu\'s Collect button puts the shown video into the collector')
+    report(await waitFor(page, `document.querySelector('.dl-song-collect').disabled && document.querySelector('.dl-song-collect').textContent === 'Collected'`, 3000), 'and then says it is collected')
+    await page(`window.brita.collect({ type: 'remove', links: [${JSON.stringify(ytLink(ids[4]))}] })`)
+    report((await count()) === 5, 'removed again for the next checks')
 
     // Remove, then start one: it leaves the collector and is saved through the queue.
     await page(`${collectorLink}.click()`)
@@ -1488,7 +1495,7 @@ async function checkMediaMenu(page, window) {
     const second = await openTab('/ep2')
     report(await waitFor(page, `${mediaCount} === '2'`, 8000), 'the videos of two tabs are found, the tiny ad file is not counted', await page(mediaCount))
 
-    const menu = await openMediaMenu(page)
+    let menu = await openMediaMenu(page)
     const area = menuView().getBounds()
     const [width] = window.getContentSize()
     report(area.x > width / 3 && area.x + area.width <= width && window.contentView.children.at(-1) === menuView(), 'the menu floats at the right, above the web page', JSON.stringify(area))
@@ -1500,6 +1507,13 @@ async function checkMediaMenu(page, window) {
     report((await inMenu(names)) === 'Episode 1.mp4|Episode 2.mp4', 'each is named after its page', await inMenu(names))
     report((await inMenu(infos)) === 'MP4 · 900 KB|MP4 · 899 KB', 'with type and size', await inMenu(infos))
     report(await until(() => inMenu(`document.querySelectorAll('.media-thumb img').length === 2`), 5000), 'and the picture of the page')
+    const pageTitle = `document.querySelector('.media-page-title')?.textContent ?? ''`
+    report(await until(async () => (await inMenu(pageTitle)) === 'Episode 2', 3000), 'the menu\'s head names the page the Browser shows', await inMenu(pageTitle))
+    report(await until(() => inMenu(`document.querySelector('.media-page-pic img') !== null`), 3000), 'with its picture')
+    // A look check: BRITA_SHOT_DIR=<folder> keeps a picture of the menu there.
+    // It waits for the buttons' colour fades (0.15 s) to end.
+    if (process.env.BRITA_SHOT_DIR) await sleep(500)
+    if (process.env.BRITA_SHOT_DIR) fs.writeFileSync(path.join(process.env.BRITA_SHOT_DIR, 'download-menu.png'), (await menu.capturePage()).toPNG())
 
     await second.loadURL(`${site.root}/other`)
     await sleep(500)
@@ -1514,17 +1528,41 @@ async function checkMediaMenu(page, window) {
 
     await inMenu(`document.querySelector('.media-copy').click()`)
     report(await until(async () => (await clipboard.readText()) === `${site.root}/ep1.mp4`, 3000), '"Copy URL" copies the address of the file')
-    report(filesNow().length === 0, 'nothing is saved before a click on Download')
+    report(filesNow().length === 0, 'nothing is saved before it is started')
+
+    // Step 6b: found files go into the link collector and are saved from there.
+    const collectedFiles = () => page(`${collectList()}.then((list) => list.filter((entry) => entry.file !== undefined))`)
+    await inMenu(`document.querySelector('.media-collect').click()`)
+    report(await until(async () => (await collectedFiles()).length === 1, 3000), '"Add to collector" puts one found file into the link collector')
+    report(await until(() => inMenu(`document.querySelector('.media-collect').disabled && document.querySelector('.media-collect').textContent === 'Collected'`), 3000), 'and its row then says "Collected"')
+    report((await inMenu(infos)).split('|')[0].endsWith('In the link collector'), 'and "In the link collector"', await inMenu(infos))
+    await inMenu(`document.querySelector('.media-all').click()`)
+    report(await until(async () => (await collectedFiles()).length === 2, 3000), '"Add all to collector" adds the other one, the first not twice')
+    report(await until(() => inMenu(`document.querySelector('.media-all').disabled`), 3000), 'then "Add all" has nothing left to add')
+    const waiting = await collectedFiles()
+    const shape = waiting.map((entry) => `${entry.title}.${entry.file.ext} ${entry.file.size !== null} ${entry.picture !== null}`).join('|')
+    report(shape === 'My film.mp4 true true|Episode 2.mp4 true true', 'they wait with their names, sizes and pictures', shape)
+    report(filesNow().length === 0, 'collecting saved no file')
 
     site.referers.length = 0
-    await inMenu(`document.querySelector('.media-all').click()`)
-    report(await until(() => filesNow().join('|') === 'Episode 2.mp4|My film.mp4', 10000), '"Download all" saves both into Videos\\Brita Music with their names', filesNow().join(', '))
+    await page(`${collectorLink}.click()`)
+    report(await waitFor(page, `document.querySelectorAll('.collect-fixed').length === 2`, 5000), 'the collector shows the found files with their type, without a format list')
+    const fileInfos = `[...document.querySelectorAll('.collect')].filter((row) => row.querySelector('.collect-fixed') !== null).map((row) => row.querySelector('.transfer-info').textContent)`
+    report((await page(fileInfos))[0] === 'MP4 · 900 KB · 127.0.0.1 · found in the Browser', 'with type, size and site', (await page(fileInfos)).join(' | '))
+    await page(`document.querySelectorAll('.collect').forEach((row) => { if (row.querySelector('.collect-fixed') !== null) row.querySelector('.collect-check').click() })`)
+    await page(`document.querySelector('.collect-start-chosen').click()`)
+    report(await until(() => filesNow().join('|') === 'Episode 2.mp4|My film.mp4', 10000), 'started there, both are saved into Videos\\Brita Music with their names', filesNow().join(', '))
+    report(await waitFor(page, `document.querySelectorAll('.collect-fixed').length === 0`, 3000), 'and leave the collector')
     report(fs.statSync(path.join(videosFolder, 'My film.mp4')).size === site.size, 'the file is whole')
     report(site.referers.length === 2 && site.referers.every((referer) => referer === `${site.root}/`), 'the site is told which page asked', site.referers.join(' '))
-    report(await until(async () => (await inMenu(infos)).split('|').every((text) => text.endsWith('Saved')), 5000), 'the menu says they are saved', await inMenu(infos))
     report((await page(`window.brita.downloadsList().then((items) => items.map((item) => item.name + ' ' + item.status).sort().join(', '))`)) === 'Episode 2.mp4 done, My film.mp4 done', 'both are on the Downloads page')
+    await page(`${browserLink}.click()`)
+    menu = await openMediaMenu(page)
+    report(await until(async () => (await inMenu(infos)).split('|').every((text) => text.endsWith('Saved')), 5000), 'the menu says they are saved', await inMenu(infos))
 
-    await inMenu(`document.querySelector('.media-save').click()`)
+    await inMenu(`document.querySelector('.media-collect').click()`)
+    await until(async () => (await collectedFiles()).length === 1, 3000)
+    await page(`window.brita.collect({ type: 'start', links: [${JSON.stringify(`${site.root}/ep1.mp4`)}] })`)
     report(await until(async () => (await inMenu(infos)).startsWith('MP4 · 900 KB · Already saved'), 5000), 'saving one again says it is already there', await inMenu(infos))
     report(filesNow().length === 2, 'and writes nothing more')
 

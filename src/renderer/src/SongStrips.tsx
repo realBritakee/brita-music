@@ -1,6 +1,6 @@
 // The rows of the download menu for the song of a YouTube video, and for the helper program that saves it.
-import { Download } from 'lucide-react'
-import { useState } from 'react'
+import { Check, Download, ListPlus } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import type { DownloaderState, DownloadFormat, FfmpegState, SongDownloadState } from '../../shared/types'
 import { DEFAULT_FORMAT, isFormat, needsFfmpeg } from '../../shared/formats'
 import { helperInstalled, helperStripShown } from './downloaderText'
@@ -23,10 +23,16 @@ const followSong = (listener: (state: SongDownloadState) => void) => window.brit
 export const useHelper = () => useMainState(HELPER_NOT_READ, readHelper, followHelper, 'the downloader state')
 export const useSong = () => useMainState(SONG_NOT_READ, readSong, followSong, 'the song download state')
 
-/** Saves the video on the shown page as a song or a video, in the format picked beside the button. */
-export function SongStrip({ helper, ffmpeg }: { helper: DownloaderState; ffmpeg: FfmpegState }) {
+/**
+ * Saves the video on the shown page as a song or a video, in the format picked beside the button, or puts it into
+ * the link collector.
+ */
+export function SongStrip({ helper, ffmpeg, onCollect }: { helper: DownloaderState; ffmpeg: FfmpegState; onCollect(): void }) {
   const song = useSong()
   const [format, pickFormat] = useLastFormat()
+  const [collected, setCollected] = useState(false)
+  // A new page or a new result of the download means a new video may be shown.
+  useEffect(() => setCollected(false), [song])
   if (!helperInstalled(helper)) return null
 
   const working = song.kind === 'working'
@@ -61,6 +67,16 @@ export function SongStrip({ helper, ffmpeg }: { helper: DownloaderState; ffmpeg:
           Download
         </button>
         <FormatSelect value={format} label="Save as" className="dl-song-format" onPick={pickFormat} />
+        <button
+          type="button"
+          className="btn btn-secondary dl-song-collect"
+          disabled={!onVideo || collected}
+          title="Put this video into the link collector; it is saved from there."
+          onClick={() => { onCollect(); setCollected(true) }}
+        >
+          {collected ? <Check className="i" aria-hidden /> : <ListPlus className="i" aria-hidden />}
+          {collected ? 'Collected' : 'Collect'}
+        </button>
       </div>
     </div>
   )

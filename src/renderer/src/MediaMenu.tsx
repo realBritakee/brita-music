@@ -1,17 +1,23 @@
 // The floating download menu of the Browser page. It is its own small page and never loads the music code.
-import { Copy, Download, FileAudio, FileVideo, Pencil, Trash2, X } from 'lucide-react'
+import { Check, Copy, FileAudio, FileVideo, Globe, ListPlus, Pencil, SearchX, Trash2, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import type { DownloadItem, MediaGroup, MediaItem } from '../../shared/types'
+import type { CollectorEntry, DownloadItem, MediaGroup, MediaItem, MediaPageCard } from '../../shared/types'
 import { formatBytes } from './downloadsText'
 import { FfmpegStrip, HelperStrip, SongStrip, useFfmpeg, useHelper } from './SongStrips'
 import { useMainState } from './useMainState'
 
 const NO_GROUPS: MediaGroup[] = []
 const NO_DOWNLOADS: DownloadItem[] = []
+const NO_ENTRIES: CollectorEntry[] = []
+const NO_PAGE: MediaPageCard = { title: '', picture: null }
 const readMedia = () => window.brita.mediaList()
 const followMedia = (listener: (groups: MediaGroup[]) => void) => window.brita.onMedia(listener)
 const readDownloads = () => window.brita.downloadsList()
 const followDownloads = (listener: (items: DownloadItem[]) => void) => window.brita.onDownloads(listener)
+const readCollector = () => window.brita.collectorList()
+const followCollector = (listener: (entries: CollectorEntry[]) => void) => window.brita.onCollector(listener)
+const readPage = () => window.brita.mediaPage()
+const followPage = (listener: (card: MediaPageCard) => void) => window.brita.onMediaPage(listener)
 
 /** What the Downloads list says about this file, or '' while it is not in it. */
 function progressText(item: MediaItem, downloads: DownloadItem[]): string {
@@ -38,9 +44,10 @@ function NameField({ item, onDone }: { item: MediaItem; onDone(): void }) {
   )
 }
 
-function Entry({ item, downloads }: { item: MediaItem; downloads: DownloadItem[] }) {
+/** One found file: picture, name, type and size, and "Add to collector" (or a mark that it waits there). */
+function Entry({ item, downloads, collected }: { item: MediaItem; downloads: DownloadItem[]; collected: boolean }) {
   const [renaming, setRenaming] = useState(false)
-  const status = progressText(item, downloads)
+  const status = progressText(item, downloads) || (collected ? 'In the link collector' : '')
   const Icon = item.kind === 'video' ? FileVideo : FileAudio
   return (
     <li className="media-item">
@@ -59,8 +66,15 @@ function Entry({ item, downloads }: { item: MediaItem; downloads: DownloadItem[]
           <button type="button" className="media-icon media-copy" aria-label={`Copy the address of ${item.name}`} title="Copy URL" onClick={() => window.brita.mediaAction({ type: 'copy', id: item.id })}>
             <Copy className="i" aria-hidden />
           </button>
-          <button type="button" className="btn btn-primary btn-small media-save" onClick={() => window.brita.mediaAction({ type: 'download', id: item.id })}>
-            Download
+          <button
+            type="button"
+            className={`btn btn-small media-collect ${collected ? 'btn-secondary' : 'btn-primary'}`}
+            disabled={collected}
+            title={collected ? 'It waits in the link collector; start it there.' : 'Put it into the link collector; it is saved from there.'}
+            onClick={() => window.brita.mediaAction({ type: 'collect', id: item.id })}
+          >
+            {collected ? <Check className="i" aria-hidden /> : <ListPlus className="i" aria-hidden />}
+            {collected ? 'Collected' : 'Add to collector'}
           </button>
         </div>
       </div>
@@ -68,30 +82,55 @@ function Entry({ item, downloads }: { item: MediaItem; downloads: DownloadItem[]
   )
 }
 
+/** The page the Browser shows: its picture and title. */
+function PageHead({ card }: { card: MediaPageCard }) {
+  return (
+    <header className="media-head">
+      <span className="media-page-pic">{card.picture === null ? <Globe className="i" aria-hidden /> : <img src={card.picture} alt="" />}</span>
+      <div className="media-page-text">
+        <h1>Download</h1>
+        <span className="media-page-title" title={card.title}>{card.title || 'Browser'}</span>
+      </div>
+      <button type="button" className="media-icon media-close" aria-label="Close" title="Close (Esc)" onClick={() => window.brita.closeMediaMenu()}>
+        <X className="i" aria-hidden />
+      </button>
+    </header>
+  )
+}
+
+function EmptyState() {
+  return (
+    <div className="media-empty">
+      <SearchX className="i" aria-hidden />
+      <p>No video or audio file found yet. Start the video on the page; what it loads shows up here.</p>
+    </div>
+  )
+}
+
 export function MediaMenu() {
   const groups = useMainState(NO_GROUPS, readMedia, followMedia, 'the found media')
   const downloads = useMainState(NO_DOWNLOADS, readDownloads, followDownloads, 'the downloads')
+  const collected = useMainState(NO_ENTRIES, readCollector, followCollector, 'the link collector')
+  const card = useMainState(NO_PAGE, readPage, followPage, 'the shown page')
   const helper = useHelper()
   const ffmpeg = useFfmpeg()
-  const empty = groups.length === 0
+  const waiting = new Set(collected.map((entry) => entry.link))
+  const items = groups.flatMap((group) => group.items)
+  const empty = items.length === 0
+  const allCollected = !empty && items.every((item) => waiting.has(item.url))
 
   return (
     <main className="media">
-      <header className="media-head">
-        <h1>Download</h1>
-        <button type="button" className="media-icon media-close" aria-label="Close" title="Close (Esc)" onClick={() => window.brita.closeMediaMenu()}>
-          <X className="i" aria-hidden />
-        </button>
-      </header>
+      <PageHead card={card} />
       <div className="media-body">
         <HelperStrip helper={helper} />
         <FfmpegStrip helper={helper} ffmpeg={ffmpeg} />
-        <SongStrip helper={helper} ffmpeg={ffmpeg} />
-        {empty && <p className="media-empty">No video or audio file found yet. Start the video on the page. Streams sent in pieces are not found yet.</p>}
+        <SongStrip helper={helper} ffmpeg={ffmpeg} onCollect={() => window.brita.mediaAction({ type: 'collect-page' })} />
+        {empty && <EmptyState />}
         {groups.map((group) => (
           <section key={group.tabId} className="media-group" aria-label={group.title}>
             <h2 title={group.title}>{group.title}</h2>
-            <ul>{group.items.map((item) => <Entry key={item.id} item={item} downloads={downloads} />)}</ul>
+            <ul>{group.items.map((item) => <Entry key={item.id} item={item} downloads={downloads} collected={waiting.has(item.url)} />)}</ul>
           </section>
         ))}
       </div>
@@ -100,9 +139,9 @@ export function MediaMenu() {
           <Trash2 className="i" aria-hidden />
           Clear list
         </button>
-        <button type="button" className="btn btn-primary btn-small media-all" disabled={empty} onClick={() => window.brita.mediaAction({ type: 'download-all' })}>
-          <Download className="i" aria-hidden />
-          Download all
+        <button type="button" className="btn btn-primary btn-small media-all" disabled={empty || allCollected} onClick={() => window.brita.mediaAction({ type: 'collect-all' })}>
+          <ListPlus className="i" aria-hidden />
+          Add all to collector
         </button>
       </footer>
     </main>

@@ -61,6 +61,7 @@ interface Rig {
   reports: CollectorEntry[][]
   runs: string[]
   started: Array<{ link: string; format: DownloadFormat; title: string | null; list?: PlaylistPlace }>
+  files: CollectorEntry[]
   over: { helper: string | null; refuse: string | null; answer: (link: string) => { code: number; stdout: string; stderr: string } }
 }
 
@@ -70,6 +71,7 @@ function rig(stored: CollectorEntry[] = []): Rig {
     reports: [],
     runs: [],
     started: [],
+    files: [],
     over: { helper: 'C:\\data\\yt-dlp.exe', refuse: null, answer: (target) => ({ code: 0, stdout: `[info]\n${INFO_TAG}|61|Title ${target.slice(-1)}\n`, stderr: '' }) },
     deps: {
       load: async () => stored,
@@ -85,6 +87,11 @@ function rig(stored: CollectorEntry[] = []): Rig {
       start: (target, format, title, list) => {
         if (r.over.refuse !== null) return r.over.refuse
         r.started.push({ link: target, format, title, ...(list === null ? {} : { list }) })
+        return null
+      },
+      startFile: (entry) => {
+        if (r.over.refuse !== null) return r.over.refuse
+        r.files.push(entry)
         return null
       },
     },
@@ -318,8 +325,52 @@ test('the page words: length and kind per row, totals at the top', () => {
   assert.equal(collectorTotal([entry, { ...entry, format: 'ogg', state: 'reading' }]), '2 links · 1 as songs · 1 as videos · 1 being read')
 })
 
+const FILE = 'https://cdn.example/v/ep1.mp4?token=abc'
+const foundFile = (url = FILE) => ({ url, name: 'Episode: 1', picture: PICTURE, file: { referer: 'https://site.example/', ext: 'mp4', kind: 'video' as const, size: 921600 } })
+
+test('found files wait in the collector ready, keep their type, are never read by the downloader, and start as files', async () => {
+  const r = rig()
+  const collector = createCollector(r.deps)
+  await collector.ready
+  assert.equal(collector.addFiles([foundFile(), foundFile()]), null)
+  collector.add([link(1)])
+  await until(() => collector.list()[1].state === 'ready', 'the video is read')
+  const [file] = collector.list()
+  assert.deepEqual(file, { link: FILE, title: 'Episode 1', duration: null, picture: PICTURE, format: 'mp4', state: 'ready', message: null, file: { referer: 'https://site.example/', ext: 'mp4', kind: 'video', size: 921600 } })
+  assert.deepEqual(r.runs, [link(1)], 'only the YouTube link is read')
+  collector.setFormat([FILE, link(1)], 'mp3')
+  assert.deepEqual(collector.list().map((entry) => entry.format), ['mp4', 'mp3'], 'a found file is saved as it is')
+  assert.equal(collector.start([FILE, link(1)]), null)
+  assert.deepEqual(r.files.map((entry) => entry.link), [FILE])
+  assert.deepEqual(r.started.map((entry) => entry.link), [link(1)])
+  assert.deepEqual(collector.list(), [])
+  await until(() => r.saved.at(-1)?.length === 0, 'the empty list is saved')
+})
+
+test('a found file that cannot start stays with the reason; stored found files are checked', async () => {
+  const r = rig()
+  const collector = createCollector(r.deps)
+  await collector.ready
+  collector.addFiles([foundFile()])
+  r.over.refuse = 'No music folder.'
+  assert.equal(collector.start([FILE]), 'No music folder.')
+  assert.equal(collector.list().length, 1)
+  const stored = collector.list()[0]
+  assert.deepEqual(sanitizeCollector({ entries: [stored] }), [stored], 'a found file survives a restart')
+  const bad = [
+    { ...stored, link: 'file:///C:/x.mp4' },
+    { ...stored, file: { ...stored.file, ext: 'exe' } },
+    { ...stored, file: { ...stored.file, referer: 'javascript:1' } },
+    { ...stored, file: { ...stored.file, kind: 'other' } },
+    { ...stored, file: 'x' },
+  ]
+  assert.deepEqual(sanitizeCollector({ entries: bad }), [])
+  assert.deepEqual(sanitizeLinks([FILE, 'file:///C:/x.mp4', `${link(2)}&t=1`]), [FILE], 'an action may name a found file, never a file of the PC or an unclean YouTube link')
+  assert.equal(entryInfo(stored), 'MP4 · 900 KB · site.example · found in the Browser')
+})
+
 test('a format action from the page is checked: only the seven formats, only clean links', () => {
-  assert.deepEqual(sanitizeCollectorAction({ type: 'format', links: [link(1), 'https://evil.example/x'], format: 'mp3' }), { type: 'format', links: [link(1)], format: 'mp3' })
+  assert.deepEqual(sanitizeCollectorAction({ type: 'format', links: [link(1), 'file:///C:/x', `${link(2)}&t=1`], format: 'mp3' }), { type: 'format', links: [link(1)], format: 'mp3' })
   assert.equal(sanitizeCollectorAction({ type: 'format', links: [link(1)], format: 'exe' }), null)
   assert.equal(sanitizeCollectorAction({ type: 'kind', links: [link(1)], kind: 'video' }), null, 'the old song or video action is gone')
 })

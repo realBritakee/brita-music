@@ -1,6 +1,6 @@
 // The link collector: links wait here with title, length and picture until the person starts them into the queue.
 import type { CollectorEntry, DownloadFormat, PlaylistPlace } from '../shared/types.ts'
-import { COLLECTOR_MESSAGES, infoArgs, infoProblem, isPlaylist, listArgs, MAX_ENTRIES, newEntry, parseInfoLine, parseListOutput, pictureAddress, placeIn, type PlaylistInfo } from './collectorModel.ts'
+import { COLLECTOR_MESSAGES, fileEntry, infoArgs, infoProblem, isPlaylist, listArgs, MAX_ENTRIES, newEntry, parseInfoLine, parseListOutput, pictureAddress, placeIn, type PlaylistInfo } from './collectorModel.ts'
 import { SONG_MESSAGES } from './songDownloadModel.ts'
 
 /** How many links are read at the same time. */
@@ -18,6 +18,16 @@ export interface CollectorDeps {
   report(entries: CollectorEntry[]): void
   /** Puts a link into the download queue; a playlist song names its playlist. Plain words if it cannot start, else null. */
   start(link: string, format: DownloadFormat, title: string | null, list: PlaylistPlace | null): string | null
+  /** Puts a found file into the download queue, saved as it is. Plain words if it cannot start, else null. */
+  startFile(entry: CollectorEntry): string | null
+}
+
+/** A media file found in the Browser, as the download menu hands it over. */
+export interface FileToCollect {
+  url: string
+  name: string
+  picture: string | null
+  file: NonNullable<CollectorEntry['file']>
 }
 
 export interface Collector {
@@ -26,6 +36,8 @@ export interface Collector {
   list(): CollectorEntry[]
   /** Adds links that are not there yet. `title` names a single link until its real title is read. Plain words if not all fit, else null. */
   add(links: string[], title?: string | null): string | null
+  /** Adds found files that are not there yet; they need no reading. Plain words if not all fit, else null. */
+  addFiles(files: FileToCollect[]): string | null
   remove(links: string[]): void
   setFormat(links: string[], format: DownloadFormat): void
   /** Puts the entries into the queue, in the collector's order; started ones leave the collector. Plain words if some could not start, else null. */
@@ -206,6 +218,21 @@ export function createCollector(deps: CollectorDeps): Collector {
       }
       return full ? COLLECTOR_MESSAGES.full : null
     },
+    addFiles(files) {
+      let full = false
+      let added = 0
+      for (const found of files) {
+        if (entries.some((entry) => entry.link === found.url)) continue
+        if (entries.length >= MAX_ENTRIES) {
+          full = true
+          break
+        }
+        entries.push(fileEntry(found.url, found.name, found.picture, found.file))
+        added += 1
+      }
+      if (added > 0) changed()
+      return full ? COLLECTOR_MESSAGES.full : null
+    },
     remove(links) {
       const gone = pick(links)
       const before = entries.length
@@ -216,7 +243,8 @@ export function createCollector(deps: CollectorDeps): Collector {
       const chosen = pick(links)
       let any = false
       for (const entry of entries) {
-        if (!chosen.has(entry.link) || entry.format === format) continue
+        // A found file is saved as it is.
+        if (!chosen.has(entry.link) || entry.format === format || entry.file !== undefined) continue
         entry.format = format
         any = true
       }
@@ -233,7 +261,7 @@ export function createCollector(deps: CollectorDeps): Collector {
           if (entry.state === 'reading') refusal ??= COLLECTOR_MESSAGES.listWaits
           continue
         }
-        const message = deps.start(entry.link, entry.format, entry.title, entry.list ?? null)
+        const message = entry.file === undefined ? deps.start(entry.link, entry.format, entry.title, entry.list ?? null) : deps.startFile(entry)
         if (message === null) started.add(entry.link)
         else refusal ??= message
       }

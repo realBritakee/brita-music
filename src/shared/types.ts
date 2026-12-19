@@ -189,10 +189,20 @@ export interface MediaGroup {
   items: MediaItem[]
 }
 
+/**
+ * `collect` puts a found file into the link collector, `collect-all` every found file, `collect-page` the YouTube
+ * video the Browser shows.
+ */
 export type MediaAction =
-  | { type: 'download' | 'copy'; id: number }
+  | { type: 'collect' | 'copy'; id: number }
   | { type: 'rename'; id: number; name: string }
-  | { type: 'download-all' | 'clear' }
+  | { type: 'collect-all' | 'collect-page' | 'clear' }
+
+/** The head of the download menu: the page the Browser shows. `picture` is a small data address, or null. */
+export interface MediaPageCard {
+  title: string
+  picture: string | null
+}
 
 /** `toggle` is the star: it adds or removes the bookmark of the shown page. */
 export type BookmarkAction = { type: 'toggle' } | { type: 'remove'; url: string }
@@ -307,6 +317,21 @@ export interface CollectorEntry {
    * A playlist link that is not read yet is an entry of its own, without this, whose `link` is the playlist address.
    */
   list?: PlaylistPlace
+  /**
+   * Set for a media file found in the Browser: `link` is the file's own address, `title` its file name without
+   * extension. It is saved as it is (no format choice, no downloader); `format` only says video or sound.
+   */
+  file?: FoundFile
+}
+
+/** What the collector keeps of a media file found in the Browser. */
+export interface FoundFile {
+  /** The page's site, sent along when the file is fetched. */
+  referer: string
+  /** Without the dot. */
+  ext: string
+  kind: MediaKind
+  size: number | null
 }
 
 /** Where a collected song sits in its playlist. */
@@ -449,8 +474,11 @@ export interface BritaApi {
   /** The media files found in the Browser page, grouped by tab. Later changes arrive through onMedia. */
   mediaList(): Promise<MediaGroup[]>
   onMedia(listener: (groups: MediaGroup[]) => void): () => void
-  /** Saves, renames or copies a found file, saves all of them, or empties the list. */
+  /** Puts a found file (or all, or the shown YouTube video) into the link collector, renames or copies one, or empties the list. */
   mediaAction(action: MediaAction): void
+  /** Title and picture of the page the Browser shows, for the download menu's head. Later changes arrive through onMediaPage. */
+  mediaPage(): Promise<MediaPageCard>
+  onMediaPage(listener: (card: MediaPageCard) => void): () => void
   /** Opens the floating download menu with its right top corner at this place in the window, or closes it. */
   toggleMediaMenu(anchor: { right: number; top: number }): void
   closeMediaMenu(): void

@@ -1,14 +1,22 @@
 /* The floating download menu. It loads after app.css and only styles its own page. */
 body { background: var(--raised); }
 .media { height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; border: 1px solid var(--border-strong); background: var(--raised); }
-.media-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--border); }
-.media-head h1 { margin: 0; font-size: 14px; letter-spacing: 0.06em; text-transform: uppercase; }
+.media-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 8px 10px 12px; border-bottom: 1px solid var(--border); }
+.media-page-pic { flex: none; width: 64px; height: 36px; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; background: var(--bg); color: var(--text-3); border-radius: var(--rad-sm); }
+.media-page-pic img { width: 100%; height: 100%; object-fit: cover; }
+.media-page-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.media-head h1 { margin: 0; color: var(--text-3); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; }
+.media-page-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; font-weight: 700; }
 .media-body { flex: 1; min-height: 0; overflow-y: auto; }
 .media .dl-helper { flex-wrap: wrap; padding: 10px 12px; background: var(--raised); }
 .media .dl-helper-text { flex-basis: 100%; font-size: 13px; line-height: 1.35; }
 .dl-song-actions { display: flex; align-items: center; gap: 6px; }
 .dl-song-actions .format-select { height: 32px; }
-.media-empty { margin: 0; padding: 16px 12px; color: var(--text-2); font-size: 13px; line-height: 1.4; }
+.dl-song-actions .dl-song-collect { height: 32px; }
+.media-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 28px 24px; color: var(--text-2); text-align: center; }
+.media-empty .i { width: 32px; height: 32px; color: var(--text-3); }
+.media-empty p { margin: 0; font-size: 13px; line-height: 1.4; }
+.media-collect .i { width: 14px; height: 14px; }
 .media-group h2 { margin: 0; padding: 10px 12px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-3); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; }
 .media-group ul { margin: 0; padding: 0 12px; list-style: none; }
 .media-item { display: flex; gap: 10px; padding: 10px; margin-bottom: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--rad-sm); }
@@ -19,7 +27,7 @@ body { background: var(--raised); }
 .media-info { font-size: 12px; color: var(--text-3); }
 .media-rename input { width: 100%; box-sizing: border-box; padding: 5px 7px; background: var(--bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--rad-sm); font-size: 13px; }
 .media-actions { display: flex; align-items: center; gap: 6px; }
-.media-actions .media-save { flex: none; margin-left: auto; }
+.media-actions .media-collect { flex: none; margin-left: auto; }
 .media-icon { flex: none; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; background: none; border: 1px solid var(--border); border-radius: var(--rad-sm); color: var(--text-2); }
 .media-icon:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-hover); }
 .media-icon .i { width: 14px; height: 14px; }

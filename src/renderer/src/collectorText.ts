@@ -2,6 +2,7 @@
 import type { CollectorEntry } from '../../shared/types.ts'
 import { formatName, kindOf } from '../../shared/formats.ts'
 import { formatTime } from './time.ts'
+import { formatBytes } from './downloadsText.ts'
 
 /** A playlist link that is not listed yet (its songs replace it once it is read). */
 export function isPlaylistEntry(entry: CollectorEntry): boolean {
@@ -10,12 +11,30 @@ export function isPlaylistEntry(entry: CollectorEntry): boolean {
 
 /** The line under an entry's title: its length and what it is saved as, or why it waits. */
 export function entryInfo(entry: CollectorEntry): string {
+  if (entry.file !== undefined) return foundFileInfo(entry)
   const kind = formatName(entry.format)
   if (entry.state === 'reading' && isPlaylistEntry(entry)) return entry.message ?? `Playlist · reading its songs · ${kind}`
   if (entry.state === 'problem' && isPlaylistEntry(entry)) return `Playlist · ${entry.message ?? ''}`
   if (entry.state === 'reading') return entry.message ?? `Reading title and length · ${kind}`
   const parts = [entry.duration === null ? null : formatTime(entry.duration), kind, entry.state === 'problem' ? entry.message : null]
   return parts.filter((part) => part !== null).join(' · ')
+}
+
+/** The site a found file came from, such as `example.com`, or '' when its address cannot be read. */
+function siteOf(address: string): string {
+  try {
+    return new URL(address).hostname.replace(/^www\./, '')
+  } catch {
+    return ''
+  }
+}
+
+/** The line under a found file: its type, size and site; it is saved as it is. */
+function foundFileInfo(entry: CollectorEntry): string {
+  const file = entry.file
+  if (file === undefined) return ''
+  const parts = [file.ext.toUpperCase(), file.size === null ? '' : formatBytes(file.size), siteOf(file.referer), 'found in the Browser']
+  return parts.filter(Boolean).join(' · ')
 }
 
 /** The line at the top of the page. */

@@ -1,6 +1,8 @@
 // Rules of the link collector. Plain functions, so they can be tested without Electron or the helper.
-import type { CollectorAction, CollectorEntry, DownloadFormat, PlaylistPlace } from '../shared/types.ts'
+import type { CollectorAction, CollectorEntry, DownloadFormat, FoundFile, MediaKind, PlaylistPlace } from '../shared/types.ts'
+import { isAllowedAddress } from '../shared/address.ts'
 import { DEFAULT_FORMAT, isFormat } from '../shared/formats.ts'
+import { safeFileName } from './mediaModel.ts'
 import { lastError, playlistId, playlistLink, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
 
 /** The most entries the collector keeps; links beyond that are not added. */
@@ -185,10 +187,47 @@ function storedFormat(raw: Record<string, unknown>): DownloadFormat {
   return raw.kind === 'video' ? 'mp4' : DEFAULT_FORMAT
 }
 
+/** The longest file address kept; longer ones are not real media addresses. */
+const MAX_FILE_ADDRESS = 4000
+/** File types a found file can have (see `mediaModel.ts`). */
+const FILE_TYPES = new Set(['mp4', 'webm', 'mp3', 'm4a'])
+
+/** True for the address of a found file: any web address of a sane length. */
+export function isFileAddress(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_FILE_ADDRESS && isAllowedAddress(value)
+}
+
+/** A media file found in the Browser as a collector entry: ready at once, named by its file name, saved as it is. */
+export function fileEntry(url: string, name: string, picture: string | null, file: FoundFile): CollectorEntry {
+  return {
+    link: url,
+    title: safeFileName(name) || file.kind,
+    duration: null,
+    picture: isPicture(picture) ? picture : null,
+    format: file.kind === 'video' ? 'mp4' : DEFAULT_FORMAT,
+    state: 'ready',
+    message: null,
+    file,
+  }
+}
+
+const isKind = (value: unknown): value is MediaKind => value === 'video' || value === 'audio'
+
+/** A stored found file, checked; null if it is not one. */
+function sanitizeFile(raw: Record<string, unknown>): CollectorEntry | null {
+  const file = typeof raw.file === 'object' && raw.file !== null ? (raw.file as Record<string, unknown>) : null
+  if (file === null || !isFileAddress(raw.link) || !isAllowedAddress(file.referer)) return null
+  if (typeof file.ext !== 'string' || !FILE_TYPES.has(file.ext) || !isKind(file.kind)) return null
+  const size = typeof file.size === 'number' && Number.isFinite(file.size) && file.size >= 0 ? Math.round(file.size) : null
+  const name = typeof raw.title === 'string' ? raw.title : ''
+  return fileEntry(raw.link, name, typeof raw.picture === 'string' ? raw.picture : null, { referer: file.referer as string, ext: file.ext, kind: file.kind, size })
+}
+
 /** One stored entry, checked; null if it is not one. An entry that was being read is read again. */
 function sanitizeEntry(value: unknown): CollectorEntry | null {
   if (typeof value !== 'object' || value === null) return null
   const raw = value as Record<string, unknown>
+  if (raw.file !== undefined) return sanitizeFile(raw)
   const link = storedLink(raw.link)
   if (link === null) return null
   const place = isPlaylist(link) ? null : sanitizePlace(raw.list)
@@ -220,12 +259,17 @@ export function sanitizeCollector(data: unknown): CollectorEntry[] {
   return entries
 }
 
-/** A list of links sent by the page, checked: only clean video and playlist addresses, each once. */
+/**
+ * A list of links sent by the page, checked: clean video and playlist addresses and addresses of found files, each
+ * once. They only name entries; nothing that is not in the collector is ever started from them.
+ */
 export function sanitizeLinks(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   const links: string[] = []
   for (const item of value.slice(0, MAX_ENTRIES)) {
-    const link = storedLink(item)
+    // A YouTube address must be clean; any other one can only be a found file.
+    const file = isFileAddress(item) && videoLink(item) === null && playlistLink(item) === null
+    const link = storedLink(item) ?? (file ? item : null)
     if (link !== null && link === item && !links.includes(link)) links.push(link)
   }
   return links
