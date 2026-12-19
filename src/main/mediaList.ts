@@ -53,6 +53,12 @@ export function createMediaList(onChange: () => void): MediaList {
   const find = (id: number): MediaEntry | undefined => entries.find((entry) => entry.id === id)
   const pageName = (title: string, kind: string): string => safeFileName(title) || kind
 
+  /**
+   * A page's stream is listed once: its first list names all qualities (HLS), and the lists of single qualities the
+   * player fetches after it are parts of the same video.
+   */
+  const hasStream = (page: MediaPage): boolean => entries.some((entry) => entry.stream !== undefined && entry.tabId === page.tabId && entry.pageUrl === page.url)
+
   function add(found: FoundMedia, page: MediaPage): number | null {
     const key = mediaKey(found)
     const listed = entries.find((entry) => entry.key === key)
@@ -61,7 +67,7 @@ export function createMediaList(onChange: () => void): MediaList {
       listed.url = found.url
       return null
     }
-    if (entries.length >= MAX_ENTRIES) return null
+    if (entries.length >= MAX_ENTRIES || (found.stream !== undefined && hasStream(page))) return null
     const id = nextId++
     titles.set(page.tabId, page.title)
     entries.push({
@@ -76,6 +82,7 @@ export function createMediaList(onChange: () => void): MediaList {
       tabId: page.tabId,
       pageUrl: page.url,
       fixedName: found.serverName !== null,
+      ...(found.stream === undefined ? {} : { stream: found.stream }),
     })
     onChange()
     return id
@@ -119,9 +126,9 @@ export function createMediaList(onChange: () => void): MediaList {
     },
     groups() {
       const groups = new Map<number, MediaGroup>()
-      for (const { id, kind, ext, url, size, name, thumbnail, tabId } of entries) {
+      for (const { id, kind, ext, url, size, name, thumbnail, tabId, stream } of entries) {
         const group = groups.get(tabId) ?? { tabId, title: titles.get(tabId) || 'Tab', items: [] }
-        group.items.push({ id, kind, ext, url, size, name, thumbnail })
+        group.items.push({ id, kind, ext, url, size, name, thumbnail, ...(stream === undefined ? {} : { stream }) })
         groups.set(tabId, group)
       }
       return [...groups.values()]

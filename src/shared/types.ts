@@ -170,6 +170,9 @@ export interface Visit extends SavedPage {
 
 export type MediaKind = 'video' | 'audio'
 
+/** A video sent in pieces: HLS (a `.m3u8` list) or DASH (a `.mpd` list). It is saved as one MP4 by the downloader. */
+export type StreamKind = 'hls' | 'dash'
+
 /** A media file found in the Browser page. `name` is the file name without extension. */
 export interface MediaItem {
   id: number
@@ -180,6 +183,8 @@ export interface MediaItem {
   name: string
   /** A small picture of the page as a data address, or null. */
   thumbnail: string | null
+  /** Set for a stream in pieces; `url` is then the address of its list. */
+  stream?: StreamKind
 }
 
 /** The files one tab delivered. */
@@ -332,6 +337,8 @@ export interface FoundFile {
   ext: string
   kind: MediaKind
   size: number | null
+  /** Set for a stream in pieces; the entry's `link` is then the address of its list. */
+  stream?: StreamKind
 }
 
 /** Where a collected song sits in its playlist. */

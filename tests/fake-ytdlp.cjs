@@ -41,7 +41,9 @@ async function main() {
   process.stdout.write('BRITA-PROGRESS|finished|1000|1000|NA|NA|NA\n')
   // The name follows the app's template, so a playlist song's number is in front of it.
   const template = args[args.indexOf('-o') + 1] ?? '%(title)s.%(ext)s'
-  const file = path.join(home, template.replace('%(title)s', title).replace('%(ext)s', 'm4a'))
+  // A stream found in the Browser (the only start with a referer) is saved as MP4 under its page's name.
+  const ext = args.includes('--referer') ? 'mp4' : 'm4a'
+  const file = path.join(home, template.replace('%(title)s', title).replace('%(ext)s', ext).replace(/%%/g, '%'))
   // The real helper never overwrites: a file that exists stays as it is, and the path is printed all the same.
   if (!fs.existsSync(file)) fs.writeFileSync(file, makeMp3({ title }))
   process.stdout.write(`BRITA-FILE|${file}\n`)

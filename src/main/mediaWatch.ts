@@ -65,7 +65,7 @@ export function watchMedia(contents: WebContents, tabId: number, list: MediaList
     if (method === 'Target.attachedToTarget') listen(contents, params.sessionId)
     if (method !== 'Network.responseReceived') return
     const { url, status, headers } = params.response
-    noteAnswer(contents, tabId, list, { url, statusCode: status, headers })
+    noteAnswer(contents, tabId, list, { url, statusCode: status, headers, resourceType: params.type })
   })
   contents.debugger.on('detach', (_event, reason) => {
     // Every closed tab ends this way; any other reason means a tab is open and no longer watched.

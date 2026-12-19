@@ -4,7 +4,7 @@ import type { DownloadFormat, DownloadItem, DownloadKind, PlaylistPlace, SongDow
 import type { FileProgress, FileRequest, FileTransfer } from './fileDownload.ts'
 import { DEFAULT_DOWNLOADS_AT_ONCE } from '../shared/choices.ts'
 import { DEFAULT_FORMAT, formatOfFile, kindOf, needsFfmpeg } from '../shared/formats.ts'
-import { DOWNLOADS_FOLDER, folderNameFor, formatArgs, videoFolderWhere, failureMessage, idle, nameFromPageTitle, parseOutputLine, percentOf, placePrefix, RETRY_DELAYS, retryMessage, SONG_MESSAGES, songName, videoLink, VIDEOS_FOLDER } from './songDownloadModel.ts'
+import { DOWNLOADS_FOLDER, folderNameFor, formatArgs, videoFolderWhere, failureMessage, idle, nameFromPageTitle, parseOutputLine, percentOf, placePrefix, RETRY_DELAYS, retryMessage, SONG_MESSAGES, songName, streamArgs, streamFailureMessage, videoLink, VIDEOS_FOLDER } from './songDownloadModel.ts'
 
 /** A started helper: how it ended, and a way to end it early. */
 export interface RunningHelper {
@@ -48,6 +48,16 @@ export interface SongDownloadDeps {
   retryDelays?: readonly number[]
 }
 
+/** A stream in pieces found in the Browser, saved as one MP4 into `folder` (made inside its parent if missing). */
+export interface StreamJobRequest {
+  /** The address of the stream's list (`.m3u8` or `.mpd`). */
+  url: string
+  referer: string
+  /** Without extension; already safe for Windows. */
+  name: string
+  folder: string
+}
+
 /** A found media file to save. `folder` is the Downloads folder it goes into; null means the music one. */
 export interface FileJobRequest {
   url: string
@@ -77,6 +87,8 @@ export interface SongDownload {
   redownload(target: { id: number } | { file: string }): string | null
   /** Adds a found media file to the list. It shares the places with the songs. Resolves when it has ended. */
   addFile(request: FileJobRequest): Promise<void>
+  /** Adds a stream in pieces found in the Browser; the helper and ffmpeg save it as one MP4. Plain words if it cannot start, else null. */
+  addStream(request: StreamJobRequest): string | null
   /** Stops a waiting or running download and takes it off the list. */
   cancel(id: number): void
   clearFinished(): void
@@ -116,6 +128,8 @@ interface Job extends Place {
   running: { stop(): void } | null
   /** Set for a found media file; a song of a video has none. */
   source: FileRequest | null
+  /** Set for a stream in pieces found in the Browser: `link` is its list, saved by the helper under this name. */
+  stream: { name: string; referer: string } | null
   cancelled: boolean
   /** How often YouTube refused it so far; it is tried again after `retryDelays`. */
   tries: number
@@ -190,8 +204,9 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     return idle(link !== null)
   }
 
-  // Only a video saved by the downloader can be fetched again (a found file has no lasting address).
-  const list = (): DownloadItem[] => jobs.map((job) => ({ ...job.item, ...(job.source === null && !isActive(job.item) ? { again: true as const } : {}) }))
+  /** Only a video saved by the downloader can be fetched again (a found file or stream has no lasting address). */
+  const fromLink = (job: Job): boolean => job.source === null && job.stream === null
+  const list = (): DownloadItem[] => jobs.map((job) => ({ ...job.item, ...(fromLink(job) && !isActive(job.item) ? { again: true as const } : {}) }))
 
   function publish(): void {
     // While the program leaves, the window and its browser view may be gone already.
@@ -228,7 +243,9 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     try {
       // "Download again" keeps the old name, so the new file is saved without a number.
       const prefix = job.replace === null ? job.prefix ?? '' : ''
-      const args = formatArgs(job.format, job.home, temp, job.link, ffmpeg, prefix)
+      const args = job.stream !== null && ffmpeg !== null
+        ? streamArgs(job.home, temp, job.link, ffmpeg, job.stream.name, job.stream.referer)
+        : formatArgs(job.format, job.home, temp, job.link, ffmpeg, prefix)
       const helper = deps.start(exe, args, (line) => read(job, line))
       job.running = helper
       ended = await helper.ended
@@ -239,7 +256,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     if (job.cancelled) return null
     if (ended.code !== 0) {
       console.error('The downloader failed', ended.code, ended.stderr.slice(-600))
-      return failed(failureMessage(ended.stderr, job.format))
+      return failed(job.stream === null ? failureMessage(ended.stderr, job.format) : streamFailureMessage(ended.stderr))
     }
     if (job.file === null) return failed(SONG_MESSAGES.noFile)
     if (job.replace !== null) return placeNew(job.file, job.replace)
@@ -273,7 +290,8 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     }
     if (event.kind === 'title') {
       job.title = event.title
-      if (event.title !== '') job.item.name = event.title
+      // A stream's own title is its list's file name ("master"); it keeps the name of its page.
+      if (event.title !== '' && job.stream === null) job.item.name = event.title
     } else {
       Object.assign(job.item, { received: event.received, total: event.total, speed: event.speed, eta: event.eta })
     }
@@ -290,10 +308,12 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
       job.file = outcome.file
       job.item.already = outcome.already
       if (outcome.replaced) job.item.replaced = true
-      deps.remember(outcome.file, job.link, job.kind)
+      // A stream's list address stops working soon, so it is not kept for "Download again".
+      if (job.stream === null) deps.remember(outcome.file, job.link, job.kind)
       if (job.where !== undefined) job.item.where = job.where
       if (outcome.size !== undefined) Object.assign(job.item, { received: outcome.size, total: outcome.size })
-      job.item.name = songName(outcome.file)
+      // A stream keeps its ending, as found files do: the download menu finds its row by name and ending.
+      job.item.name = job.stream === null ? songName(outcome.file) : path.basename(outcome.file)
       shown = { kind: 'done', name: job.item.name, already: outcome.already, ...(job.kind === 'video' ? { video: true as const } : {}), ...(job.where === undefined ? {} : { where: job.where }) }
     }
     const address = deps.currentUrl()
@@ -333,7 +353,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
    * (tried on the real helper 2026-12-19). Such a refusal waits and tries again, a few times, before it counts as failed.
    */
   function retryLater(job: Job, outcome: Outcome | null): boolean {
-    if (outcome?.status !== 'failed' || outcome.message !== SONG_MESSAGES.blocked || job.source !== null) return false
+    if (outcome?.status !== 'failed' || outcome.message !== SONG_MESSAGES.blocked || !fromLink(job)) return false
     const delay = retryDelays[job.tries]
     if (delay === undefined || closed) return false
     job.tries += 1
@@ -425,6 +445,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
         file: null,
         running: null,
         source: null,
+        stream: null,
         cancelled: false,
         tries: 0,
         notBefore: 0,
@@ -469,7 +490,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
       return { link: source.link, format, name: songName(target.file), replace: target.file }
     }
     const job = jobs.find((entry) => entry.item.id === target.id)
-    if (job === undefined || job.source !== null || isActive(job.item)) return SONG_MESSAGES.notAgain
+    if (job === undefined || !fromLink(job) || isActive(job.item)) return SONG_MESSAGES.notAgain
     const replace = job.item.status === 'done' ? job.file : job.replace
     const place = replace === null ? { place: { home: job.home, root: job.root, where: job.where, prefix: job.prefix } } : {}
     return { link: job.link, format: job.format, name: job.item.name, replace, ...place }
@@ -507,6 +528,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
         file: null,
         running: null,
         source: folder === null ? null : { url: request.url, referer: request.referer, folder, name: request.name, ext: request.ext },
+        stream: null,
         cancelled: false,
         tries: 0,
         notBefore: 0,
@@ -521,6 +543,35 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
       pump()
       publish()
     })
+  }
+
+  function addStream(request: StreamJobRequest): string | null {
+    // MP4 needs ffmpeg as well: it joins the pieces, and picture and sound.
+    const problem = helperProblem('mp4')
+    if (problem !== null) return problem
+    if (busy(request.url, 'mp4')) return null
+    jobs = jobs.filter((job) => job.link !== request.url)
+    jobs.push({
+      item: newItem(nextId++, `${request.name}.mp4`, 'video'),
+      kind: 'video',
+      format: 'mp4',
+      link: request.url,
+      home: request.folder,
+      root: path.dirname(request.folder),
+      replace: null,
+      title: null,
+      file: null,
+      running: null,
+      source: null,
+      stream: { name: request.name, referer: request.referer },
+      cancelled: false,
+      tries: 0,
+      notBefore: 0,
+      settle: () => {},
+    })
+    pump()
+    publish()
+    return null
   }
 
   function cancel(id: number): void {
@@ -543,6 +594,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     downloadLink,
     redownload,
     addFile,
+    addStream,
     cancel,
     clearFinished() {
       jobs = jobs.filter((job) => isActive(job.item))

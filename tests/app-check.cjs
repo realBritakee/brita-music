@@ -1432,6 +1432,42 @@ async function checkCollectorAfterRestart(mainPage) {
 // Download menu: a local site with two "episodes", each a video file, a tiny ad file and a preview picture.
 const MEDIA_PORT = 49995
 const videosFolder = path.join(base, 'Videos', 'Brita Music')
+const STREAM_LIST = `http://127.0.0.1:${MEDIA_PORT}/hls/master.m3u8`
+
+/** Second start: the stream collected in the first one is still there and is saved by the helper as one MP4. */
+async function checkStreamAfterRestart(mainPage) {
+  const page = withMenu(mainPage)
+  const saved = path.join(videosFolder, 'Stream page.mp4')
+  const stream = () => page(`${collectList()}.then((list) => list.find((entry) => entry.link === ${JSON.stringify(STREAM_LIST)}) ?? null)`)
+  try {
+    report((await stream())?.file?.stream === 'hls', 'after a restart the collected stream is still there, marked as a stream')
+    await page(`${collectorLink}.click()`)
+    const info = `([...document.querySelectorAll('.collect .transfer-info')].map((item) => item.textContent).find((text) => text.startsWith('HLS')) ?? '')`
+    report(await waitFor(page, `${info} === 'HLS stream · 127.0.0.1 · found in the Browser'`, 5000), 'the collector shows it as an HLS stream from its site', await page(info))
+    const start = `window.brita.collect({ type: 'start', links: [${JSON.stringify(STREAM_LIST)}] })`
+    if (!fs.existsSync(path.join(base, 'userData', 'ffmpeg', 'ffmpeg.exe'))) {
+      console.log('NOTE  ffmpeg is not on this PC, so the stream is expected to wait')
+      report(/Get ffmpeg first/.test(String(await page(start))), 'without ffmpeg it waits with a plain reason')
+      return
+    }
+    process.env.BRITA_FAKE_YTDLP = 'ok'
+    const before = loggedStarts().length
+    report((await page(start)) === null, 'starting it is accepted')
+    report(await until(() => fs.existsSync(saved), 10000), 'the helper saves it as one MP4 named after its page, in Videos\\Brita Music', fs.existsSync(videosFolder) ? fs.readdirSync(videosFolder).join(', ') : 'no folder')
+    const args = loggedStarts().slice(before)[0] ?? []
+    const referer = args[args.indexOf('--referer') + 1]
+    report(args.at(-1) === STREAM_LIST && referer === `http://127.0.0.1:${MEDIA_PORT}/` && args.includes('--merge-output-format'), 'the helper gets the list\'s address and the page\'s site as referer', JSON.stringify([referer, args.at(-1)]))
+    report(await until(async () => (await stream()) === null, 3000), 'and it leaves the collector')
+    const listed = `window.brita.downloadsList().then((items) => items.some((item) => item.name === 'Stream page.mp4' && item.status === 'done' && item.again === undefined))`
+    report(await waitFor(page, listed, 5000), 'the Downloads page lists it as done, without "Download again"')
+  } finally {
+    delete process.env.BRITA_FAKE_YTDLP
+    await page(`window.brita.collect({ type: 'remove', links: [${JSON.stringify(STREAM_LIST)}] })`)
+    await page(`window.brita.clearDownloads()`)
+    fs.rmSync(saved, { force: true })
+    await page(clickNav('All songs'))
+  }
+}
 
 async function startMediaSite() {
   const referers = []
@@ -1439,6 +1475,18 @@ async function startMediaSite() {
   const picture = makePng()
   const server = http.createServer((request, response) => {
     const route = request.url.split('?')[0]
+    // Step 6c: the lists of a stream in pieces; its pieces are the ".mp4" files below, fetched by the page's script.
+    if (route.endsWith('.m3u8')) {
+      response.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' })
+      response.end('#EXTM3U\n')
+      return
+    }
+    if (route === '/stream') {
+      response.writeHead(200, { 'Content-Type': 'text/html' })
+      const parts = ['/hls/master.m3u8', '/hls/720.m3u8', '/hls/chunk-1.mp4', '/hls/chunk-2.mp4']
+      response.end(`<title>Stream page</title><body><script>(async () => { for (const part of ${JSON.stringify(parts)}) await fetch(part).then((answer) => answer.arrayBuffer()); document.body.dataset.done = '1' })()</script></body>`)
+      return
+    }
     if (route.endsWith('.mp4')) {
       referers.push(request.headers.referer ?? '')
       const body = route === '/ad.mp4' ? film.subarray(0, 2000) : film.subarray(0, film.length - (route === '/ep2.mp4' ? 1024 : 0))
@@ -1587,6 +1635,20 @@ async function checkMediaMenu(page, window) {
     const framed = await openMediaMenu(page)
     report((await framed.executeJavaScript(names)) === 'Framed.mp4', 'and is named after the tab', await framed.executeJavaScript(names))
     await framed.executeJavaScript(`document.querySelector('.media-clear').click()`)
+    await page(`[...document.querySelectorAll('.tab-close')].at(-1).click()`)
+
+    // Step 6c: a stream in pieces is listed once, by its list; its pieces (900 KB MP4s fetched by a script) are not.
+    // It stays in the collector; the second start saves it (with ffmpeg there).
+    const streamTab = await openTab('/stream')
+    await until(() => streamTab.executeJavaScript(`document.body.dataset.done === '1'`), 8000)
+    report(await waitFor(page, `${mediaCount} === '1'`, 5000), 'a stream in pieces counts once, its pieces not at all', await page(mediaCount))
+    const streamMenu = await openMediaMenu(page)
+    report((await streamMenu.executeJavaScript(names)) === 'Stream page.mp4', 'the stream is named after its page', await streamMenu.executeJavaScript(names))
+    report((await streamMenu.executeJavaScript(infos)) === 'HLS stream', 'and marked as an HLS stream', await streamMenu.executeJavaScript(infos))
+    await streamMenu.executeJavaScript(`document.querySelector('.media-collect').click()`)
+    const streams = () => page(`${collectList()}.then((list) => list.filter((entry) => entry.file?.stream === 'hls').map((entry) => entry.title + ' ' + entry.link))`)
+    report(await until(async () => (await streams()).join('|') === `Stream page ${STREAM_LIST}`, 3000), '"Add to collector" puts the stream in with the address of its first list', (await streams()).join(', '))
+    await streamMenu.executeJavaScript(`document.querySelector('.media-clear').click()`)
     await page(`[...document.querySelectorAll('.tab-close')].at(-1).click()`)
     await openMediaMenu(page)
     await page(clickNav('All songs'))
@@ -3872,6 +3934,7 @@ async function run(window, started) {
     await guard('remembered history', () => checkRememberedHistory(page))
     await guard('video folders after restart', () => checkVideoFoldersAfterRestart(page))
     await guard('downloader after restart', () => checkDownloaderAfterRestart(page))
+    await guard('stream after restart', () => checkStreamAfterRestart(page))
     await guard('link collector after restart', () => checkCollectorAfterRestart(page))
     await guard('bookmarks, pins and history after restart', () => checkSavedPagesAfterRestart(page, window))
     await guard('ad blocking after restart', () => checkAdblockAfterRestart(page, window))

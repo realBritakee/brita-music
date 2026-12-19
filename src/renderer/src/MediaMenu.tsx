@@ -2,6 +2,7 @@
 import { Check, Copy, FileAudio, FileVideo, Globe, ListPlus, Pencil, SearchX, Trash2, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import type { CollectorEntry, DownloadItem, MediaGroup, MediaItem, MediaPageCard } from '../../shared/types'
+import { foundTypeName } from '../../shared/formats'
 import { formatBytes } from './downloadsText'
 import { FfmpegStrip, HelperStrip, SongStrip, useFfmpeg, useHelper } from './SongStrips'
 import { useMainState } from './useMainState'
@@ -58,7 +59,7 @@ function Entry({ item, downloads, collected }: { item: MediaItem; downloads: Dow
         {renaming
           ? <NameField item={item} onDone={() => setRenaming(false)} />
           : <span className="media-name" title={item.url}>{item.name}.{item.ext}</span>}
-        <span className="media-info">{[item.ext.toUpperCase(), item.size === null ? '' : formatBytes(item.size), status].filter(Boolean).join(' · ')}</span>
+        <span className="media-info">{[foundTypeName(item.ext, item.stream), item.size === null ? '' : formatBytes(item.size), status].filter(Boolean).join(' · ')}</span>
         <div className="media-actions">
           <button type="button" className="media-icon media-pencil" aria-label={`Rename ${item.name}`} title="Rename" onClick={() => setRenaming(true)}>
             <Pencil className="i" aria-hidden />

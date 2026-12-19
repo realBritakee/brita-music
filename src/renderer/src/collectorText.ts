@@ -1,6 +1,6 @@
 // The words of the link collector page. Plain functions, so they can be tested without a window.
 import type { CollectorEntry } from '../../shared/types.ts'
-import { formatName, kindOf } from '../../shared/formats.ts'
+import { formatName, foundTypeName, kindOf } from '../../shared/formats.ts'
 import { formatTime } from './time.ts'
 import { formatBytes } from './downloadsText.ts'
 
@@ -33,7 +33,7 @@ function siteOf(address: string): string {
 function foundFileInfo(entry: CollectorEntry): string {
   const file = entry.file
   if (file === undefined) return ''
-  const parts = [file.ext.toUpperCase(), file.size === null ? '' : formatBytes(file.size), siteOf(file.referer), 'found in the Browser']
+  const parts = [foundTypeName(file.ext, file.stream), file.size === null ? '' : formatBytes(file.size), siteOf(file.referer), 'found in the Browser']
   return parts.filter(Boolean).join(' · ')
 }
 

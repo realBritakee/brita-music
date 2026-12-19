@@ -1,5 +1,5 @@
 // Rules of the link collector. Plain functions, so they can be tested without Electron or the helper.
-import type { CollectorAction, CollectorEntry, DownloadFormat, FoundFile, MediaKind, PlaylistPlace } from '../shared/types.ts'
+import type { CollectorAction, CollectorEntry, DownloadFormat, FoundFile, MediaKind, PlaylistPlace, StreamKind } from '../shared/types.ts'
 import { isAllowedAddress } from '../shared/address.ts'
 import { DEFAULT_FORMAT, isFormat } from '../shared/formats.ts'
 import { safeFileName } from './mediaModel.ts'
@@ -220,7 +220,8 @@ function sanitizeFile(raw: Record<string, unknown>): CollectorEntry | null {
   if (typeof file.ext !== 'string' || !FILE_TYPES.has(file.ext) || !isKind(file.kind)) return null
   const size = typeof file.size === 'number' && Number.isFinite(file.size) && file.size >= 0 ? Math.round(file.size) : null
   const name = typeof raw.title === 'string' ? raw.title : ''
-  return fileEntry(raw.link, name, typeof raw.picture === 'string' ? raw.picture : null, { referer: file.referer as string, ext: file.ext, kind: file.kind, size })
+  const stream: { stream?: StreamKind } = file.stream === 'hls' || file.stream === 'dash' ? { stream: file.stream } : {}
+  return fileEntry(raw.link, name, typeof raw.picture === 'string' ? raw.picture : null, { referer: file.referer as string, ext: file.ext, kind: file.kind, size, ...stream })
 }
 
 /** One stored entry, checked; null if it is not one. An entry that was being read is read again. */

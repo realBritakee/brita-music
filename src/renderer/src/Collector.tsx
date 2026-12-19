@@ -34,7 +34,7 @@ function Row({ entry, chosen, onChoose, run }: { entry: CollectorEntry; chosen: 
       </div>
       {entry.file === undefined
         ? <FormatSelect value={entry.format} label={`Save ${name} as`} onPick={(format) => run({ type: 'format', links: [entry.link], format })} />
-        : <span className="collect-fixed" title="A found file is saved as it is.">{entry.file.ext.toUpperCase()}</span>}
+        : <span className="collect-fixed" title={entry.file.stream === undefined ? 'A found file is saved as it is.' : 'A stream in pieces is saved as one MP4.'}>{entry.file.ext.toUpperCase()}</span>}
       <button type="button" className="icon-btn collect-remove" aria-label={`Remove ${name}`} title="Remove" onClick={() => run({ type: 'remove', links: [entry.link] })}>
         <X className="i" aria-hidden />
       </button>

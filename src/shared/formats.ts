@@ -1,5 +1,5 @@
 // The file types a download can be saved as, in the order the format lists show them.
-import type { DownloadFormat, DownloadKind } from './types.ts'
+import type { DownloadFormat, DownloadKind, StreamKind } from './types.ts'
 
 export interface FormatChoice {
   format: DownloadFormat
@@ -40,6 +40,13 @@ export function formatName(format: DownloadFormat): string {
 export function formatOfFile(file: string): DownloadFormat | null {
   const ext = /\.([a-z0-9]+)$/i.exec(file)?.[1]?.toLowerCase() ?? ''
   return isFormat(ext) ? ext : null
+}
+
+/** The type of a media file found in the Browser, as the menu and the collector show it: `MP4`, or `HLS stream`. */
+export function foundTypeName(ext: string, stream?: StreamKind): string {
+  if (stream === 'hls') return 'HLS stream'
+  if (stream === 'dash') return 'DASH stream'
+  return ext.toUpperCase()
 }
 
 /** Only M4A is saved as YouTube sends it; every other format is joined or converted by ffmpeg. */

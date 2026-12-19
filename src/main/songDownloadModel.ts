@@ -128,8 +128,26 @@ export function formatArgs(format: DownloadFormat, home: string, temp: string, l
   return baseArgs(home, temp, link, [...OTHER_FORMATS[format], '--ffmpeg-location', ffmpeg], prefix)
 }
 
-/** `prefix` is a playlist song's number (`07 - `); anything else is left out, so no template sign reaches the file name. */
-function baseArgs(home: string, temp: string, link: string, choice: string[], prefix: string): string[] {
+/**
+ * A stream in pieces (HLS, DASH) found in the Browser: the best picture up to 1080p with its sound, joined into one
+ * MP4 by ffmpeg. It is named after its page (`name`, already safe for Windows), since the list's own title is a file
+ * name like "master". The page's site goes along as referer, as the player sent it. The pieces are fetched one after
+ * another, as a player does: Wikimedia Commons refused four at once ("HTTP Error 429", real run 2026-12-19).
+ */
+export function streamArgs(home: string, temp: string, link: string, ffmpeg: string, name: string, referer: string): string[] {
+  const choice = ['-f', STREAM_FORMAT, '--merge-output-format', 'mp4', '--remux-video', 'mp4', '--referer', referer, '--ffmpeg-location', ffmpeg]
+  // "%" starts a template field in the helper's file names; "%%" is a plain one.
+  return baseArgs(home, temp, link, choice, '', `${name.replace(/%/g, '%%')}.%(ext)s`)
+}
+
+/** Picture and sound as separate pieces (DASH, most HLS), else one stream that holds both; up to 1080p when offered. */
+export const STREAM_FORMAT = 'bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b'
+
+/**
+ * `prefix` is a playlist song's number (`07 - `); anything else is left out, so no template sign reaches the file name.
+ * `output` replaces the file name the helper makes from the title.
+ */
+function baseArgs(home: string, temp: string, link: string, choice: string[], prefix: string, output?: string): string[] {
   const number = /^\d{2,4} - $/.test(prefix) ? prefix : ''
   return [
     '--ignore-config', '--no-playlist', '--no-warnings', '--no-cache-dir', '--no-mtime',
@@ -139,7 +157,7 @@ function baseArgs(home: string, temp: string, link: string, choice: string[], pr
     '--windows-filenames', '--trim-filenames', '120',
     '--no-overwrites',
     '-P', `home:${home}`, '-P', `temp:${temp}`,
-    '-o', `${number}%(title)s.%(ext)s`,
+    '-o', output ?? `${number}%(title)s.%(ext)s`,
     '--newline', '--progress',
     '--progress-template', `download:${PROGRESS_TAG}|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s`,
     '--print', `before_dl:${TITLE_TAG}|%(title)s`,
@@ -217,7 +235,18 @@ export const SONG_MESSAGES = {
   notAgain: 'This entry cannot be downloaded again.',
   inUse: 'The new file is complete, but the old one could not be replaced; it may be playing or open in another program. Play another song and try again.',
   otherType: 'The new file has another type than the old one, so the old one was kept.',
+  streamRefused: 'The website refused the stream. Open its page again, let the video play a moment, and collect it once more.',
+  streamNetwork: 'The stream could not be fetched. Check your internet connection and try again.',
+  streamFailed: 'The stream could not be saved. It may be protected, or no longer on the website.',
 } as const
+
+/** A plain-words reason why a stream in pieces could not be saved. */
+export function streamFailureMessage(stderr: string): string {
+  const error = lastError(stderr) ?? stderr
+  if (/http error 40[134]|http error 410|forbidden|unauthorized/i.test(error)) return SONG_MESSAGES.streamRefused
+  if (/getaddrinfo|timed out|timeout|connection|network|urlopen|name resolution|ssl/i.test(error)) return SONG_MESSAGES.streamNetwork
+  return SONG_MESSAGES.streamFailed
+}
 
 /** Waits before each new try after YouTube refused a download: 10 s, then 30 s. */
 export const RETRY_DELAYS: readonly number[] = [10000, 30000]

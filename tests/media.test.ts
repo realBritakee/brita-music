@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
@@ -7,6 +7,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { FILE_MESSAGES, startFileDownload, type Fetcher, type FileOutcome } from '../src/main/fileDownload.ts'
 import { createSongDownload, type SongDownloadDeps } from '../src/main/songDownload.ts'
+import { FILE_TAG, SONG_MESSAGES, streamFailureMessage, TITLE_TAG } from '../src/main/songDownloadModel.ts'
 import { sanitizeMediaAction } from '../src/main/mediaActions.ts'
 import { createMediaList } from '../src/main/mediaList.ts'
 import { createPageCard, type ShownPage } from '../src/main/mediaPage.ts'
@@ -14,6 +15,14 @@ import type { MediaPageCard } from '../src/shared/types.ts'
 import { mediaFrom, mediaKey, MIN_MEDIA_BYTES, safeFileName, type FoundMedia } from '../src/main/mediaModel.ts'
 
 const BIG = String(MIN_MEDIA_BYTES * 4)
+
+/** Waits until `check` holds; fails after two seconds. */
+async function until(check: () => boolean): Promise<void> {
+  for (let waited = 0; !check(); waited += 10) {
+    if (waited > 2000) throw new Error('waited too long')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
 const answer = (url: string, headers: Record<string, string>, statusCode = 200) => mediaFrom({ url, statusCode, headers })
 
 test('video and audio files are found by their type', () => {
@@ -33,12 +42,45 @@ test('of a repeated header the first one counts', () => {
 
 test('pieces of streams, small files, pages and other addresses are not listed', () => {
   assert.equal(answer('https://a.example/seg1.ts', { 'content-type': 'video/mp2t', 'content-length': BIG }), null)
-  assert.equal(answer('https://a.example/list.m3u8', { 'content-type': 'application/vnd.apple.mpegurl' }), null)
+  assert.equal(answer('https://a.example/seg1.m4s', { 'content-type': 'video/iso.segment', 'content-length': BIG }), null)
   assert.equal(answer('https://rr1.googlevideo.com/videoplayback', { 'content-type': 'video/mp4', 'content-length': BIG }), null)
   assert.equal(answer('https://a.example/ad.mp4', { 'content-type': 'video/mp4', 'content-length': '2000' }), null)
   assert.equal(answer('https://a.example/a.mp4', { 'content-type': 'text/html', 'content-length': BIG }), null)
   assert.equal(answer('https://a.example/a.mp4', { 'content-type': 'video/mp4' }, 404), null)
   assert.equal(answer('file:///C:/a.mp4', { 'content-type': 'video/mp4' }), null)
+})
+
+test('a stream in pieces is found by its list, and its pieces are not listed', () => {
+  const stream = (url: string, type: string) => mediaFrom({ url, statusCode: 200, headers: { 'content-type': type }, resourceType: 'XHR' })
+  assert.deepEqual(stream('https://a.example/v/master.m3u8?t=1#x', 'application/vnd.apple.mpegurl'), { url: 'https://a.example/v/master.m3u8?t=1', kind: 'video', ext: 'mp4', size: null, serverName: null, stream: 'hls' })
+  assert.equal(stream('https://a.example/v/index', 'application/x-mpegURL')?.stream, 'hls')
+  // Wikimedia Commons sends its DASH list as plain XML (2026-12-19); the ending names it.
+  assert.equal(stream('https://upload.example/Film.vp9.fmp4.mpd', 'application/xml')?.stream, 'dash')
+  assert.equal(stream('https://a.example/manifest', 'application/dash+xml')?.stream, 'dash')
+  assert.equal(stream('https://a.example/list.m3u8', 'text/plain')?.stream, 'hls')
+  assert.equal(stream('https://a.example/list.m3u8', 'text/html'), null, 'an error page is no list')
+  assert.equal(stream('https://rr1.googlevideo.com/list.m3u8', 'application/vnd.apple.mpegurl'), null, 'YouTube has its own button')
+  // A piece looks like a whole MP4 file, but a script fetched it.
+  const piece = (resourceType: string) => mediaFrom({ url: 'https://a.example/chunk-3-00002.mp4', statusCode: 200, headers: { 'content-type': 'video/mp4', 'content-length': BIG }, resourceType })
+  assert.equal(piece('XHR'), null)
+  assert.equal(piece('Fetch'), null)
+  assert.equal(piece('Media')?.ext, 'mp4', 'a file the page plays as it is is listed')
+  assert.equal(piece('Document')?.ext, 'mp4', 'and so is a file opened in a tab')
+})
+
+test('a page lists its stream once, a second page its own', () => {
+  const list = createMediaList(() => undefined)
+  const stream = (url: string): FoundMedia => ({ url, kind: 'video', ext: 'mp4', size: null, serverName: null, stream: 'hls' })
+  const page = { tabId: 1, url: 'https://a.example/watch/1', title: 'Film one' }
+  const one = list.add(stream('https://cdn.example/master.m3u8'), page)
+  assert.notEqual(one, null)
+  // The player then fetches the list of one quality: part of the same video.
+  assert.equal(list.add(stream('https://cdn.example/1080/index.m3u8'), page), null)
+  assert.notEqual(list.add(stream('https://cdn.example/two/master.m3u8'), { ...page, url: 'https://a.example/watch/2', title: 'Film two' }), null)
+  assert.deepEqual(list.groups()[0].items.map((item) => [item.name, item.ext, item.stream, item.size]), [['Film one', 'mp4', 'hls', null], ['Film two', 'mp4', 'hls', null]])
+  // A plain file of the same page is still listed beside it.
+  assert.notEqual(list.add({ url: 'https://a.example/trailer.mp4', kind: 'video', ext: 'mp4', size: 900000, serverName: null }, page), null)
+  assert.equal(list.groups()[0].items[2].stream, undefined)
 })
 
 test('names are made safe for Windows', () => {
@@ -165,6 +207,68 @@ test('found files share the download list and its places', async () => {
   downloads.cancel(downloads.list()[1].id)
   await second
   assert.deepEqual(downloads.list().map((item) => item.status), ['done', 'failed'])
+})
+
+test('a found stream is saved by the helper as one MP4, named after its page', async () => {
+  const calls: string[][] = []
+  const remembered: string[] = []
+  let printOut: (line: string) => void = () => undefined
+  let end: (result: { code: number | null; stderr: string }) => void = () => undefined
+  const deps: SongDownloadDeps = {
+    helper: () => 'C:\\yt-dlp.exe',
+    ffmpeg: () => null,
+    currentUrl: () => '',
+    pageTitle: () => '',
+    musicFolder: () => null,
+    videoFolder: () => null,
+    tempFolder: await mkdtemp(path.join(os.tmpdir(), 'brita-stream-')),
+    start: (_exe, args, onLine) => {
+      calls.push([...args])
+      printOut = onLine
+      return { ended: new Promise((resolve) => { end = resolve }), stop: () => end({ code: null, stderr: '' }) }
+    },
+    report: () => undefined,
+    reportList: () => undefined,
+    saved: () => undefined,
+    remember: (file) => { remembered.push(file) },
+    sourceOf: () => null,
+    replaceFile: async () => undefined,
+    startFile: () => { throw new Error('a stream is not fetched as a file') },
+  }
+  const downloads = createSongDownload(deps)
+  const request = { url: 'https://cdn.example/master.m3u8', referer: 'https://a.example/', name: 'Film 100%', folder: path.join(deps.tempFolder, 'Videos', 'Kira') }
+  assert.match(downloads.addStream(request) ?? '', /ffmpeg/, 'the pieces need ffmpeg')
+  deps.ffmpeg = () => 'C:\\ffmpeg.exe'
+  await mkdir(path.dirname(request.folder), { recursive: true })
+  assert.equal(downloads.addStream(request), null)
+  assert.equal(downloads.addStream(request), null, 'a second click while it runs adds nothing')
+  await until(() => calls.length === 1)
+  const args = calls[0]
+  const after = (flag: string) => args[args.indexOf(flag) + 1]
+  assert.equal(after('--referer'), 'https://a.example/')
+  assert.equal(after('-o'), 'Film 100%%.%(ext)s')
+  assert.equal(after('--merge-output-format'), 'mp4')
+  assert.equal(after('--ffmpeg-location'), 'C:\\ffmpeg.exe')
+  assert.equal(args.at(-1), request.url)
+  printOut(`${TITLE_TAG}|master`)
+  assert.equal(downloads.list()[0].name, 'Film 100%.mp4', 'the list\'s own title does not rename it')
+  const file = path.join(request.folder, 'Film 100%.mp4')
+  printOut(`${FILE_TAG}|${file}`)
+  end({ code: 0, stderr: '' })
+  await until(() => downloads.list()[0].status === 'done')
+  assert.equal(downloads.fileOf(downloads.list()[0].id), file)
+  assert.equal(downloads.list()[0].name, 'Film 100%.mp4', 'saved, it keeps its ending, as found files do')
+  assert.equal(downloads.list()[0].again, undefined, 'it cannot be fetched again')
+  assert.deepEqual(remembered, [], 'and its address is not kept for that')
+
+  assert.equal(downloads.addStream({ ...request, url: 'https://cdn.example/gone.m3u8' }), null)
+  await until(() => calls.length === 2)
+  end({ code: 1, stderr: 'ERROR: unable to download video data: HTTP Error 403: Forbidden' })
+  await until(() => downloads.list()[1].status === 'failed')
+  assert.equal(downloads.list()[1].message, SONG_MESSAGES.streamRefused, 'a refusal says so in plain words, and is not tried again')
+  assert.equal(streamFailureMessage('ERROR: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>'), SONG_MESSAGES.streamNetwork)
+  assert.equal(streamFailureMessage('ERROR: This video is DRM protected'), SONG_MESSAGES.streamFailed)
+  await rm(deps.tempFolder, { recursive: true, force: true })
 })
 
 const BODY = Buffer.alloc(300000, 7)

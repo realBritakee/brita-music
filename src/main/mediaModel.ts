@@ -1,6 +1,6 @@
 // Which answers of a web page are video or audio files worth listing, and what they are called. Plain functions.
 import { isAllowedAddress } from '../shared/address.ts'
-import type { MediaKind } from '../shared/types.ts'
+import type { MediaKind, StreamKind } from '../shared/types.ts'
 
 /** Smaller files are previews, clicks and ads. A file whose size is unknown is listed. */
 export const MIN_MEDIA_BYTES = 500 * 1024
@@ -11,6 +11,8 @@ export interface MediaAnswer {
   url: string
   statusCode: number
   headers: Record<string, string[] | string> | undefined
+  /** What asked for it, as Chromium's debugger names it (`Media`, `XHR`, `Fetch`, `Document`...); unknown when missing. */
+  resourceType?: string
 }
 
 export interface FoundMedia {
@@ -21,7 +23,25 @@ export interface FoundMedia {
   size: number | null
   /** The file name the server suggests, without extension, or null. */
   serverName: string | null
+  /** Set for the list of a stream in pieces. */
+  stream?: StreamKind
 }
+
+/** The lists of streams in pieces, by type. Many servers send them as plain text or XML; their ending names them then. */
+const STREAM_TYPES = new Map<string, StreamKind>([
+  ['application/vnd.apple.mpegurl', 'hls'],
+  ['application/x-mpegurl', 'hls'],
+  ['audio/mpegurl', 'hls'],
+  ['audio/x-mpegurl', 'hls'],
+  ['application/dash+xml', 'dash'],
+])
+const STREAM_ENDINGS = new Map<string, StreamKind>([['m3u8', 'hls'], ['mpd', 'dash']])
+
+/**
+ * A player that plays a stream in pieces fetches each piece with a script (`XHR` or `Fetch`), and the pieces often
+ * look like whole MP4 files of 1-3 MB (seen on Wikimedia Commons 2026-12-19). A file played as it is comes as `Media`.
+ */
+const PIECE_LOADERS = new Set(['XHR', 'Fetch'])
 
 const TYPES: Record<string, [MediaKind, string]> = {
   'video/mp4': ['video', 'mp4'],
@@ -79,9 +99,17 @@ function serverName(headers: MediaAnswer['headers']): string | null {
   return safe === '' ? null : safe
 }
 
+/** The kind of stream list this answer is, or null. A web page is never one, whatever its address ends with. */
+function streamOf(type: string, ext: string): StreamKind | null {
+  const byType = STREAM_TYPES.get(type)
+  if (byType !== undefined) return byType
+  if (type.startsWith('text/html')) return null
+  return STREAM_ENDINGS.get(ext) ?? null
+}
+
 /**
- * The media file this answer delivers, or null. Streams made of pieces (HLS, DASH) are left out, and so is
- * YouTube's own video server, which only ever sends pieces.
+ * The media file this answer delivers, or null. A stream in pieces (HLS, DASH) is found by its list, saved later as
+ * one MP4; its pieces are left out, and so is YouTube's own video server, which only ever sends pieces.
  */
 export function mediaFrom(answer: MediaAnswer): FoundMedia | null {
   if (!isAllowedAddress(answer.url) || (answer.statusCode !== 200 && answer.statusCode !== 206)) return null
@@ -90,11 +118,14 @@ export function mediaFrom(answer: MediaAnswer): FoundMedia | null {
 
   const type = header(answer.headers, 'content-type').split(';')[0].trim().toLowerCase()
   const ext = extensionOf(url.pathname)
+  url.hash = ''
+  const stream = streamOf(type, ext)
+  if (stream !== null) return { url: url.href, kind: 'video', ext: 'mp4', size: null, serverName: null, stream }
+  if (answer.resourceType !== undefined && PIECE_LOADERS.has(answer.resourceType)) return null
   const known = TYPES[type] ?? (UNTYPED.includes(type) && ext in EXTENSIONS ? [EXTENSIONS[ext], ext] : undefined)
   if (known === undefined) return null
   const size = sizeOf(answer)
   if (size !== null && size < MIN_MEDIA_BYTES) return null
-  url.hash = ''
   return { url: url.href, kind: known[0], ext: known[1], size, serverName: serverName(answer.headers) }
 }
 

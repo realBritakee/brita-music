@@ -586,7 +586,13 @@ app.whenReady().then(async () => {
       url: entry.url,
       name: entry.name,
       picture: entry.thumbnail,
-      file: { referer: `${new URL(isAllowedAddress(entry.pageUrl) ? entry.pageUrl : entry.url).origin}/`, ext: entry.ext, kind: entry.kind, size: entry.size },
+      file: {
+        referer: `${new URL(isAllowedAddress(entry.pageUrl) ? entry.pageUrl : entry.url).origin}/`,
+        ext: entry.ext,
+        kind: entry.kind,
+        size: entry.size,
+        ...(entry.stream === undefined ? {} : { stream: entry.stream }),
+      },
     })))
     if (message) console.warn(message)
   }
@@ -791,6 +797,7 @@ app.whenReady().then(async () => {
       if (songs === null || entry.file === undefined) return SONG_MESSAGES.noStart
       // Videos go to the Windows Videos folder, sound into the playlist Downloads (as found files always did).
       const folder = entry.file.kind === 'video' ? videosFolder() : null
+      if (entry.file.stream !== undefined) return songs.addStream({ url: entry.link, referer: entry.file.referer, name: entry.title ?? 'Video', folder: videosFolder() })
       void songs.addFile({ url: entry.link, referer: entry.file.referer, name: entry.title ?? entry.file.kind, ext: entry.file.ext, folder })
       return null
     },
