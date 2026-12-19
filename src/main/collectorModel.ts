@@ -61,7 +61,6 @@ export const COLLECTOR_MESSAGES = {
   noInfo: 'Title and length could not be read. It can still be started.',
   noHelper: 'Get the downloader first; then title and length are read.',
   noLinks: 'The clipboard holds no YouTube video links. Copy one or more links and try again.',
-  notAVideo: 'Open a single YouTube video first. Search pages, playlists and other sites cannot be collected yet.',
   full: `The link collector holds ${MAX_ENTRIES} links at most. Start or remove some first.`,
 } as const
 
@@ -127,7 +126,7 @@ export function sanitizeLinks(value: unknown): string[] {
 export function sanitizeCollectorAction(value: unknown): CollectorAction | null {
   if (typeof value !== 'object' || value === null) return null
   const raw = value as Record<string, unknown>
-  if (raw.type === 'page' || raw.type === 'paste') return { type: raw.type }
+  if (raw.type === 'paste') return { type: 'paste' }
   const links = sanitizeLinks(raw.links)
   if (raw.type === 'remove' || raw.type === 'start') return { type: raw.type, links }
   if (raw.type === 'kind' && (raw.kind === 'audio' || raw.kind === 'video')) return { type: 'kind', links, kind: raw.kind }

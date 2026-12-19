@@ -34,10 +34,10 @@ import { createMiniPlayer } from './miniPlayer.ts'
 import { loadCache, loadCollector, loadFavorites, loadFolders, loadHistory, loadSettings, loadSources, sanitizeFavorites, sanitizePlays, saveCache, saveCollector, saveFavorites, saveFolders, saveHistory, saveSettings, saveSources, sanitizeSettings, type Stamp } from './persist.ts'
 import { createCollector, type Collector } from './collector.ts'
 import { COLLECTOR_MESSAGES, linksIn, sanitizeCollectorAction } from './collectorModel.ts'
-import { createClipboardWatch } from './clipboardWatch.ts'
+import { createAutoCollect } from './autoCollect.ts'
 import { createSources } from './sources.ts'
 import { replaceFile } from './replaceFile.ts'
-import { nameFromPageTitle, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
+import { SONG_MESSAGES } from './songDownloadModel.ts'
 import { createPlaylist } from './playlist.ts'
 import { buildLibrary, scanFolder, withoutVideoFolders } from './scan.ts'
 import { findSong, isSongPath } from './songActions.ts'
@@ -79,10 +79,14 @@ let homePage = ''
 let mediaMenu: MediaMenu | null = null
 /** Links that wait until the person starts them. */
 let collector: Collector | null = null
-/** "Collect copied links": new video links on the clipboard go into the collector. */
-const clipboardWatch = createClipboardWatch(() => clipboard.readText(), (links) => {
-  collector?.add(links)
+/** "Auto collect": every video the Browser opens goes into the collector while it is on. */
+const autoCollect = createAutoCollect((link) => {
+  collector?.add([link])
 })
+/** The address the Browser shows (the app check may name it in a development run). */
+function shownAddress(): string {
+  return (app.isPackaged ? undefined : process.env['BRITA_TEST_VIDEO_URL']) || browser?.state().url || ''
+}
 
 /** Stops a downloader and what it started (its program starts a second process), so no download outlives the app or a cancel. */
 function stopProcessTree(child: ChildProcess): void {
@@ -330,7 +334,7 @@ function storeSettings(data: unknown): void {
   void adblock?.setEnabled(settings.adBlock)
   songs?.setLimit(settings.downloadsAtOnce)
   homePage = settings.homePage
-  clipboardWatch.setEnabled(settings.collectClipboard)
+  autoCollect.setEnabled(settings.autoCollect, shownAddress())
   settingsWrite = settingsWrite
     .then(() => saveSettings(settingsFile(), settings))
     .catch((error: unknown) => console.error('Could not save the settings', error))
@@ -671,7 +675,7 @@ app.whenReady().then(async () => {
     console.error('Could not remove old unfinished downloads', error)
   }
   // Only the app check may name the page address itself (its test site is not on YouTube); the installed program never does.
-  const currentUrl = (): string => (app.isPackaged ? undefined : process.env['BRITA_TEST_VIDEO_URL']) || browser?.state().url || ''
+  const currentUrl = shownAddress
   const pageTitle = (): string => {
     const state = browser?.state()
     return state?.tabs.find((tab) => tab.id === state.activeTab)?.title ?? ''
@@ -758,10 +762,6 @@ app.whenReady().then(async () => {
   ipcMain.handle('collector:action', async (event, value: unknown) => {
     const action = sanitizeCollectorAction(value)
     if (!fromMainWindow(event.sender) || action === null || collector === null) return null
-    if (action.type === 'page') {
-      const link = videoLink(currentUrl())
-      return link === null ? COLLECTOR_MESSAGES.notAVideo : collector.add([link], nameFromPageTitle(pageTitle()))
-    }
     if (action.type === 'paste') {
       const links = linksIn(await clipboard.readText())
       return links.length === 0 ? COLLECTOR_MESSAGES.noLinks : collector.add(links)
@@ -793,7 +793,7 @@ app.whenReady().then(async () => {
     applyTraySetting(settings.closeToTray)
     songs.setLimit(settings.downloadsAtOnce)
     homePage = settings.homePage
-    clipboardWatch.setEnabled(settings.collectClipboard)
+    autoCollect.setEnabled(settings.autoCollect, shownAddress())
     // Not awaited: the window must not wait for uBlock, which is fetched at the first start.
     void adblock.setEnabled(settings.adBlock)
   } catch (error) {
@@ -810,6 +810,7 @@ app.whenReady().then(async () => {
     onTab: ublock.watchTab,
     onState: (state) => {
       songs?.pageChanged()
+      autoCollect.pageShown(shownAddress())
       if (!window.isDestroyed()) window.webContents.send('browser:state', state)
     },
     onPageClick: () => mediaMenu?.close(),
@@ -839,7 +840,6 @@ app.whenReady().then(async () => {
 
 app.on('will-quit', () => {
   songs?.stopAll()
-  clipboardWatch.stop()
   globalShortcut.unregisterAll()
   watcher.close()
   videoWatcher.close()

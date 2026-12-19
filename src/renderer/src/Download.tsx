@@ -1,8 +1,9 @@
-import { ArrowLeft, ArrowRight, Check, Download, History as HistoryIcon, ListPlus, RotateCw, Star } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Download, History as HistoryIcon, ListPlus, RotateCw, Star } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
 import type { BrowserState, MediaGroup } from '../../shared/types'
 import { BookmarkBar, HistoryList, TabBar } from './BrowserBars'
 import { useSong } from './SongStrips'
+import { useMusic } from './store'
 import { useMainState } from './useMainState'
 
 const NOT_STARTED: BrowserState = { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: [], activeTab: 0, bookmarks: [] }
@@ -29,22 +30,14 @@ function DownloadButton() {
   )
 }
 
-/** "Collect": puts the video the Browser shows into the link collector, without downloading it. */
-function CollectButton({ url, onMessage }: { url: string; onMessage: (message: string | null) => void }) {
-  const song = useSong()
-  const onVideo = song.kind !== 'idle' || song.canSave
-  const [collected, setCollected] = useState('')
-  const done = collected !== '' && collected === url
-  const collect = () => {
-    window.brita.collect({ type: 'page' }).then((message) => {
-      onMessage(message)
-      if (message === null) setCollected(url)
-    }).catch((error: unknown) => console.error('Could not collect the page', error))
-  }
-  const label = done ? 'In the link collector' : 'Collect: put this video into the link collector'
+/** "Auto collect": an on/off switch. While it is on, every video opened in the Browser goes into the link collector. */
+function AutoCollectButton() {
+  const on = useMusic((state) => state.prefs.autoCollect)
+  const setPreference = useMusic((state) => state.setPreference)
+  const label = on ? 'Auto collect is on: every video you open goes into the link collector. Click to stop.' : 'Auto collect: put every video you open into the link collector'
   return (
-    <button type="button" className={`browse-btn collect-button${done ? ' on' : ''}`} aria-label="Collect" title={label} disabled={!onVideo} onClick={collect}>
-      {done ? <Check className="i" aria-hidden /> : <ListPlus className="i" aria-hidden />}
+    <button type="button" className={`browse-btn collect-button${on ? ' on' : ''}`} aria-label="Auto collect" aria-pressed={on} title={label} onClick={() => setPreference('autoCollect', !on)}>
+      <ListPlus className="i" aria-hidden />
     </button>
   )
 }
@@ -100,7 +93,6 @@ export function DownloadPage() {
   // What the person is typing; null while the bar just shows the page the view is on.
   const [typed, setTyped] = useState<string | null>(null)
   const [refused, setRefused] = useState(false)
-  const [collectMessage, setCollectMessage] = useState<string | null>(null)
 
   const open = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -117,7 +109,6 @@ export function DownloadPage() {
   useEffect(() => {
     setTyped(null)
     setRefused(false)
-    setCollectMessage(null)
   }, [state.url])
 
   // A bookmark or a history entry opens in the shown tab, and the web page comes back.
@@ -167,12 +158,11 @@ export function DownloadPage() {
         <button type="button" className={`browse-btn${history ? ' on' : ''}`} aria-label="History" aria-pressed={history} title="History" onClick={() => setHistory(!history)}>
           <HistoryIcon className="i" aria-hidden />
         </button>
-        <CollectButton url={state.url} onMessage={setCollectMessage} />
+        <AutoCollectButton />
         <DownloadButton />
       </div>
       <BookmarkBar bookmarks={state.bookmarks} onOpen={openSaved} />
       {refused && <p className="message warn" role="alert">That is not a web address. Use one that starts with http or https, or just type a name.</p>}
-      {collectMessage !== null && <p className="message warn collect-message" role="alert">{collectMessage}</p>}
       {history ? <HistoryList onOpen={openSaved} /> : <ViewBox />}
     </section>
   )

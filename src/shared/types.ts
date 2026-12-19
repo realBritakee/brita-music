@@ -91,8 +91,8 @@ export interface Preferences {
   downloadsAtOnce: number
   /** The address a new tab of the Browser page opens, or '' for YouTube. */
   homePage: string
-  /** Every video link copied in any program goes into the link collector (nothing is downloaded). */
-  collectClipboard: boolean
+  /** Every video opened in the Browser page goes into the link collector (nothing is downloaded until it is started). */
+  autoCollect: boolean
 }
 
 /** What the player remembers between starts. */
@@ -301,8 +301,6 @@ export interface CollectorEntry {
 }
 
 export type CollectorAction =
-  /** The video the Browser page shows. */
-  | { type: 'page' }
   /** Every video link on the clipboard. */
   | { type: 'paste' }
   | { type: 'remove' | 'start'; links: string[] }

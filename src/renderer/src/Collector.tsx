@@ -105,7 +105,7 @@ export function CollectorPage() {
         </div>
       )}
       {entries.length === 0
-        ? <p className="muted transfer-empty">No links yet. Copy YouTube links and press “Paste links”, or press “Collect” in the Browser’s address bar on a video.</p>
+        ? <p className="muted transfer-empty">No links yet. Copy YouTube links and press “Paste links”, or switch on Auto collect (the list button in the Browser’s address bar): every video you open there lands here.</p>
         : <ul className="transfer-list">{entries.map((entry) => <Row key={entry.link} entry={entry} chosen={picked.has(entry.link)} onChoose={(on) => choose(entry.link, on)} run={run} />)}</ul>}
     </div>
   )

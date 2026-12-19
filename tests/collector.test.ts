@@ -4,7 +4,7 @@ import test from 'node:test'
 import { createCollector, type CollectorDeps } from '../src/main/collector.ts'
 import { COLLECTOR_MESSAGES, infoArgs, INFO_TAG, linksIn, MAX_ENTRIES, parseInfoLine, pictureAddress, sanitizeCollector, sanitizeLinks } from '../src/main/collectorModel.ts'
 import { SONG_MESSAGES } from '../src/main/songDownloadModel.ts'
-import { createClipboardWatch } from '../src/main/clipboardWatch.ts'
+import { createAutoCollect } from '../src/main/autoCollect.ts'
 import { createSources } from '../src/main/sources.ts'
 import { collectorTotal, entryInfo } from '../src/renderer/src/collectorText.ts'
 import type { CollectorEntry, DownloadKind } from '../src/shared/types.ts'
@@ -169,25 +169,23 @@ test('the collector holds at most its limit and says so', async () => {
   assert.equal(collector.list().length, MAX_ENTRIES)
 })
 
-test('the clipboard watch collects only links copied after it was switched on, each copy once', async () => {
-  let text = `old ${link(9)}`
-  const got: string[][] = []
-  const watch = createClipboardWatch(async () => text, (links) => got.push(links), 60000)
-  await watch.look()
+test('auto collect takes every video the Browser opens while it is on, each visit once', () => {
+  const got: string[] = []
+  const auto = createAutoCollect((one) => got.push(one))
+  auto.pageShown(link(1))
   assert.deepEqual(got, [], 'off: nothing happens')
-  watch.setEnabled(true)
-  await watch.look()
-  assert.deepEqual(got, [], 'what was there before is not collected')
-  text = `new ${link(1)} and ${link(2)}`
-  await watch.look()
-  await watch.look()
-  text = 'just words'
-  await watch.look()
-  assert.deepEqual(got, [[link(1), link(2)]])
-  watch.setEnabled(false)
-  text = link(3)
-  await watch.look()
-  assert.equal(got.length, 1, 'off again: nothing more')
+  auto.setEnabled(true, `${link(1)}&t=5s`)
+  assert.deepEqual(got, [link(1)], 'switching on takes the video shown right now')
+  auto.pageShown(link(1))
+  auto.pageShown(link(1))
+  assert.equal(got.length, 1, 'a page that reports itself again (or was started meanwhile) is not taken twice')
+  auto.pageShown('https://www.youtube.com/results?search_query=x')
+  auto.pageShown(link(2))
+  auto.pageShown(link(1))
+  assert.deepEqual(got, [link(1), link(2), link(1)], 'search pages are skipped; opening a video again takes it again')
+  auto.setEnabled(false, link(3))
+  auto.pageShown(link(3))
+  assert.equal(got.length, 3, 'off again: nothing more')
 })
 
 test('saved links are found by file in any letter case, and the newest wins', async () => {

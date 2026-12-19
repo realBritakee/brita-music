@@ -161,9 +161,9 @@ const ADBLOCK_OPTIONS: Option[] = [
   { value: 'on', label: 'Block ads and trackers' },
   { value: 'off', label: 'Do not block' },
 ]
-const CLIPBOARD_OPTIONS: Option[] = [
+const AUTO_COLLECT_OPTIONS: Option[] = [
   { value: 'off', label: 'Off' },
-  { value: 'on', label: 'Put copied video links into the link collector' },
+  { value: 'on', label: 'Collect every video I open in the Browser' },
 ]
 
 /** One plain sentence about the ad blocker; empty when there is nothing to say. */
@@ -213,7 +213,7 @@ function StartPageField() {
 function BrowserSettings() {
   const adBlock = useMusic((state) => state.prefs.adBlock)
   const atOnce = useMusic((state) => state.prefs.downloadsAtOnce)
-  const collectClipboard = useMusic((state) => state.prefs.collectClipboard)
+  const autoCollect = useMusic((state) => state.prefs.autoCollect)
   const setPreference = useMusic((state) => state.setPreference)
   const [state, setState] = useState<AdblockState | null>(null)
   useEffect(() => {
@@ -254,12 +254,12 @@ function BrowserSettings() {
         onChange={(value) => setPreference('downloadsAtOnce', Number(value))}
       />
       <ChoiceField
-        id="setting-collect-clipboard"
-        label="Collect copied links"
-        hint="A YouTube video link you copy in any program goes into the link collector. Nothing is downloaded until you press Start."
-        value={collectClipboard ? 'on' : 'off'}
-        options={CLIPBOARD_OPTIONS}
-        onChange={(value) => setPreference('collectClipboard', value === 'on')}
+        id="setting-auto-collect"
+        label="Auto collect"
+        hint="Every YouTube video you open in the Browser goes into the link collector. Nothing is downloaded until you press Start. The list button in the Browser's address bar switches it too."
+        value={autoCollect ? 'on' : 'off'}
+        options={AUTO_COLLECT_OPTIONS}
+        onChange={(value) => setPreference('autoCollect', value === 'on')}
       />
     </section>
   )

@@ -1236,8 +1236,8 @@ async function checkDownloadsPage(mainPage) {
   }
 }
 
-// Step 4: the link collector. Links come from the clipboard ("Paste links" and the copied-links switch) and from the
-// Collect button of the Browser; the stand-in helper reads their titles. Two entries stay for the second start.
+// Step 4: the link collector. Links come from the clipboard ("Paste links") and from Auto collect in the Browser (every
+// video opened while it is on); the stand-in helper reads their titles. Two entries stay for the second start.
 const collectorLink = `[...document.querySelectorAll('.top-link')].find((item) => item.textContent === 'Collector')`
 const collectNames = `[...document.querySelectorAll('.collect .transfer-name')].map((item) => item.textContent)`
 const collectInfos = `[...document.querySelectorAll('.collect .transfer-info')].map((item) => item.textContent)`
@@ -1278,33 +1278,44 @@ async function checkCollector(mainPage) {
     report(await waitFor(page, `${collectList()}.then((list) => list.map((entry) => entry.kind).join(' ') === 'audio audio video')`, 3000), 'the third row is switched to video')
     report((await page(collectInfos))[2].includes('Music video (MP4)'), 'and its line says so', (await page(collectInfos))[2])
 
-    // The Collect button of the Browser takes the video the page shows.
-    process.env.BRITA_TEST_VIDEO_URL = ytLink(ids[3])
+    // Auto collect: the list button of the Browser is an on/off switch; while on, every video opened goes into the collector.
+    const autoButton = `document.querySelector('.collect-button')`
+    const showPage = async (address) => {
+      process.env.BRITA_TEST_VIDEO_URL = address
+      await page(`window.brita.moveBrowser('reload')`)
+      await sleep(800)
+    }
+    const count = () => page(`${collectList()}.then((list) => list.length)`)
     await page(`${browserLink}.click()`)
-    await page(`window.brita.moveBrowser('reload')`)
-    report(await waitFor(page, `document.querySelector('.collect-button')?.disabled === false`, 5000), 'on a video page the Collect button is on')
-    await page(`document.querySelector('.collect-button').click()`)
-    report(await waitFor(page, `document.querySelector('.collect-button.on') !== null`, 3000), 'after a click it shows the video is collected')
-    report(await waitFor(page, `${collectList()}.then((list) => list.length === 4 && list[3].link === ${JSON.stringify(ytLink(ids[3]))})`, 5000), 'the shown video is the fourth entry')
-    process.env.BRITA_TEST_VIDEO_URL = 'https://www.youtube.com/results?search_query=x'
-    await page(`window.brita.moveBrowser('reload')`)
-    report(await waitFor(page, `document.querySelector('.collect-button')?.disabled === true`, 5000), 'on a search page the Collect button is off')
-
-    // "Collect copied links": only links copied while it is on.
+    await showPage('https://www.youtube.com/results?search_query=x')
+    report(await waitFor(page, `${autoButton}?.getAttribute('aria-pressed') === 'false'`, 5000), 'Auto collect starts off')
+    await showPage(ytLink(ids[3]))
+    report((await count()) === 3, 'while it is off, opening a video collects nothing')
+    await page(`${autoButton}.click()`)
+    report(await waitFor(page, `${autoButton}.getAttribute('aria-pressed') === 'true' && ${autoButton}.classList.contains('on')`, 3000), 'a click switches it on, and the button shows it')
+    report(await waitFor(page, `${collectList()}.then((list) => list.length === 4 && list[3].link === ${JSON.stringify(ytLink(ids[3]))})`, 5000), 'switching it on takes the video shown right now')
+    await showPage(ytLink(ids[3]))
+    report((await count()) === 4, 'the same video reloading is not taken twice')
+    await showPage('https://www.youtube.com/results?search_query=y')
+    await showPage(ytLink(ids[5]))
+    report(await waitFor(page, `${collectList()}.then((list) => list.length === 5 && list[4].link === ${JSON.stringify(ytLink(ids[5]))})`, 5000), 'every further video opened is collected; search pages are not')
+    report(filesNow().length === filesBefore.length, 'auto collect downloads nothing')
+    await page(`${autoButton}.click()`)
+    report(await waitFor(page, `${autoButton}.getAttribute('aria-pressed') === 'false'`, 3000), 'a second click switches it off')
+    await showPage(ytLink(ids[4]))
+    report((await count()) === 5, 'switched off, opening a video collects nothing')
+    // Switching on takes the shown video, so a search page is shown before the Settings switch is tried.
+    await showPage('https://www.youtube.com/results?search_query=z')
     await page(`${gear}.click()`)
-    await waitFor(page, `document.querySelector('#setting-collect-clipboard') !== null`, 3000)
-    report((await page(`document.querySelector('#setting-collect-clipboard').value`)) === 'off', 'the switch "Collect copied links" starts off')
-    await clipboard.writeText(ytLink(ids[4]))
-    await page(setChoice('setting-collect-clipboard', 'on'))
-    await sleep(1500)
-    report((await page(`${collectList()}.then((list) => list.length)`)) === 4, 'a link copied before the switch went on is not collected')
-    await clipboard.writeText(`copied ${ytLink(ids[5])}`)
-    report(await waitFor(page, `${collectList()}.then((list) => list.some((entry) => entry.link === ${JSON.stringify(ytLink(ids[5]))}))`, 5000), 'with the switch on, a copied link appears in the collector')
-    await page(setChoice('setting-collect-clipboard', 'off'))
+    await waitFor(page, `document.querySelector('#setting-auto-collect') !== null`, 3000)
+    report((await page(`document.querySelector('#setting-auto-collect').value`)) === 'off', 'Settings shows the same switch, off')
+    await page(setChoice('setting-auto-collect', 'on'))
     await sleep(300)
-    await clipboard.writeText(ytLink(ids[4]))
-    await sleep(2000)
-    report((await page(`${collectList()}.then((list) => list.length)`)) === 5, 'with the switch off again, copying adds nothing')
+    await page(`${browserLink}.click()`)
+    report(await waitFor(page, `${autoButton}?.getAttribute('aria-pressed') === 'true'`, 3000), 'switched on in Settings, the Browser button is on too')
+    await page(`${autoButton}.click()`)
+    await waitFor(page, `${autoButton}.getAttribute('aria-pressed') === 'false'`, 3000)
+    report((await count()) === 5, 'nothing extra was collected while switching')
 
     // Remove, then start one: it leaves the collector and is saved through the queue.
     await page(`${collectorLink}.click()`)

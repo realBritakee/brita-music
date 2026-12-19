@@ -160,7 +160,7 @@ export const DEFAULT_SETTINGS: Settings = {
   adBlock: true,
   downloadsAtOnce: DEFAULT_DOWNLOADS_AT_ONCE,
   homePage: '',
-  collectClipboard: false,
+  autoCollect: false,
 }
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -191,7 +191,7 @@ export function sanitizeSettings(data: unknown): Settings {
     adBlock: raw.adBlock !== false,
     downloadsAtOnce: DOWNLOADS_AT_ONCE_CHOICES.find((count) => count === raw.downloadsAtOnce) ?? DEFAULT_DOWNLOADS_AT_ONCE,
     homePage: (typeof raw.homePage === 'string' ? startPageFrom(raw.homePage) : null) ?? '',
-    collectClipboard: raw.collectClipboard === true,
+    autoCollect: raw.autoCollect === true,
   }
 }
 
