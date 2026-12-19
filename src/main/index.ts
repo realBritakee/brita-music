@@ -756,7 +756,7 @@ app.whenReady().then(async () => {
     },
     report: (entries) => toUi('collector:list', entries),
     // null from the queue means "started", so it must not fall through to a message.
-    start: (link, kind, title) => (songs === null ? SONG_MESSAGES.noStart : songs.downloadLink(link, kind, title)),
+    start: (link, kind, title, list) => (songs === null ? SONG_MESSAGES.noStart : songs.downloadLink(link, kind, title, list)),
   })
   ipcMain.handle('collector:list', (event) => (fromMainWindow(event.sender) ? collector?.list() ?? [] : []))
   ipcMain.handle('collector:action', async (event, value: unknown) => {

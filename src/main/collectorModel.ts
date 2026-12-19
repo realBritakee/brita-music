@@ -1,6 +1,6 @@
 // Rules of the link collector. Plain functions, so they can be tested without Electron or the helper.
-import type { CollectorAction, CollectorEntry, DownloadKind } from '../shared/types.ts'
-import { lastError, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
+import type { CollectorAction, CollectorEntry, DownloadKind, PlaylistPlace } from '../shared/types.ts'
+import { lastError, playlistId, playlistLink, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
 
 /** The most entries the collector keeps; links beyond that are not added. */
 export const MAX_ENTRIES = 500
@@ -8,16 +8,24 @@ export const MAX_ENTRIES = 500
 /** Addresses of YouTube in a text, with or without "https://" in front. */
 const YOUTUBE_IN_TEXT = /(?:https?:\/\/)?(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be)\/[^\s<>"'`]+/gi
 
-/** Every single YouTube video named in a text (one link, a list, a whole copied page), clean, each once, in order. */
+/**
+ * Every YouTube video and playlist named in a text (one link, a list, a whole copied page), clean, each once, in order.
+ * A video opened inside a playlist counts as the playlist; inside a Mix, as the video.
+ */
 export function linksIn(text: unknown): string[] {
   if (typeof text !== 'string') return []
   const found: string[] = []
   for (const match of text.slice(0, 200000).matchAll(YOUTUBE_IN_TEXT)) {
     const raw = /^https?:\/\//i.test(match[0]) ? match[0] : `https://${match[0]}`
-    const link = videoLink(raw)
+    const link = playlistLink(raw) ?? videoLink(raw)
     if (link !== null && !found.includes(link)) found.push(link)
   }
   return found
+}
+
+/** True for a clean playlist address (an entry that still has to be read and expanded into its songs). */
+export function isPlaylist(link: string): boolean {
+  return playlistLink(link) === link
 }
 
 /** The 11-letter id of a clean video address. */
@@ -57,10 +65,83 @@ export function parseInfoLine(line: string): { title: string; duration: number |
   return { title, duration: rest.slice(0, cut).trim() !== '' && Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds) : null }
 }
 
+export const LIST_TAG = 'BRITA-LIST'
+export const ITEM_TAG = 'BRITA-ITEM'
+
+/**
+ * The helper's arguments for reading a playlist without saving anything: only its list (`--flat-playlist`, one
+ * request per hundred songs), at most as many songs as the collector holds. Each song prints a line of the playlist
+ * and a line of its own (checked on the real helper 2026-12-19). Titles come last, because they may hold the separator.
+ */
+export function listArgs(link: string): string[] {
+  return [
+    '--ignore-config', '--flat-playlist', '--no-warnings', '--no-cache-dir',
+    '--encoding', 'utf-8',
+    '--playlist-end', String(MAX_ENTRIES),
+    '--print', `${LIST_TAG}|%(playlist_count)s|%(playlist_title)s`,
+    '--print', `${ITEM_TAG}|%(playlist_index)s|%(id)s|%(duration)s|%(title)s`,
+    '--', link,
+  ]
+}
+
+export interface PlaylistSong {
+  position: number
+  link: string
+  title: string
+  duration: number | null
+}
+
+export interface PlaylistInfo {
+  title: string
+  total: number
+  songs: PlaylistSong[]
+}
+
+/** Songs a playlist lists but nobody can play any more. */
+const GONE_TITLES = new Set(['[private video]', '[deleted video]'])
+
+const wholeOrNull = (text: string): number | null => {
+  const value = Number(text)
+  return text.trim() !== '' && Number.isFinite(value) && value >= 0 ? Math.round(value) : null
+}
+
+/** One song line of `listArgs`, or null if it is not one or the song is gone. */
+function parseItemLine(rest: string): PlaylistSong | null {
+  const [position, id, duration, ...title] = rest.split('|')
+  const link = videoLink(`https://www.youtube.com/watch?v=${id ?? ''}`)
+  const place = wholeOrNull(position ?? '')
+  const name = title.join('|').trim()
+  if (link === null || place === null || place < 1 || GONE_TITLES.has(name.toLowerCase())) return null
+  return { position: place, link, title: name, duration: wholeOrNull(duration ?? '') }
+}
+
+/** Reads what `listArgs` printed: the playlist's title and size, and its songs in order, each once. Null without a playlist line. */
+export function parseListOutput(stdout: string): PlaylistInfo | null {
+  let head: { title: string; total: number | null } | null = null
+  const songs: PlaylistSong[] = []
+  for (const line of stdout.split(/\r?\n/)) {
+    if (line.startsWith(`${LIST_TAG}|`) && head === null) {
+      const rest = line.slice(LIST_TAG.length + 1)
+      const cut = rest.indexOf('|')
+      if (cut >= 0) head = { total: wholeOrNull(rest.slice(0, cut)), title: rest.slice(cut + 1).trim() }
+    } else if (line.startsWith(`${ITEM_TAG}|`)) {
+      const song = parseItemLine(line.slice(ITEM_TAG.length + 1))
+      if (song !== null && !songs.some((known) => known.link === song.link)) songs.push(song)
+    }
+  }
+  if (head === null) return null
+  songs.sort((a, b) => a.position - b.position)
+  const last = songs[songs.length - 1]?.position ?? 0
+  return { title: head.title === '' || head.title === 'NA' ? 'YouTube playlist' : head.title, total: Math.max(head.total ?? 0, last), songs }
+}
+
 export const COLLECTOR_MESSAGES = {
   noInfo: 'Title and length could not be read. It can still be started.',
   noHelper: 'Get the downloader first; then title and length are read.',
-  noLinks: 'The clipboard holds no YouTube video links. Copy one or more links and try again.',
+  noLinks: 'The clipboard holds no YouTube video or playlist links. Copy one or more links and try again.',
+  noList: 'This playlist could not be read. Is it private, or was it removed?',
+  emptyList: 'This playlist holds no songs that can be saved.',
+  listWaits: 'A playlist is still being read. Start it once its songs are listed.',
   full: `The link collector holds ${MAX_ENTRIES} links at most. Start or remove some first.`,
 } as const
 
@@ -78,12 +159,32 @@ export function newEntry(link: string, title: string | null, kind: DownloadKind 
 
 const isPicture = (value: unknown): value is string => typeof value === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value) && value.length < 300000
 
+/** The group of a playlist song, as the expansion made it: the songs of one playlist share it. */
+export function placeIn(list: string, title: string, position: number, total: number): PlaylistPlace {
+  return { id: playlistId(list), title, position, total }
+}
+
+const isWhole = (value: unknown, least: number): value is number => typeof value === 'number' && Number.isInteger(value) && value >= least && value <= 100000
+
+/** A stored playlist place, checked; null if it is not one. */
+function sanitizePlace(value: unknown): PlaylistPlace | null {
+  if (typeof value !== 'object' || value === null) return null
+  const raw = value as Record<string, unknown>
+  if (typeof raw.id !== 'string' || playlistLink(`https://www.youtube.com/playlist?list=${raw.id}`) === null) return null
+  if (typeof raw.title !== 'string' || !isWhole(raw.position, 1) || !isWhole(raw.total, 1)) return null
+  return { id: raw.id, title: raw.title.slice(0, 300), position: raw.position, total: Math.max(raw.total, raw.position) }
+}
+
+/** A stored address: a clean video, or a clean playlist that waits to be read. */
+const storedLink = (value: unknown): string | null => videoLink(value) ?? (typeof value === 'string' && isPlaylist(value) ? value : null)
+
 /** One stored entry, checked; null if it is not one. An entry that was being read is read again. */
 function sanitizeEntry(value: unknown): CollectorEntry | null {
   if (typeof value !== 'object' || value === null) return null
   const raw = value as Record<string, unknown>
-  const link = videoLink(raw.link)
+  const link = storedLink(raw.link)
   if (link === null) return null
+  const place = isPlaylist(link) ? null : sanitizePlace(raw.list)
   const title = typeof raw.title === 'string' && raw.title.trim() !== '' ? raw.title.slice(0, 300) : null
   const duration = typeof raw.duration === 'number' && Number.isFinite(raw.duration) && raw.duration >= 0 ? Math.round(raw.duration) : null
   const state = raw.state === 'ready' || raw.state === 'problem' ? raw.state : 'reading'
@@ -95,6 +196,7 @@ function sanitizeEntry(value: unknown): CollectorEntry | null {
     kind: raw.kind === 'video' ? 'video' : 'audio',
     state,
     message: state === 'problem' && typeof raw.message === 'string' ? raw.message.slice(0, 300) : null,
+    ...(place === null ? {} : { list: place }),
   }
 }
 
@@ -111,12 +213,12 @@ export function sanitizeCollector(data: unknown): CollectorEntry[] {
   return entries
 }
 
-/** A list of links sent by the page, checked: only clean video addresses, each once. */
+/** A list of links sent by the page, checked: only clean video and playlist addresses, each once. */
 export function sanitizeLinks(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   const links: string[] = []
   for (const item of value.slice(0, MAX_ENTRIES)) {
-    const link = videoLink(item)
+    const link = storedLink(item)
     if (link !== null && link === item && !links.includes(link)) links.push(link)
   }
   return links

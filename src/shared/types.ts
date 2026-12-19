@@ -298,6 +298,22 @@ export interface CollectorEntry {
   /** `reading` while title and length are fetched; `problem` when that failed (`message` says why; it can still be started). */
   state: 'reading' | 'ready' | 'problem'
   message: string | null
+  /**
+   * Set for a song of a playlist: it is saved into a folder named after the playlist, numbered by `position`.
+   * A playlist link that is not read yet is an entry of its own, without this, whose `link` is the playlist address.
+   */
+  list?: PlaylistPlace
+}
+
+/** Where a collected song sits in its playlist. */
+export interface PlaylistPlace {
+  /** The playlist's id; songs with the same id form one group. */
+  id: string
+  title: string
+  /** Its place in the playlist, from 1. */
+  position: number
+  /** How many songs the playlist has. */
+  total: number
 }
 
 export type CollectorAction =

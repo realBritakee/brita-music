@@ -1272,7 +1272,7 @@ async function checkCollector(mainPage) {
     report((await page(`document.querySelectorAll('.collect').length`)) === 3, 'pasting the same links again adds nothing twice')
     await clipboard.writeText('just words')
     await page(`document.querySelector('.collect-paste').click()`)
-    report(await waitFor(page, `/no YouTube video links/.test(document.querySelector('.collector .message')?.textContent ?? '')`, 3000), 'a clipboard without links gets a plain message')
+    report(await waitFor(page, `/no YouTube video or playlist links/.test(document.querySelector('.collector .message')?.textContent ?? '')`, 3000), 'a clipboard without links gets a plain message')
 
     await page(`document.querySelectorAll('.collect')[2].querySelectorAll('.kind-switch button')[1].click()`)
     report(await waitFor(page, `${collectList()}.then((list) => list.map((entry) => entry.kind).join(' ') === 'audio audio video')`, 3000), 'the third row is switched to video')
@@ -1340,6 +1340,8 @@ async function checkCollector(mainPage) {
     await page(`document.querySelector('.transfer-again').click()`)
     report(await waitFor(page, `${entryInfos}.some((text) => text.includes('the old file was replaced'))`, 10000), '"Download again" ends with the old file replaced', (await page(entryInfos)).join(' | '))
     report(fs.readFileSync(saved, 'utf8') !== 'old content' && !filesNow().some((name) => name.includes('kira-new')), 'the file has the new content under its old name, and nothing is left over')
+
+    await checkCollectorPlaylist(page)
   } finally {
     delete process.env.BRITA_TEST_VIDEO_URL
     delete process.env.BRITA_FAKE_YTDLP
@@ -1347,7 +1349,43 @@ async function checkCollector(mainPage) {
     await page(`window.brita.clearDownloads()`)
     for (const name of filesNow().filter((file) => !filesBefore.includes(file))) fs.rmSync(path.join(downloads, name), { force: true })
     await page(clickNav('All songs'))
+    // The app watches the folder it showed, so Windows may hold it for a moment.
+    fs.rmSync(path.join(fs.realpathSync.native(music), 'Fake Road trip'), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
+}
+
+// Step 5: a pasted playlist link becomes a group of its songs (the stand-in lists three, one of them private); the
+// chosen songs are saved numbered into a folder named after the playlist, which then is a playlist in the app.
+async function checkCollectorPlaylist(page) {
+  const { clipboard } = require('electron')
+  const folder = path.join(fs.realpathSync.native(music), 'Fake Road trip')
+  const groupName = `document.querySelector('.collect-group-name')?.textContent`
+  await page(`${collectorLink}.click()`)
+  const before = await page(`${collectList()}.then((list) => list.length)`)
+  await clipboard.writeText('https://www.youtube.com/watch?v=dddddddddd3&list=PLdddddddddddddddd&index=3')
+  await page(`document.querySelector('.collect-paste').click()`)
+  report(await waitFor(page, `${groupName} === 'Fake: Road trip?'`, 10000), 'a pasted link of a video inside a playlist becomes the playlist, shown as a group', String(await page(groupName)))
+  report(await waitFor(page, `document.querySelectorAll('.collect-songs .collect').length === 2`, 3000), 'the group lists the two songs that can be saved, not the private one')
+  report((await page(`[...document.querySelectorAll('.collect-songs .collect-place')].map((item) => item.textContent).join(' ')`)) === '1 3', 'each song shows its place in the playlist')
+  report(/2 songs of 3/.test(await page(`document.querySelector('.collect-group-head .transfer-info')?.textContent ?? ''`)), 'the header says how many of the playlist wait')
+  report(!fs.existsSync(folder), 'reading the playlist saved nothing')
+
+  await page(`document.querySelector('.collect-group-check').click()`)
+  report(await waitFor(page, `[...document.querySelectorAll('.collect-songs .collect-check')].every((box) => box.checked)`, 3000), 'the group box chooses all its songs')
+  await page(`document.querySelector('.collect-group-check').click()`)
+  report(await waitFor(page, `[...document.querySelectorAll('.collect-songs .collect-check')].every((box) => !box.checked)`, 3000), 'and a second click chooses none')
+
+  await page(`document.querySelector('.collect-group-check').click()`)
+  process.env.BRITA_FAKE_YTDLP = 'ok'
+  await page(`document.querySelector('.collect-start-chosen').click()`)
+  report(await waitFor(page, `document.querySelector('.collect-group') === null && document.querySelectorAll('.collect').length === ${before}`, 5000), '"Start selected" moves the playlist out of the collector')
+  const wanted = ['01 - Fake Tune dddddddddd1.m4a', '03 - Fake Tune dddddddddd3.m4a']
+  report(await until(() => fs.existsSync(folder) && wanted.every((name) => fs.existsSync(path.join(folder, name))), 10000), 'the songs are saved numbered into a folder named after the playlist', fs.existsSync(folder) ? fs.readdirSync(folder).join(', ') : 'no folder')
+  report(await waitFor(page, `[...document.querySelectorAll('.s-item')].some((item) => item.textContent === 'Fake Road trip')`, 15000), 'the folder is a playlist in the app')
+  await page(clickNav('Fake Road trip'))
+  // Saved songs carry no title tag, so the file name (with its number) names them.
+  report(await waitFor(page, `${titles}.join('|') === '01 - Fake Tune dddddddddd1|03 - Fake Tune dddddddddd3'`, 5000), 'the playlist shows the songs in the playlist order', (await page(titles)).join(', '))
+  delete process.env.BRITA_FAKE_YTDLP
 }
 
 async function checkCollectorAfterRestart(mainPage) {

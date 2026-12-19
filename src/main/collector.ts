@@ -1,6 +1,7 @@
 // The link collector: links wait here with title, length and picture until the person starts them into the queue.
-import type { CollectorEntry, DownloadKind } from '../shared/types.ts'
-import { COLLECTOR_MESSAGES, infoArgs, infoProblem, MAX_ENTRIES, newEntry, parseInfoLine, pictureAddress } from './collectorModel.ts'
+import type { CollectorEntry, DownloadKind, PlaylistPlace } from '../shared/types.ts'
+import { COLLECTOR_MESSAGES, infoArgs, infoProblem, isPlaylist, listArgs, MAX_ENTRIES, newEntry, parseInfoLine, parseListOutput, pictureAddress, placeIn, type PlaylistInfo } from './collectorModel.ts'
+import { SONG_MESSAGES } from './songDownloadModel.ts'
 
 /** How many links are read at the same time. */
 const READ_AT_ONCE = 2
@@ -15,8 +16,8 @@ export interface CollectorDeps {
   /** Fetches a picture and gives it back as a data address, or null. */
   picture(address: string): Promise<string | null>
   report(entries: CollectorEntry[]): void
-  /** Puts a link into the download queue. Plain words if it cannot start, else null. */
-  start(link: string, kind: DownloadKind, title: string | null): string | null
+  /** Puts a link into the download queue; a playlist song names its playlist. Plain words if it cannot start, else null. */
+  start(link: string, kind: DownloadKind, title: string | null, list: PlaylistPlace | null): string | null
 }
 
 export interface Collector {
@@ -68,7 +69,74 @@ export function createCollector(deps: CollectorDeps): Collector {
     }
   }
 
+  /** Plain words for a playlist that could not be read. */
+  function listProblem(stderr: string): string {
+    const reason = infoProblem(stderr)
+    return reason === SONG_MESSAGES.ageOrLogin ? reason : COLLECTOR_MESSAGES.noList
+  }
+
+  async function readList(exe: string, link: string): Promise<PlaylistInfo | string> {
+    try {
+      const ended = await deps.run(exe, listArgs(link))
+      const info = parseListOutput(ended.stdout)
+      if (ended.code === 0 && info !== null) return info.songs.length === 0 ? COLLECTOR_MESSAGES.emptyList : info
+      console.error('Could not read a collected playlist', ended.code, ended.stderr.slice(-600))
+      return listProblem(ended.stderr)
+    } catch (error) {
+      console.error('The downloader could not read a collected playlist', error)
+      return COLLECTOR_MESSAGES.noList
+    }
+  }
+
+  /**
+   * The playlist's entry makes way for its songs, in its place and with its choice of song or video. A song that
+   * waits on its own already joins the group; one in another playlist stays there. Songs beyond the limit are left out.
+   */
+  function expand(link: string, info: PlaylistInfo): void {
+    const at = entries.findIndex((entry) => entry.link === link)
+    if (at < 0) return
+    const kind = entries[at].kind
+    const joining = new Set(info.songs.map((song) => song.link))
+    const before = entries.slice(0, at).filter((entry) => !joining.has(entry.link) || entry.list !== undefined)
+    const after = entries.slice(at + 1).filter((entry) => !joining.has(entry.link) || entry.list !== undefined)
+    const taken = new Set([...before, ...after].map((entry) => entry.link))
+    const room = MAX_ENTRIES - before.length - after.length
+    const group: CollectorEntry[] = info.songs
+      .filter((song) => !taken.has(song.link))
+      .slice(0, Math.max(0, room))
+      .map((song) => ({ ...newEntry(song.link, song.title === '' ? null : song.title, kind), duration: song.duration, state: 'ready' as const, list: placeIn(link, info.title, song.position, info.total) }))
+    entries = [...before, ...group, ...after]
+    changed()
+    const first = group[0]
+    if (first !== undefined) void pictureOfGroup(first.link)
+  }
+
+  /** The group's header shows the picture of its first song. */
+  async function pictureOfGroup(link: string): Promise<void> {
+    const picture = await readPicture(link)
+    const entry = entries.find((item) => item.link === link)
+    if (picture === null || entry === undefined) return
+    entry.picture = picture
+    changed()
+  }
+
+  async function readPlaylist(exe: string, link: string): Promise<void> {
+    reading.add(link)
+    const info = await readList(exe, link)
+    reading.delete(link)
+    const entry = entries.find((item) => item.link === link)
+    if (entry !== undefined && typeof info === 'string') {
+      Object.assign(entry, { state: 'problem', message: info })
+      changed()
+    } else if (entry !== undefined && typeof info !== 'string') {
+      if (entry.title === null) entry.title = info.title
+      expand(link, info)
+    }
+    pumpReading()
+  }
+
   async function read(exe: string, link: string): Promise<void> {
+    if (isPlaylist(link)) return readPlaylist(exe, link)
     reading.add(link)
     const before = entries.find((entry) => entry.link === link)
     const [info, picture] = await Promise.all([readInfo(exe, link), before?.picture ? Promise.resolve(before.picture) : readPicture(link)])
@@ -160,7 +228,12 @@ export function createCollector(deps: CollectorDeps): Collector {
       const started = new Set<string>()
       for (const entry of entries) {
         if (!chosen.has(entry.link)) continue
-        const message = deps.start(entry.link, entry.kind, entry.title)
+        // A playlist that is not listed yet has no songs to start.
+        if (isPlaylist(entry.link)) {
+          if (entry.state === 'reading') refusal ??= COLLECTOR_MESSAGES.listWaits
+          continue
+        }
+        const message = deps.start(entry.link, entry.kind, entry.title, entry.list ?? null)
         if (message === null) started.add(entry.link)
         else refusal ??= message
       }

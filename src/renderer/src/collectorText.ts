@@ -2,9 +2,16 @@
 import type { CollectorEntry } from '../../shared/types.ts'
 import { formatTime } from './time.ts'
 
+/** A playlist link that is not listed yet (its songs replace it once it is read). */
+export function isPlaylistEntry(entry: CollectorEntry): boolean {
+  return entry.link.startsWith('https://www.youtube.com/playlist?list=')
+}
+
 /** The line under an entry's title: its length and what it is saved as, or why it waits. */
 export function entryInfo(entry: CollectorEntry): string {
   const kind = entry.kind === 'video' ? 'Music video (MP4)' : 'Song (M4A)'
+  if (entry.state === 'reading' && isPlaylistEntry(entry)) return entry.message ?? `Playlist · reading its songs · ${kind}`
+  if (entry.state === 'problem' && isPlaylistEntry(entry)) return `Playlist · ${entry.message ?? ''}`
   if (entry.state === 'reading') return entry.message ?? `Reading title and length · ${kind}`
   const parts = [entry.duration === null ? null : formatTime(entry.duration), kind, entry.state === 'problem' ? entry.message : null]
   return parts.filter((part) => part !== null).join(' · ')
@@ -15,11 +22,39 @@ export function collectorTotal(entries: CollectorEntry[]): string {
   if (entries.length === 0) return 'Links wait here until you start them.'
   const videos = entries.filter((entry) => entry.kind === 'video').length
   const reading = entries.filter((entry) => entry.state === 'reading').length
+  const lists = new Set(entries.map((entry) => entry.list?.id).filter((id) => id !== undefined)).size
   const parts = [
     entries.length === 1 ? '1 link' : `${entries.length} links`,
+    lists === 0 ? null : `${lists === 1 ? '1 playlist' : `${lists} playlists`}`,
     `${entries.length - videos} as songs`,
     `${videos} as videos`,
     reading === 0 ? null : `${reading} being read`,
   ]
   return parts.filter((part) => part !== null).join(' · ')
+}
+
+/** Entries in the order of the list, with the songs of one playlist together as a group. */
+export type CollectorBlock = { type: 'single'; entry: CollectorEntry } | { type: 'group'; id: string; title: string; total: number; entries: CollectorEntry[] }
+
+export function collectorBlocks(entries: CollectorEntry[]): CollectorBlock[] {
+  const blocks: CollectorBlock[] = []
+  for (const entry of entries) {
+    const list = entry.list
+    const last = blocks[blocks.length - 1]
+    if (list === undefined) blocks.push({ type: 'single', entry })
+    else if (last?.type === 'group' && last.id === list.id) last.entries.push(entry)
+    else blocks.push({ type: 'group', id: list.id, title: list.title, total: list.total, entries: [entry] })
+  }
+  return blocks
+}
+
+/** The line under a playlist's title: how many of its songs wait, and what they are saved as. */
+export function groupInfo(entries: CollectorEntry[], total: number): string {
+  const songs = entries.length === 1 ? '1 song' : `${entries.length} songs`
+  const count = entries.length < total ? `${songs} of ${total}` : songs
+  const videos = entries.filter((entry) => entry.kind === 'video').length
+  let kind = `${videos} as music videos`
+  if (videos === 0) kind = 'as songs (M4A)'
+  else if (videos === entries.length) kind = 'as music videos (MP4)'
+  return `Playlist · ${count} · ${kind} · saved into a folder of its name`
 }

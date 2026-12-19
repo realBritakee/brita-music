@@ -1,5 +1,12 @@
-// "Auto collect": while it is on, every video the Browser opens goes into the link collector (nothing is downloaded).
-import { videoLink } from './songDownloadModel.ts'
+// "Auto collect": while it is on, every video and playlist page the Browser opens goes into the link collector (nothing is downloaded).
+import { playlistLink, videoLink } from './songDownloadModel.ts'
+
+/** What a shown address offers: a video (also one played inside a playlist), or a playlist's own page. */
+function linkOf(address: string): string | null {
+  const video = videoLink(address)
+  if (video !== null) return video
+  return /^https?:\/\/[^/]+\/playlist\?/i.test(address) ? playlistLink(address) : null
+}
 
 export interface AutoCollect {
   /** Switches it on or off; switching on also collects the video shown right now. */
@@ -15,7 +22,7 @@ export function createAutoCollect(add: (link: string) => void): AutoCollect {
 
   function pageShown(address: string): void {
     if (!on) return
-    const link = videoLink(address)
+    const link = linkOf(address)
     if (link === last) return
     last = link
     if (link !== null) add(link)

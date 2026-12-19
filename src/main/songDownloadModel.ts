@@ -32,6 +32,50 @@ export function videoLink(address: unknown): string | null {
   return `https://www.youtube.com/watch?v=${id}`
 }
 
+const LIST_ID = /^[A-Za-z0-9_-]{12,64}$/
+/** Lists that are not a fixed playlist: YouTube Mixes (endless, made per person) and the personal lists that need a sign-in. */
+const NOT_A_PLAYLIST = /^(?:RD|WL$|LL$|LM$)/
+
+/**
+ * The one address a playlist is read from: rebuilt from its id, so nothing else of the page address reaches the helper.
+ * A playlist page and a video opened inside a playlist both name it; a Mix or a personal list does not. Null otherwise.
+ */
+export function playlistLink(address: unknown): string | null {
+  if (typeof address !== 'string') return null
+  let url: URL
+  try {
+    url = new URL(address)
+  } catch {
+    return null
+  }
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !YOUTUBE_HOSTS.has(url.hostname.toLowerCase())) return null
+  if (url.pathname !== '/playlist' && url.pathname !== '/watch') return null
+  const id = url.searchParams.get('list')
+  if (id === null || !LIST_ID.test(id) || NOT_A_PLAYLIST.test(id)) return null
+  return `https://www.youtube.com/playlist?list=${id}`
+}
+
+/** The id of a clean playlist address. */
+export function playlistId(link: string): string {
+  return new URL(link).searchParams.get('list') ?? ''
+}
+
+const FORBIDDEN_IN_NAMES = /[<>:"/\\|?*\u0000-\u001f]/g
+const RESERVED_NAMES = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i
+
+/** A playlist's title as a folder name Windows accepts: forbidden signs become spaces, at most 100 characters. */
+export function folderNameFor(title: string | null): string {
+  const clean = (title ?? '').replace(FORBIDDEN_IN_NAMES, ' ').replace(/\s+/g, ' ').trim().slice(0, 100).replace(/[. ]+$/, '')
+  if (clean === '' || RESERVED_NAMES.test(clean)) return 'YouTube playlist'
+  return clean
+}
+
+/** The number in front of a playlist song's file name, so the app lists the songs in the playlist's order: `07 - `. */
+export function placePrefix(position: number, total: number): string {
+  const width = Math.max(2, String(Math.max(total, position)).length)
+  return `${String(position).padStart(width, '0')} - `
+}
+
 export const PROGRESS_TAG = 'BRITA-PROGRESS'
 export const TITLE_TAG = 'BRITA-TITLE'
 export const FILE_TAG = 'BRITA-FILE'
@@ -41,9 +85,9 @@ export const FILE_TAG = 'BRITA-FILE'
  * conversion, so no ffmpeg), Windows-safe file names, never overwriting, unfinished files in `temp` and the finished
  * file moved into `home`. Config files and the cache of the helper are ignored. The link comes last, after `--`.
  */
-export function downloadArgs(home: string, temp: string, link: string, ffmpeg: string | null = null): string[] {
+export function downloadArgs(home: string, temp: string, link: string, ffmpeg: string | null = null, prefix = ''): string[] {
   const cover = ffmpeg === null ? [] : [...COVER_ARGS, '--ffmpeg-location', ffmpeg]
-  return baseArgs(home, temp, link, ['-f', 'bestaudio[ext=m4a]', ...cover])
+  return baseArgs(home, temp, link, ['-f', 'bestaudio[ext=m4a]', ...cover], prefix)
 }
 
 /**
@@ -60,11 +104,13 @@ export const VIDEO_FORMAT =
   'bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]'
 
 /** The same fixed list for a music video: picture and sound as MP4. `ffmpeg` is the full path of the ffmpeg helper. */
-export function videoDownloadArgs(home: string, temp: string, link: string, ffmpeg: string): string[] {
-  return baseArgs(home, temp, link, ['-f', VIDEO_FORMAT, '--merge-output-format', 'mp4', ...COVER_ARGS, '--ffmpeg-location', ffmpeg])
+export function videoDownloadArgs(home: string, temp: string, link: string, ffmpeg: string, prefix = ''): string[] {
+  return baseArgs(home, temp, link, ['-f', VIDEO_FORMAT, '--merge-output-format', 'mp4', ...COVER_ARGS, '--ffmpeg-location', ffmpeg], prefix)
 }
 
-function baseArgs(home: string, temp: string, link: string, choice: string[]): string[] {
+/** `prefix` is a playlist song's number (`07 - `); anything else is left out, so no template sign reaches the file name. */
+function baseArgs(home: string, temp: string, link: string, choice: string[], prefix: string): string[] {
+  const number = /^\d{2,4} - $/.test(prefix) ? prefix : ''
   return [
     '--ignore-config', '--no-playlist', '--no-warnings', '--no-cache-dir', '--no-mtime',
     // Without this the helper prints titles in the PC's old code page and umlauts or symbols arrive as "?" (proven on the real helper).
@@ -73,7 +119,7 @@ function baseArgs(home: string, temp: string, link: string, choice: string[]): s
     '--windows-filenames', '--trim-filenames', '120',
     '--no-overwrites',
     '-P', `home:${home}`, '-P', `temp:${temp}`,
-    '-o', '%(title)s.%(ext)s',
+    '-o', `${number}%(title)s.%(ext)s`,
     '--newline', '--progress',
     '--progress-template', `download:${PROGRESS_TAG}|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s`,
     '--print', `before_dl:${TITLE_TAG}|%(title)s`,
@@ -177,9 +223,9 @@ export function songName(file: string): string {
 }
 
 /** Where music videos go when there is a video folder, as the Downloads texts name it: `the folder “Videos\Downloads”`. */
-export function videoFolderWhere(folder: string): string {
+export function videoFolderWhere(folder: string, inside: string = DOWNLOADS_FOLDER): string {
   const name = folder.split(/[\\/]/).filter((part) => part !== '').pop() ?? folder
-  return `the folder “${name}\\${DOWNLOADS_FOLDER}”`
+  return `the folder “${name}\\${inside}”`
 }
 
 export function idle(canSave: boolean): SongDownloadState {

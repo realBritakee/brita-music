@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createCollector, type CollectorDeps } from '../src/main/collector.ts'
-import { COLLECTOR_MESSAGES, infoArgs, INFO_TAG, linksIn, MAX_ENTRIES, parseInfoLine, pictureAddress, sanitizeCollector, sanitizeLinks } from '../src/main/collectorModel.ts'
-import { SONG_MESSAGES } from '../src/main/songDownloadModel.ts'
+import { COLLECTOR_MESSAGES, infoArgs, INFO_TAG, ITEM_TAG, LIST_TAG, linksIn, listArgs, MAX_ENTRIES, parseInfoLine, parseListOutput, pictureAddress, sanitizeCollector, sanitizeLinks } from '../src/main/collectorModel.ts'
+import { folderNameFor, placePrefix, playlistLink, SONG_MESSAGES } from '../src/main/songDownloadModel.ts'
 import { createAutoCollect } from '../src/main/autoCollect.ts'
 import { createSources } from '../src/main/sources.ts'
-import { collectorTotal, entryInfo } from '../src/renderer/src/collectorText.ts'
-import type { CollectorEntry, DownloadKind } from '../src/shared/types.ts'
+import { collectorBlocks, collectorTotal, entryInfo, groupInfo } from '../src/renderer/src/collectorText.ts'
+import type { CollectorEntry, DownloadKind, PlaylistPlace } from '../src/shared/types.ts'
 
 const link = (n: number) => `https://www.youtube.com/watch?v=bbbbbbbbbb${n}`
 const PICTURE = 'data:image/jpeg;base64,AAAA'
@@ -58,7 +58,7 @@ interface Rig {
   saved: CollectorEntry[][]
   reports: CollectorEntry[][]
   runs: string[]
-  started: Array<{ link: string; kind: DownloadKind; title: string | null }>
+  started: Array<{ link: string; kind: DownloadKind; title: string | null; list?: PlaylistPlace }>
   over: { helper: string | null; refuse: string | null; answer: (link: string) => { code: number; stdout: string; stderr: string } }
 }
 
@@ -80,9 +80,9 @@ function rig(stored: CollectorEntry[] = []): Rig {
       },
       picture: async () => PICTURE,
       report: (entries) => r.reports.push(entries),
-      start: (target, kind, title) => {
+      start: (target, kind, title, list) => {
         if (r.over.refuse !== null) return r.over.refuse
-        r.started.push({ link: target, kind, title })
+        r.started.push({ link: target, kind, title, ...(list === null ? {} : { list }) })
         return null
       },
     },
@@ -197,6 +197,112 @@ test('saved links are found by file in any letter case, and the newest wins', as
   assert.deepEqual(sources.sourceOf('C:\\Music\\Downloads\\A.m4a'), { link: link(2), kind: 'video' })
   assert.equal(sources.sourceOf('C:\\Other.m4a'), null)
   await until(() => written.length === 1, 'the list is saved')
+})
+
+const LIST = 'https://www.youtube.com/playlist?list=PLbbbbbbbbbbbbbbbb'
+
+/** What the helper prints for a playlist: a playlist line and a song line per song (as the real one does). */
+function listOutput(title: string, total: number, songs: Array<[number, string, string]>): string {
+  return songs.map(([position, id, name]) => `${LIST_TAG}|${total}|${title}\n${ITEM_TAG}|${String(position).padStart(2, '0')}|${id}|125|${name}`).join('\n')
+}
+
+test('playlist links: a playlist page and a video inside a playlist name it; Mixes and personal lists do not', () => {
+  assert.equal(playlistLink('https://music.youtube.com/playlist?list=PLbbbbbbbbbbbbbbbb&si=x'), LIST)
+  assert.equal(playlistLink('https://www.youtube.com/watch?v=bbbbbbbbbb1&list=PLbbbbbbbbbbbbbbbb&index=3'), LIST)
+  assert.equal(playlistLink('https://www.youtube.com/watch?v=bbbbbbbbbb1&list=RDbbbbbbbbbbb'), null, 'a Mix')
+  assert.equal(playlistLink('https://www.youtube.com/playlist?list=WL'), null, 'Watch later')
+  assert.equal(playlistLink('https://evil.example/playlist?list=PLbbbbbbbbbbbbbbbb'), null)
+  assert.equal(playlistLink('https://www.youtube.com/playlist?list=PL;rm -rf'), null)
+  const text = `${LIST}\nhttps://www.youtube.com/watch?v=bbbbbbbbbb1&list=RDbbbbbbbbbbb https://youtu.be/bbbbbbbbbb2?list=PLbbbbbbbbbbbbbbbb`
+  assert.deepEqual(linksIn(text), [LIST, link(1), link(2)], 'the Mix video stays a video; youtu.be links stay videos')
+  assert.deepEqual(sanitizeLinks([LIST, `${LIST}&x=1`]), [LIST])
+  assert.equal(folderNameFor('AC/DC: Best of <Live>?. '), 'AC DC Best of Live')
+  assert.equal(folderNameFor('con'), 'YouTube playlist')
+  assert.equal(folderNameFor(''), 'YouTube playlist')
+  assert.equal(placePrefix(7, 9), '07 - ')
+  assert.equal(placePrefix(7, 120), '007 - ')
+})
+
+test('a playlist is read once and its songs come in order; gone songs are left out', () => {
+  const args = listArgs(LIST)
+  assert.deepEqual(args.slice(-2), ['--', LIST])
+  assert.ok(args.includes('--flat-playlist') && !args.includes('-o') && !args.some((arg) => arg.startsWith('home:')), 'nothing is saved')
+  const out = `[youtube:tab] x\n${listOutput('My | List', 5, [[2, 'bbbbbbbbbb2', 'Two | B'], [1, 'bbbbbbbbbb1', 'One'], [3, 'bbbbbbbbbb3', '[Private video]'], [4, 'bad', 'Bad id']])}\r\n`
+  assert.deepEqual(parseListOutput(out), {
+    title: 'My | List',
+    total: 5,
+    songs: [{ position: 1, link: link(1), title: 'One', duration: 125 }, { position: 2, link: link(2), title: 'Two | B', duration: 125 }],
+  })
+  assert.equal(parseListOutput('nothing'), null)
+})
+
+test('a collected playlist expands in its place into its songs; they start into the playlist with their place', async () => {
+  const r = rig()
+  r.over.answer = (target) => (target === LIST
+    ? { code: 0, stdout: listOutput('Road trip', 3, [[1, 'bbbbbbbbbb1', 'One'], [2, 'bbbbbbbbbb2', 'Two'], [3, 'bbbbbbbbbb3', 'Three']]), stderr: '' }
+    : { code: 0, stdout: `${INFO_TAG}|61|Title ${target.slice(-1)}\n`, stderr: '' })
+  const collector = createCollector(r.deps)
+  await collector.ready
+  collector.add([link(2)])
+  await until(() => collector.list()[0].state === 'ready', 'the single link is read')
+  collector.add([link(9), LIST])
+  assert.equal(collector.list()[2].state, 'reading')
+  collector.setKind([LIST], 'video')
+  await until(() => collector.list().length === 4 && collector.list().every((entry) => entry.link !== LIST), 'the playlist is expanded')
+  const list = collector.list()
+  assert.deepEqual(list.map((entry) => entry.link), [link(9), link(1), link(2), link(3)], 'the waiting single song joins the group, in the playlist place')
+  assert.deepEqual(list.slice(1).map((entry) => [entry.title, entry.kind, entry.state, entry.list?.position]), [['One', 'video', 'ready', 1], ['Two', 'video', 'ready', 2], ['Three', 'video', 'ready', 3]])
+  assert.deepEqual(list[1].list, { id: 'PLbbbbbbbbbbbbbbbb', title: 'Road trip', position: 1, total: 3 })
+  assert.equal(r.runs.filter((target) => target === LIST).length, 1, 'read once, not song by song')
+  await until(() => collector.list()[1].picture === PICTURE, 'the first song gets the group picture')
+  assert.equal(collector.list()[2].picture, null)
+  assert.equal(collector.start([link(3), link(1)]), null)
+  assert.deepEqual(r.started.map((item) => [item.link, item.list?.position]), [[link(1), 1], [link(3), 3]])
+  assert.equal(sanitizeCollector({ entries: collector.list() }).length, 2, 'the group survives a restart')
+  assert.deepEqual(sanitizeCollector({ entries: collector.list() })[1].list, { id: 'PLbbbbbbbbbbbbbbbb', title: 'Road trip', position: 2, total: 3 })
+})
+
+test('a playlist that cannot be read says so and stays; one being read cannot start yet', async () => {
+  const r = rig()
+  let answer = { code: 1, stdout: '', stderr: 'ERROR: [youtube:tab] PLx: Unable to download API page: HTTP Error 400' }
+  r.over.answer = () => answer
+  const collector = createCollector(r.deps)
+  await collector.ready
+  collector.add([LIST])
+  await until(() => collector.list()[0].state === 'problem', 'the reading fails')
+  assert.equal(collector.list()[0].message, COLLECTOR_MESSAGES.noList)
+  assert.equal(collector.start([LIST]), null, 'a failed playlist has nothing to start')
+  assert.equal(r.started.length, 0)
+  answer = { code: 0, stdout: listOutput('Empty', 1, [[1, 'bbbbbbbbbb1', '[Deleted video]']]), stderr: '' }
+  collector.remove([LIST])
+  r.over.helper = null
+  collector.add([LIST])
+  assert.equal(collector.start([LIST]), COLLECTOR_MESSAGES.listWaits)
+  r.over.helper = 'C:\\data\\yt-dlp.exe'
+  collector.helperReady()
+  await until(() => collector.list()[0].state === 'problem', 'the empty playlist is read')
+  assert.equal(collector.list()[0].message, COLLECTOR_MESSAGES.emptyList)
+})
+
+test('auto collect takes a playlist page, but a video played inside a playlist only as the video', () => {
+  const got: string[] = []
+  const auto = createAutoCollect((one) => got.push(one))
+  auto.setEnabled(true, 'https://www.youtube.com/playlist?list=PLbbbbbbbbbbbbbbbb&si=1')
+  auto.pageShown('https://www.youtube.com/watch?v=bbbbbbbbbb1&list=PLbbbbbbbbbbbbbbbb')
+  assert.deepEqual(got, [LIST, link(1)])
+})
+
+test('the page words of a playlist: its rows, header line and groups', () => {
+  const song = (n: number, kind: DownloadKind = 'audio'): CollectorEntry => ({ link: link(n), title: `S${n}`, duration: 60, picture: null, kind, state: 'ready', message: null, list: { id: 'PLbbbbbbbbbbbbbbbb', title: 'Road', position: n, total: 5 } })
+  const single: CollectorEntry = { link: link(9), title: 'One', duration: 1, picture: null, kind: 'audio', state: 'ready', message: null }
+  const waiting: CollectorEntry = { ...single, link: LIST, title: null, state: 'reading' }
+  assert.equal(entryInfo(waiting), 'Playlist · reading its songs · Song (M4A)')
+  assert.equal(entryInfo({ ...waiting, state: 'problem', message: 'Gone.' }), 'Playlist · Gone.')
+  const blocks = collectorBlocks([single, song(1), song(2), waiting])
+  assert.deepEqual(blocks.map((block) => (block.type === 'single' ? block.entry.link : block.entries.length)), [link(9), 2, LIST])
+  assert.equal(groupInfo([song(1), song(2)], 5), 'Playlist · 2 songs of 5 · as songs (M4A) · saved into a folder of its name')
+  assert.equal(groupInfo([song(1, 'video')], 1), 'Playlist · 1 song · as music videos (MP4) · saved into a folder of its name')
+  assert.equal(collectorTotal([single, song(1), song(2)]), '3 links · 1 playlist · 3 as songs · 0 as videos')
 })
 
 test('the page words: length and kind per row, totals at the top', () => {

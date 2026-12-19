@@ -535,3 +535,34 @@ test('Download again of a library file needs its noted link, and a new file of a
   assert.equal(await readFile(file, 'utf8'), 'old')
   assert.equal(songs.redownload({ id: 99 }), SONG_MESSAGES.notAgain)
 })
+
+test('a playlist song goes numbered into a folder named after its playlist; a failed one is tried again there', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const list = { id: 'PLaaaaaaaaaaaaaa', title: 'Road: trip?', position: 7, total: 120 }
+  assert.equal(songs.downloadLink(link(1), 'audio', 'Song 7', list), null)
+  await until(() => r.starts.length === 1, 'the helper starts')
+  const home = path.join(r.music, 'Road trip')
+  assert.deepEqual(r.starts[0].args, downloadArgs(home, path.join(r.deps.tempFolder, '1'), link(1), 'C:\\data\\ffmpeg.exe', '007 - '))
+  assert.ok(r.starts[0].args.includes('007 - %(title)s.%(ext)s'), 'the number is in front of the file name')
+  r.starts[0].end(1, 'ERROR: unable to download webpage: timed out')
+  await until(() => songs.list()[0].status === 'failed', 'the run fails')
+  assert.equal(songs.redownload({ id: 1 }), null)
+  await until(() => r.starts.length === 2, 'it starts again')
+  assert.deepEqual(r.starts[1].args, downloadArgs(home, path.join(r.deps.tempFolder, '2'), link(1), 'C:\\data\\ffmpeg.exe', '007 - '), 'the same folder and number')
+  r.starts[1].print(`${FILE_TAG}|${path.join(home, '007 - Song 7.m4a')}`)
+  r.starts[1].end(0)
+  await until(() => songs.list()[0].status === 'done', 'it is saved')
+  assert.equal(songs.list()[0].where, 'the playlist “Road trip”')
+  assert.ok(existsSync(home), 'the playlist folder was made')
+
+  // A music video of a playlist goes into a folder of that name in the video folder.
+  const videos = path.join(path.dirname(r.music), 'Videos')
+  await mkdir(videos)
+  r.over.videos = videos
+  assert.equal(songs.downloadLink(link(2), 'video', null, { ...list, position: 2, total: 9 }), null)
+  await until(() => r.starts.length === 3, 'the video starts')
+  assert.deepEqual(r.starts[2].args, videoDownloadArgs(path.join(videos, 'Road trip'), path.join(r.deps.tempFolder, '3'), link(2), 'C:\\data\\ffmpeg.exe', '02 - '))
+  r.starts[2].end(0)
+})

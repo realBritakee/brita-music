@@ -16,6 +16,12 @@ const id = (args[args.length - 1] ?? '').split('v=')[1] ?? ''
 const title = id === 'jNQXAC9IVRw' ? 'Fake Tune ÄÖ 日本' : `Fake Tune ${id}`
 
 async function main() {
+  // The link collector reads a playlist: three songs, the second one gone (as YouTube lists a private video).
+  if (args.includes('--flat-playlist')) {
+    const lines = [[1, 'dddddddddd1', 'First: song'], [2, 'dddddddddd2', '[Private video]'], [3, 'dddddddddd3', 'Third song']]
+    for (const [place, video, name] of lines) process.stdout.write(`BRITA-LIST|3|Fake: Road trip?\nBRITA-ITEM|0${place}|${video}|${60 + place}|${name}\n`)
+    return
+  }
   // The link collector only asks for title and length; nothing is saved.
   const info = args.find((arg) => arg.startsWith('BRITA-INFO|'))
   if (info !== undefined) {
@@ -33,7 +39,9 @@ async function main() {
     while (!fs.existsSync(gate)) await new Promise((resolve) => setTimeout(resolve, 50))
   }
   process.stdout.write('BRITA-PROGRESS|finished|1000|1000|NA|NA|NA\n')
-  const file = path.join(home, `${title}.m4a`)
+  // The name follows the app's template, so a playlist song's number is in front of it.
+  const template = args[args.indexOf('-o') + 1] ?? '%(title)s.%(ext)s'
+  const file = path.join(home, template.replace('%(title)s', title).replace('%(ext)s', 'm4a'))
   // The real helper never overwrites: a file that exists stays as it is, and the path is printed all the same.
   if (!fs.existsSync(file)) fs.writeFileSync(file, makeMp3({ title }))
   process.stdout.write(`BRITA-FILE|${file}\n`)

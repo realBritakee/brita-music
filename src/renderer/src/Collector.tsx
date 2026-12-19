@@ -1,7 +1,7 @@
-import { ClipboardPaste, Image, ListPlus, Play, Trash2, X } from 'lucide-react'
-import { useState } from 'react'
+import { ClipboardPaste, Image, ListMusic, ListPlus, Play, Trash2, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import type { CollectorAction, CollectorEntry, DownloadKind } from '../../shared/types'
-import { collectorTotal, entryInfo } from './collectorText'
+import { collectorBlocks, collectorTotal, entryInfo, groupInfo, isPlaylistEntry } from './collectorText'
 import { useMainState } from './useMainState'
 
 const NONE: CollectorEntry[] = []
@@ -18,14 +18,19 @@ function KindSwitch({ kind, label, onPick }: { kind: DownloadKind | null; label:
   )
 }
 
+/** The small picture of a single link; a playlist that is not listed yet shows a list sign. */
+function Picture({ entry }: { entry: CollectorEntry }) {
+  if (entry.picture !== null) return <span className="collect-pic"><img src={entry.picture} alt="" /></span>
+  return <span className="collect-pic">{isPlaylistEntry(entry) ? <ListMusic className="i" aria-hidden /> : <Image className="i" aria-hidden />}</span>
+}
+
 function Row({ entry, chosen, onChoose, run }: { entry: CollectorEntry; chosen: boolean; onChoose: (on: boolean) => void; run: (action: CollectorAction) => void }) {
   const name = entry.title ?? entry.link
+  const inList = entry.list !== undefined
   return (
-    <li className={`transfer collect${chosen ? ' chosen' : ''}`}>
+    <li className={`transfer collect${inList ? ' in-list' : ''}${chosen ? ' chosen' : ''}`}>
       <input type="checkbox" className="collect-check" checked={chosen} aria-label={`Choose ${name}`} onChange={(event) => onChoose(event.target.checked)} />
-      <span className="collect-pic">
-        {entry.picture === null ? <Image className="i" aria-hidden /> : <img src={entry.picture} alt="" />}
-      </span>
+      {inList ? <span className="collect-place">{entry.list?.position}</span> : <Picture entry={entry} />}
       <div className="transfer-text">
         <span className="transfer-name" title={`${name}\n${entry.link}`}>{name}</span>
         <span className={`transfer-info${entry.state === 'problem' ? ' warn' : ''}`}>{entryInfo(entry)}</span>
@@ -34,6 +39,52 @@ function Row({ entry, chosen, onChoose, run }: { entry: CollectorEntry; chosen: 
       <button type="button" className="icon-btn collect-remove" aria-label={`Remove ${name}`} title="Remove" onClick={() => run({ type: 'remove', links: [entry.link] })}>
         <X className="i" aria-hidden />
       </button>
+    </li>
+  )
+}
+
+/** Chooses all songs of a playlist or none; half-filled while only some are chosen. */
+function GroupCheck({ label, all, some, onChange }: { label: string; all: boolean; some: boolean; onChange: (on: boolean) => void }) {
+  const box = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (box.current !== null) box.current.indeterminate = some && !all
+  }, [all, some])
+  return <input ref={box} type="checkbox" className="collect-check collect-group-check" checked={all} aria-label={label} onChange={(event) => onChange(event.target.checked)} />
+}
+
+interface GroupProps {
+  title: string
+  total: number
+  entries: CollectorEntry[]
+  picked: Set<string>
+  choose: (links: string[], on: boolean) => void
+  run: (action: CollectorAction) => void
+}
+
+/** A playlist: its header (picture of the first song, title, count, choose all or none, song or video, remove) and its songs in order. */
+function Group({ title, total, entries, picked, choose, run }: GroupProps) {
+  const links = entries.map((entry) => entry.link)
+  const chosen = links.filter((link) => picked.has(link)).length
+  const kinds = new Set(entries.map((entry) => entry.kind))
+  const kind = kinds.size === 1 ? [...kinds][0] : null
+  const picture = entries.find((entry) => entry.picture !== null)?.picture ?? null
+  return (
+    <li className="collect-group">
+      <div className={`transfer collect-group-head${chosen > 0 ? ' chosen' : ''}`}>
+        <GroupCheck label={`Choose all songs of ${title}`} all={chosen === links.length} some={chosen > 0} onChange={(on) => choose(links, on)} />
+        <span className="collect-pic">{picture === null ? <ListMusic className="i" aria-hidden /> : <img src={picture} alt="" />}</span>
+        <div className="transfer-text">
+          <span className="transfer-name collect-group-name" title={title}>{title}</span>
+          <span className="transfer-info">{groupInfo(entries, total)}</span>
+        </div>
+        <KindSwitch kind={kind} label={`Save the songs of ${title} as`} onPick={(next) => run({ type: 'kind', links, kind: next })} />
+        <button type="button" className="icon-btn collect-remove collect-group-remove" aria-label={`Remove the playlist ${title}`} title="Remove the playlist" onClick={() => run({ type: 'remove', links })}>
+          <X className="i" aria-hidden />
+        </button>
+      </div>
+      <ol className="collect-songs">
+        {entries.map((entry) => <Row key={entry.link} entry={entry} chosen={picked.has(entry.link)} onChoose={(on) => choose([entry.link], on)} run={run} />)}
+      </ol>
     </li>
   )
 }
@@ -58,10 +109,12 @@ export function CollectorPage() {
       .then(setMessage)
       .catch((error: unknown) => console.error('The link collector could not do that', error))
   }
-  const choose = (link: string, on: boolean) => {
+  const choose = (links: string[], on: boolean) => {
     const next = new Set(picked)
-    if (on) next.add(link)
-    else next.delete(link)
+    for (const link of links) {
+      if (on) next.add(link)
+      else next.delete(link)
+    }
     setPicked(next)
   }
 
@@ -105,8 +158,14 @@ export function CollectorPage() {
         </div>
       )}
       {entries.length === 0
-        ? <p className="muted transfer-empty">No links yet. Copy YouTube links and press “Paste links”, or switch on Auto collect (the list button in the Browser’s address bar): every video you open there lands here.</p>
-        : <ul className="transfer-list">{entries.map((entry) => <Row key={entry.link} entry={entry} chosen={picked.has(entry.link)} onChoose={(on) => choose(entry.link, on)} run={run} />)}</ul>}
+        ? <p className="muted transfer-empty">No links yet. Copy YouTube video or playlist links and press “Paste links”, or switch on Auto collect (the list button in the Browser’s address bar): every video or playlist you open there lands here. A playlist’s songs are saved into a folder of its name, which is then a playlist here.</p>
+        : (
+          <ul className="transfer-list">
+            {collectorBlocks(entries).map((block) => (block.type === 'single'
+              ? <Row key={block.entry.link} entry={block.entry} chosen={picked.has(block.entry.link)} onChoose={(on) => choose([block.entry.link], on)} run={run} />
+              : <Group key={`list-${block.id}-${block.entries[0].link}`} title={block.title} total={block.total} entries={block.entries} picked={picked} choose={choose} run={run} />))}
+          </ul>
+        )}
     </div>
   )
 }
