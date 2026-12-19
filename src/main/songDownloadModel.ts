@@ -198,6 +198,14 @@ export const SONG_MESSAGES = {
   otherType: 'The new file has another type than the old one, so the old one was kept.',
 } as const
 
+/** Waits before each new try after YouTube refused a download: 10 s, then 30 s. */
+export const RETRY_DELAYS: readonly number[] = [10000, 30000]
+
+/** The line of a refused download that waits to be tried again. */
+export function retryMessage(delay: number, next: number, most: number): string {
+  return `YouTube refused it; trying again in ${Math.round(delay / 1000)} s (try ${next} of ${most}).`
+}
+
 /** The last line the helper marked as an error, without its prefix; null if there is none. */
 export function lastError(stderr: string): string | null {
   const lines = stderr.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.startsWith('ERROR:'))

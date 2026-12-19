@@ -24,7 +24,7 @@ function amount(item: DownloadItem): string | null {
 
 /** The line under an entry's name: state, size, speed and time left, as far as they are known. */
 export function itemText(item: DownloadItem): string {
-  if (item.status === 'waiting') return 'Waiting'
+  if (item.status === 'waiting') return item.message === null ? 'Waiting' : `Waiting · ${item.message}`
   if (item.status === 'failed') return `Failed. ${item.message ?? ''}`.trim()
   if (item.status === 'done') {
     // Music videos saved from YouTube go into their own playlist. (Found video files go to the Windows Videos folder; their line still says Downloads, as before.)

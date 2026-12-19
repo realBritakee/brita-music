@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { DownloadItem, DownloadKind, PlaylistPlace, SongDownloadState } from '../shared/types.ts'
 import type { FileProgress, FileRequest, FileTransfer } from './fileDownload.ts'
 import { DEFAULT_DOWNLOADS_AT_ONCE } from '../shared/choices.ts'
-import { DOWNLOADS_FOLDER, downloadArgs, folderNameFor, videoFolderWhere, failureMessage, idle, nameFromPageTitle, parseOutputLine, percentOf, placePrefix, SONG_MESSAGES, songName, videoDownloadArgs, videoLink, VIDEOS_FOLDER } from './songDownloadModel.ts'
+import { DOWNLOADS_FOLDER, downloadArgs, folderNameFor, videoFolderWhere, failureMessage, idle, nameFromPageTitle, parseOutputLine, percentOf, placePrefix, RETRY_DELAYS, retryMessage, SONG_MESSAGES, songName, videoDownloadArgs, videoLink, VIDEOS_FOLDER } from './songDownloadModel.ts'
 
 /** A started helper: how it ended, and a way to end it early. */
 export interface RunningHelper {
@@ -43,6 +43,8 @@ export interface SongDownloadDeps {
   sourceOf(file: string): { link: string; kind: DownloadKind } | null
   /** Puts the new file in place of the old one: copied next to it first, then renamed over it, so a broken copy never replaces it. */
   replaceFile(from: string, to: string): Promise<void>
+  /** Waits (ms) before each new try after YouTube refused a download; the tests make them short. */
+  retryDelays?: readonly number[]
 }
 
 /** A found media file to save. `folder` is the Downloads folder it goes into; null means the music one. */
@@ -112,6 +114,10 @@ interface Job extends Place {
   /** Set for a found media file; a song of a video has none. */
   source: FileRequest | null
   cancelled: boolean
+  /** How often YouTube refused it so far; it is tried again after `retryDelays`. */
+  tries: number
+  /** A refused job waits until this time (ms) before it starts again; 0 for a new one. */
+  notBefore: number
   /** Tells whoever added the job that it is over. */
   settle(): void
 }
@@ -167,6 +173,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
   let limit: number = DEFAULT_DOWNLOADS_AT_ONCE
   let closed = false
   let seen = ''
+  const retryDelays = deps.retryDelays ?? RETRY_DELAYS
   /** The last result or refusal, shown on the Browser page while it stays on that address. */
   let result: { address: string; state: SongDownloadState } | null = null
 
@@ -318,11 +325,32 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     if (!outcome.already) deps.saved()
   }
 
+  /**
+   * YouTube refuses about one download in six at random ("HTTP Error 403"); the same video works a little later
+   * (tried on the real helper 2026-12-19). Such a refusal waits and tries again, a few times, before it counts as failed.
+   */
+  function retryLater(job: Job, outcome: Outcome | null): boolean {
+    if (outcome?.status !== 'failed' || outcome.message !== SONG_MESSAGES.blocked || job.source !== null) return false
+    const delay = retryDelays[job.tries]
+    if (delay === undefined || closed) return false
+    job.tries += 1
+    job.notBefore = Date.now() + delay
+    job.file = null
+    Object.assign(job.item, { status: 'waiting', received: null, total: null, speed: null, eta: null, message: retryMessage(delay, job.tries + 1, retryDelays.length + 1) })
+    setTimeout(() => {
+      pump()
+      publish()
+    }, delay)
+    return true
+  }
+
   async function run(job: Job): Promise<void> {
     const temp = path.join(deps.tempFolder, String(job.item.id))
+    let again = false
     try {
       const outcome = job.source === null ? await work(job, temp) : await workFile(job, job.source)
-      if (outcome !== null && !job.cancelled) {
+      again = !job.cancelled && retryLater(job, outcome)
+      if (outcome !== null && !job.cancelled && !again) {
         if (job.source === null) finish(job, outcome)
         else finishFile(job, outcome)
       }
@@ -334,7 +362,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
       if (job.replace !== null) await removeTemp(job.home)
       pump()
       publish()
-      job.settle()
+      if (!again) job.settle()
     }
   }
 
@@ -344,7 +372,8 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     let running = jobs.filter((job) => job.item.status === 'downloading').length
     for (const job of jobs) {
       if (running >= limit) return
-      if (job.item.status !== 'waiting') continue
+      if (job.item.status !== 'waiting' || job.notBefore > Date.now()) continue
+      job.item.message = null
       job.item.status = 'downloading'
       running += 1
       void run(job)
@@ -392,6 +421,8 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
         running: null,
         source: null,
         cancelled: false,
+        tries: 0,
+        notBefore: 0,
         settle: resolve,
       })
       pump()
@@ -469,6 +500,8 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
         running: null,
         source: folder === null ? null : { url: request.url, referer: request.referer, folder, name: request.name, ext: request.ext },
         cancelled: false,
+        tries: 0,
+        notBefore: 0,
         settle: resolve,
       }
       jobs.push(job)

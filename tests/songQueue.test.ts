@@ -81,6 +81,7 @@ async function rig(): Promise<Rig> {
     remember: (file, link, kind) => sources.set(file, { link, kind }),
     sourceOf: (file) => sources.get(file) ?? null,
     replaceFile,
+    retryDelays: [],
   }
   return { music, downloads: path.join(music, 'Downloads'), deps, states, lists, starts, saved, script, over, sources }
 }
@@ -534,6 +535,45 @@ test('Download again of a library file needs its noted link, and a new file of a
   assert.equal(songs.list()[0].message, SONG_MESSAGES.otherType)
   assert.equal(await readFile(file, 'utf8'), 'old')
   assert.equal(songs.redownload({ id: 99 }), SONG_MESSAGES.notAgain)
+})
+
+test('a download YouTube refuses waits and is tried again, then counts as failed; other errors fail at once', async () => {
+  const r = await rig()
+  r.deps.retryDelays = [20, 20]
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const done = songs.downloadLink(link(1), 'audio', 'One')
+  assert.equal(done, null)
+  await until(() => r.starts.length === 1, 'the first try starts')
+  r.starts[0].end(1, 'ERROR: unable to download video data: HTTP Error 403: Forbidden')
+  await until(() => songs.list()[0].status === 'waiting', 'it waits')
+  assert.equal(songs.list()[0].message, 'YouTube refused it; trying again in 0 s (try 2 of 3).')
+  await until(() => r.starts.length === 2, 'the second try starts')
+  assert.equal(songs.list()[0].status, 'downloading')
+  r.starts[1].end(1, 'ERROR: unable to download video data: HTTP Error 403: Forbidden')
+  await until(() => r.starts.length === 3, 'the third try starts')
+  r.starts[2].end(1, 'ERROR: unable to download video data: HTTP Error 403: Forbidden')
+  await until(() => songs.list()[0].status === 'failed', 'after three refusals it fails')
+  assert.equal(songs.list()[0].message, SONG_MESSAGES.blocked)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(r.starts.length, 3, 'no fourth try')
+
+  // A refusal, then success: saved normally.
+  songs.downloadLink(link(2), 'audio', 'Two')
+  await until(() => r.starts.length === 4, 'the next song starts')
+  r.starts[3].end(1, 'ERROR: HTTP Error 403: Forbidden')
+  await until(() => r.starts.length === 5, 'it is tried again')
+  r.starts[4].print(`${FILE_TAG}|${path.join(r.downloads, 'Two.m4a')}`)
+  r.starts[4].end(0)
+  await until(() => songs.list()[1].status === 'done', 'the second try saves it')
+
+  // Not a refusal: no new try.
+  songs.downloadLink(link(3), 'audio', 'Three')
+  await until(() => r.starts.length === 6, 'the third song starts')
+  r.starts[5].end(1, 'ERROR: [youtube] x: Private video')
+  await until(() => songs.list()[2].status === 'failed', 'it fails at once')
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(r.starts.length, 6)
 })
 
 test('a playlist song goes numbered into a folder named after its playlist; a failed one is tried again there', async () => {
