@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import {
   ArrowDown, ArrowUp, ArrowUpToLine, Check, Copy, Disc3, FolderOpen, FolderPlus, Heart, History,Library as LibraryIcon, ListEnd, ListMusic, ListOrdered, ListPlus, Maximize, Music,
   Moon, PanelLeftClose, PanelLeftOpen, Pause, PictureInPicture2, Play, RefreshCw, Repeat, RotateCcw, Repeat1, Search, Shuffle, SkipBack, SkipForward, Speaker, User, Volume1, Volume2,
-  TrendingUp, Video, VolumeX, X, type LucideIcon,
+  TrendingUp, Video, VolumeX, X, Download as DownloadIcon, Settings as SettingsIcon, type LucideIcon,
 } from 'lucide-react'
 import logo from '../../../build/icon.png'
 import type { Song } from '../../shared/types'
@@ -540,8 +540,32 @@ function Sidebar({ dragging }: { dragging: boolean }) {
           </button>
         ))}
       </nav>
+      <SidePages />
       <FoldButton folded={folded} />
     </aside>
+  )
+}
+
+/** Downloads and Settings, at the foot of the sidebar (Chris, 2026-12-19). Pressing the open page again goes back to the library. */
+function SidePages() {
+  const page = useMusic((state) => state.page)
+  const setPage = useMusic((state) => state.setPage)
+  const items: Array<{ page: 'transfers' | 'settings'; label: string; Icon: LucideIcon }> = [
+    { page: 'transfers', label: 'Downloads', Icon: DownloadIcon },
+    { page: 'settings', label: 'Settings', Icon: SettingsIcon },
+  ]
+  return (
+    <div className="s-pages">
+      {items.map(({ page: target, label, Icon }) => {
+        const on = page === target
+        return (
+          <button key={target} type="button" className={`s-page${on ? ' on' : ''}`} title={label} aria-current={on ? 'page' : undefined} onClick={() => setPage(on ? 'library' : target)}>
+            <Icon className="i" aria-hidden />
+            <span className="s-name">{label}</span>
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
@@ -559,13 +583,11 @@ function FoldButton({ folded }: { folded: boolean }) {
 }
 
 /** The pages, in the order of the top navigation. */
-const PAGES: Array<{ page: 'library' | 'videos' | 'download' | 'collector' | 'transfers' | 'settings'; label: string }> = [
+const PAGES: Array<{ page: 'library' | 'videos' | 'download' | 'collector'; label: string }> = [
   { page: 'library', label: 'Library' },
   { page: 'videos', label: 'Videos' },
   { page: 'download', label: 'Browser' },
   { page: 'collector', label: 'Collector' },
-  { page: 'transfers', label: 'Downloads' },
-  { page: 'settings', label: 'Settings' },
 ]
 
 /** The top navigation in capitals. Pressing the open page again goes back to the library, as before. */

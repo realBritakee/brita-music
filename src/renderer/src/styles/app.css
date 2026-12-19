@@ -56,6 +56,13 @@
 .field-error { margin: 0; font-size: 13px; line-height: 1.35; color: var(--err); overflow-wrap: anywhere; }
 .s-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .s-empty { margin: 0; padding: 0 28px; font-size: 13px; color: var(--text-3); }
+.s-pages { flex: none; display: flex; flex-direction: column; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.s-page { width: 100%; height: 44px; display: flex; align-items: center; gap: 14px; padding: 0 28px; background: none; border: 0; color: var(--text-2); font-size: 13px; text-align: left; white-space: nowrap; }
+.s-page:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+.s-page.on { color: var(--text); font-weight: 700; }
+.s-page.on .i { color: var(--accent); }
+.s-page .i { width: 30px; height: 30px; padding: 6px; flex: none; }
+.side.folded .s-page { justify-content: center; padding: 0; }
 .s-fold { flex: none; width: 100%; height: 44px; display: flex; align-items: center; gap: 14px; margin-top: 8px; padding: 0 28px; background: none; border: 0; border-top: 1px solid var(--border); color: var(--text-2); font-size: 13px; text-align: left; white-space: nowrap; }
 .s-fold:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
 .s-fold .i { width: 30px; height: 30px; padding: 6px; flex: none; }

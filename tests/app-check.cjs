@@ -1160,7 +1160,7 @@ async function checkSongDownload(mainPage) {
 }
 
 // Step 27b: the Downloads page. Four videos with a limit of 3 (then 2), all held by the stand-in helper until the gate file appears.
-const transfersLink = `[...document.querySelectorAll('.top-link')].find((item) => item.textContent === 'Downloads')`
+const transfersLink = `[...document.querySelectorAll('.s-page')].find((item) => item.textContent === 'Downloads')`
 const entryNames = `[...document.querySelectorAll('.transfer-name')].map((item) => item.textContent)`
 const entryInfos = `[...document.querySelectorAll('.transfer-info')].map((item) => item.textContent)`
 const totalLine = `(document.querySelector('.transfer-total')?.textContent ?? '')`
@@ -2591,7 +2591,7 @@ const sidebar = `[...document.querySelectorAll('.s-item')].map((item) => item.te
 
 // Step 8: the music folders live on the settings page, opened with the gear button in the sidebar.
 const onSettings = `document.querySelector('.settings') !== null`
-const gear = `[...document.querySelectorAll('.top-link')].find((item) => item.textContent === 'Settings')`
+const gear = `[...document.querySelectorAll('.s-page')].find((item) => item.textContent === 'Settings')`
 const addFolderClick = `[...document.querySelectorAll('.settings .btn')].find((item) => item.textContent.includes('Add folder')).click()`
 
 async function openSettings(page) {
@@ -3139,7 +3139,7 @@ async function checkSettingsPage(page, window) {
       title: document.querySelector('.settings h1')?.textContent,
       selects: document.querySelectorAll('.settings select').length,
       above: ['setting-start', 'setting-restart', 'setting-shuffle', 'setting-repeat', 'setting-close', 'setting-adblock', 'setting-home-page'].every(above),
-      gearOn: [...document.querySelectorAll('.top-link')].find((item) => item.textContent === 'Settings')?.classList.contains('on') === true,
+      gearOn: [...document.querySelectorAll('.s-page')].find((item) => item.textContent === 'Settings')?.classList.contains('on') === true,
       listsOn: document.querySelectorAll('.s-item.on').length,
       dataPath: document.querySelector('.data-path')?.textContent ?? '',
       values: ${choiceValues},
