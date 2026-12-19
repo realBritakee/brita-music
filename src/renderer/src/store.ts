@@ -16,10 +16,10 @@ export type View = 'all' | string
 
 /** The two screens of the window: the song list, or the settings. */
 /** `download` is the Browser page; `transfers` is the Downloads page. */
-export type Page = 'library' | 'videos' | 'settings' | 'download' | 'transfers'
+export type Page = 'library' | 'videos' | 'settings' | 'download' | 'collector' | 'transfers'
 
 const EMPTY_LIBRARY: Library = { folders: [], playlists: [], songs: [], unreadable: [], missing: [] }
-const DEFAULT_PREFERENCES: Preferences = { startPlaying: false, restartAfter: DEFAULT_RESTART_AFTER, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true, downloadsAtOnce: DEFAULT_DOWNLOADS_AT_ONCE, homePage: '' }
+const DEFAULT_PREFERENCES: Preferences = { startPlaying: false, restartAfter: DEFAULT_RESTART_AFTER, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true, downloadsAtOnce: DEFAULT_DOWNLOADS_AT_ONCE, homePage: '', collectClipboard: false }
 const NOTICE_SECONDS = 8
 const OPEN_NEW_PLAYLIST_SECONDS = 15
 /** The queue panel lists at most this many songs; a library of 20,000 songs must not become 20,000 rows. */
@@ -207,6 +207,8 @@ interface MusicState {
   /** Opens Windows Explorer with the song's file selected. */
   revealSong(path: string): Promise<void>
   copyPath(path: string): Promise<void>
+  /** "Download again" of a song the app saved: the new file replaces it once complete, on the Downloads page. */
+  downloadAgain(path: string): Promise<void>
   /** Shows every song of an artist or album: all songs, with the search box filled in. */
   goTo(value: string): void
 }
@@ -600,6 +602,16 @@ export const useMusic = create<MusicState>((set, get) => ({
     showNotice('The path could not be copied.')
   },
 
+  async downloadAgain(path) {
+    try {
+      const refusal = await window.brita.redownload({ type: 'song', path })
+      showNotice(refusal ?? 'Downloading it again. See the Downloads page; the old file stays until the new one is complete.')
+    } catch (error) {
+      console.error('Could not download the song again', error)
+      showNotice('The song could not be downloaded again.')
+    }
+  },
+
   goTo(value) {
     const { page: from, sideFolded } = get()
     set({ view: 'all', page: 'library', query: value, sideFolded: foldedAfter(from, 'library', sideFolded) })
@@ -628,14 +640,14 @@ async function restoreSettings(): Promise<void> {
   audio.volume = settings.volume
   audio.muted = settings.muted
   restorePath = settings.lastSong
-  const { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock, downloadsAtOnce, homePage } = settings
+  const { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock, downloadsAtOnce, homePage, collectClipboard } = settings
   useMusic.setState({
     volume: settings.volume,
     muted: settings.muted,
     shuffle: shuffleAtStart(shuffleChoice, settings.shuffle),
     repeat: repeatAtStart(repeatChoice, settings.repeat),
     outputId: settings.outputDevice,
-    prefs: { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock, downloadsAtOnce, homePage },
+    prefs: { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock, downloadsAtOnce, homePage, collectClipboard },
   })
   settingsReady = true
 }

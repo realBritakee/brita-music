@@ -34,6 +34,14 @@ fs.mkdirSync(userData, { recursive: true })
 fs.mkdirSync(out, { recursive: true })
 makeSongs()
 fs.writeFileSync(path.join(userData, 'folders.json'), JSON.stringify({ folders: [music] }))
+// The link collector: three read links and one still waiting for its title.
+const picture = `data:image/png;base64,${makePng().toString('base64')}`
+const collected = [
+  ['dddddddddd1', 'Iron Sky (Live at Abbey Road)', 372, 'audio', picture],
+  ['dddddddddd2', 'Night Drive - Official Video', 245, 'video', picture],
+  ['dddddddddd3', 'Slow Water', 198, 'audio', null],
+].map(([id, title, duration, kind, pic]) => ({ link: `https://www.youtube.com/watch?v=${id}`, title, duration, picture: pic, kind, state: 'ready', message: null }))
+fs.writeFileSync(path.join(userData, 'collector.json'), JSON.stringify({ entries: collected }))
 // The Videos page: a video folder with folders and (empty, so picture-less) videos.
 const videoLib = path.join(base, 'Filme')
 for (const name of ['Concerts', 'Live 2025', 'Trailers']) fs.mkdirSync(path.join(videoLib, name), { recursive: true })
@@ -89,7 +97,7 @@ async function run(window) {
   await page(`document.querySelector('button[aria-label="Playing next"]')?.click()`)
   await shoot(window, '3b-queue')
   await page(`document.querySelector('button[aria-label="Playing next"]')?.click()`)
-  for (const [label, name] of [['Videos', '3c-videos'], ['Browser', '4-browser'], ['Downloads', '5-downloads'], ['Settings', '6-settings']]) {
+  for (const [label, name] of [['Videos', '3c-videos'], ['Collector', '4b-collector'], ['Browser', '4-browser'], ['Downloads', '5-downloads'], ['Settings', '6-settings']]) {
     if (!(await page(clickButton(label)))) console.log(`MISS  no button "${label}"`)
     await shoot(window, name)
   }

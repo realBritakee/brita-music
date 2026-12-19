@@ -16,6 +16,12 @@ const id = (args[args.length - 1] ?? '').split('v=')[1] ?? ''
 const title = id === 'jNQXAC9IVRw' ? 'Fake Tune ÄÖ 日本' : `Fake Tune ${id}`
 
 async function main() {
+  // The link collector only asks for title and length; nothing is saved.
+  const info = args.find((arg) => arg.startsWith('BRITA-INFO|'))
+  if (info !== undefined) {
+    process.stdout.write(`BRITA-INFO|61|${title}\n`)
+    return
+  }
   if (mode === 'fail') {
     process.stderr.write('WARNING: nothing\nERROR: [youtube] jNQXAC9IVRw: Video unavailable\n')
     process.exit(1)

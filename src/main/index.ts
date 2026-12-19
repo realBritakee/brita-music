@@ -31,7 +31,13 @@ import { handleDrop } from './drop.ts'
 import { MEDIA_SCHEME, serveSong } from './media.ts'
 import { isMiniKey } from './miniModel.ts'
 import { createMiniPlayer } from './miniPlayer.ts'
-import { loadCache, loadFavorites, loadFolders, loadHistory, loadSettings, sanitizeFavorites, sanitizePlays, saveCache, saveFavorites, saveFolders, saveHistory, saveSettings, sanitizeSettings, type Stamp } from './persist.ts'
+import { loadCache, loadCollector, loadFavorites, loadFolders, loadHistory, loadSettings, loadSources, sanitizeFavorites, sanitizePlays, saveCache, saveCollector, saveFavorites, saveFolders, saveHistory, saveSettings, saveSources, sanitizeSettings, type Stamp } from './persist.ts'
+import { createCollector, type Collector } from './collector.ts'
+import { COLLECTOR_MESSAGES, linksIn, sanitizeCollectorAction } from './collectorModel.ts'
+import { createClipboardWatch } from './clipboardWatch.ts'
+import { createSources } from './sources.ts'
+import { replaceFile } from './replaceFile.ts'
+import { nameFromPageTitle, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
 import { createPlaylist } from './playlist.ts'
 import { buildLibrary, scanFolder, withoutVideoFolders } from './scan.ts'
 import { findSong, isSongPath } from './songActions.ts'
@@ -71,6 +77,12 @@ let adblock: Blocker | null = null
 let homePage = ''
 /** The floating download menu over the Browser page. */
 let mediaMenu: MediaMenu | null = null
+/** Links that wait until the person starts them. */
+let collector: Collector | null = null
+/** "Collect copied links": new video links on the clipboard go into the collector. */
+const clipboardWatch = createClipboardWatch(() => clipboard.readText(), (links) => {
+  collector?.add(links)
+})
 
 /** Stops a downloader and what it started (its program starts a second process), so no download outlives the app or a cancel. */
 function stopProcessTree(child: ChildProcess): void {
@@ -146,6 +158,8 @@ const favoritesFile = () => path.join(app.getPath('userData'), 'favorites.json')
 const historyFile = () => path.join(app.getPath('userData'), 'history.json')
 const browserFile = () => path.join(app.getPath('userData'), 'browser.json')
 const visitsFile = () => path.join(app.getPath('userData'), 'visits.json')
+const collectorFile = () => path.join(app.getPath('userData'), 'collector.json')
+const sourcesFile = () => path.join(app.getPath('userData'), 'sources.json')
 
 function sameFolders(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((folder, index) => folder.toLowerCase() === b[index].toLowerCase())
@@ -316,6 +330,7 @@ function storeSettings(data: unknown): void {
   void adblock?.setEnabled(settings.adBlock)
   songs?.setLimit(settings.downloadsAtOnce)
   homePage = settings.homePage
+  clipboardWatch.setEnabled(settings.collectClipboard)
   settingsWrite = settingsWrite
     .then(() => saveSettings(settingsFile(), settings))
     .catch((error: unknown) => console.error('Could not save the settings', error))
@@ -605,7 +620,10 @@ app.whenReady().then(async () => {
     run: (exe, args) => new Promise((resolve, reject) => {
       execFile(exe, [...args], { timeout: 120000, windowsHide: true }, (error, stdout) => (error === null ? resolve(stdout) : reject(error)))
     }),
-    report: (state) => toUi('downloader:state', state),
+    report: (state) => {
+      toUi('downloader:state', state)
+      if (state.kind === 'ready') collector?.helperReady()
+    },
   })
   // The helper keeps itself up to date: once at every start, silently, like the app's own update check.
   void downloader.find().then(() => downloader.update())
@@ -652,17 +670,23 @@ app.whenReady().then(async () => {
   } catch (error) {
     console.error('Could not remove old unfinished downloads', error)
   }
+  // Only the app check may name the page address itself (its test site is not on YouTube); the installed program never does.
+  const currentUrl = (): string => (app.isPackaged ? undefined : process.env['BRITA_TEST_VIDEO_URL']) || browser?.state().url || ''
+  const pageTitle = (): string => {
+    const state = browser?.state()
+    return state?.tabs.find((tab) => tab.id === state.activeTab)?.title ?? ''
+  }
+  const sources = createSources(() => loadSources(sourcesFile()), (list) => saveSources(sourcesFile(), list))
   songs = createSongDownload({
     // The browser's own session, so a file behind a login of that site is handed out.
     startFile: (request, report) => startFileDownload((url, init) => session.fromPartition(BROWSER_PARTITION).fetch(url, { ...init, referrerPolicy: 'unsafe-url' }), request, report),
     helper: () => downloader.exePath(),
     ffmpeg: () => ffmpeg.exePath(),
-    // Only the app check may name the page address itself (its test site is not on YouTube); the installed program never does.
-    currentUrl: () => (app.isPackaged ? undefined : process.env['BRITA_TEST_VIDEO_URL']) || browser?.state().url || '',
-    pageTitle: () => {
-      const state = browser?.state()
-      return state?.tabs.find((tab) => tab.id === state.activeTab)?.title ?? ''
-    },
+    currentUrl,
+    pageTitle,
+    remember: (file, link, kind) => sources.remember(file, link, kind),
+    sourceOf: (file) => sources.sourceOf(file),
+    replaceFile,
     musicFolder: () => folders[0] ?? null,
     videoFolder: () => videoFolders[0] ?? null,
     tempFolder,
@@ -699,6 +723,54 @@ app.whenReady().then(async () => {
     shell.showItemInFolder(file)
     return true
   })
+  ipcMain.handle('downloads:again', (event, target: unknown) => {
+    if (!fromMainWindow(event.sender) || songs === null) return null
+    const { type, id, path: file } = (target ?? {}) as Record<string, unknown>
+    if (type === 'download' && typeof id === 'number') return songs.redownload({ id })
+    // Only a file the app itself saved has a noted link, so no other file can be replaced.
+    if (type === 'song' && typeof file === 'string' && sources.sourceOf(file) !== null) return existsSync(file) ? songs.redownload({ file }) : SONG_MESSAGES.folderGone
+    return SONG_MESSAGES.notAgain
+  })
+  ipcMain.handle('song:can-again', (event, file: unknown) => fromMainWindow(event.sender) && typeof file === 'string' && sources.sourceOf(file) !== null && existsSync(file))
+  collector = createCollector({
+    load: () => loadCollector(collectorFile()),
+    save: (entries) => saveCollector(collectorFile(), entries),
+    helper: () => downloader.exePath(),
+    run: (exe, args) => new Promise((resolve) => {
+      execFile(exe, testScript === undefined ? [...args] : [testScript, ...args], { timeout: 60000, windowsHide: true, encoding: 'utf8', maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+        const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1
+        resolve({ code, stdout, stderr })
+      })
+    }),
+    // The app check never goes to YouTube for pictures.
+    picture: async (address) => {
+      if (testScript !== undefined) return null
+      const response = await net.fetch(address)
+      const type = response.headers.get('content-type') ?? ''
+      if (!response.ok || !/^image\/(?:jpeg|png|webp)$/.test(type)) return null
+      return `data:${type};base64,${Buffer.from(await response.arrayBuffer()).toString('base64')}`
+    },
+    report: (entries) => toUi('collector:list', entries),
+    // null from the queue means "started", so it must not fall through to a message.
+    start: (link, kind, title) => (songs === null ? SONG_MESSAGES.noStart : songs.downloadLink(link, kind, title)),
+  })
+  ipcMain.handle('collector:list', (event) => (fromMainWindow(event.sender) ? collector?.list() ?? [] : []))
+  ipcMain.handle('collector:action', async (event, value: unknown) => {
+    const action = sanitizeCollectorAction(value)
+    if (!fromMainWindow(event.sender) || action === null || collector === null) return null
+    if (action.type === 'page') {
+      const link = videoLink(currentUrl())
+      return link === null ? COLLECTOR_MESSAGES.notAVideo : collector.add([link], nameFromPageTitle(pageTitle()))
+    }
+    if (action.type === 'paste') {
+      const links = linksIn(await clipboard.readText())
+      return links.length === 0 ? COLLECTOR_MESSAGES.noLinks : collector.add(links)
+    }
+    if (action.type === 'remove') collector.remove(action.links)
+    else if (action.type === 'kind') collector.setKind(action.links, action.kind)
+    else return collector.start(action.links)
+    return null
+  })
   const savedPages = await openSavedPages(browserFile(), visitsFile())
   ipcMain.handle('browser:history', (event) => (fromMainWindow(event.sender) ? savedPages.history() : []))
   ipcMain.handle('browser:history-clear', (event) => {
@@ -721,6 +793,7 @@ app.whenReady().then(async () => {
     applyTraySetting(settings.closeToTray)
     songs.setLimit(settings.downloadsAtOnce)
     homePage = settings.homePage
+    clipboardWatch.setEnabled(settings.collectClipboard)
     // Not awaited: the window must not wait for uBlock, which is fetched at the first start.
     void adblock.setEnabled(settings.adBlock)
   } catch (error) {
@@ -766,6 +839,7 @@ app.whenReady().then(async () => {
 
 app.on('will-quit', () => {
   songs?.stopAll()
+  clipboardWatch.stop()
   globalShortcut.unregisterAll()
   watcher.close()
   videoWatcher.close()

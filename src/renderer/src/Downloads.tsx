@@ -1,4 +1,4 @@
-import { Download, FolderOpen, X } from 'lucide-react'
+import { Download, FolderOpen, RotateCcw, X } from 'lucide-react'
 import { useState } from 'react'
 import type { DownloadItem } from '../../shared/types'
 import { itemText, percentOfItem, totals, totalText } from './downloadsText'
@@ -16,12 +16,17 @@ function Bar({ percent, label }: { percent: number | null; label: string }) {
   )
 }
 
-function Entry({ item, onShown }: { item: DownloadItem; onShown: (found: boolean) => void }) {
+function Entry({ item, onShown, onAgain }: { item: DownloadItem; onShown: (found: boolean) => void; onAgain: (message: string | null) => void }) {
   const active = item.status === 'waiting' || item.status === 'downloading'
   const show = () => {
     window.brita.showDownload(item.id)
       .then(onShown)
       .catch((error: unknown) => console.error('Could not open the folder', error))
+  }
+  const again = () => {
+    window.brita.redownload({ type: 'download', id: item.id })
+      .then(onAgain)
+      .catch((error: unknown) => console.error('Could not download it again', error))
   }
   return (
     <li className="transfer">
@@ -34,6 +39,12 @@ function Entry({ item, onShown }: { item: DownloadItem; onShown: (found: boolean
         <button type="button" className="btn btn-secondary transfer-cancel" onClick={() => window.brita.cancelDownload(item.id)}>
           <X className="i" aria-hidden />
           Cancel
+        </button>
+      )}
+      {item.again === true && (
+        <button type="button" className="btn btn-secondary transfer-again" title={item.status === 'done' ? 'Fetch it again; the old file is replaced only when the new one is complete' : 'Try it again'} onClick={again}>
+          <RotateCcw className="i" aria-hidden />
+          Download again
         </button>
       )}
       {item.status === 'done' && (
@@ -50,6 +61,7 @@ function Entry({ item, onShown }: { item: DownloadItem; onShown: (found: boolean
 export function DownloadsPage() {
   const items = useMainState(NONE, readList, followList, 'the downloads')
   const [gone, setGone] = useState(false)
+  const [refusal, setRefusal] = useState<string | null>(null)
   const sum = totals(items)
   const finished = items.some((item) => item.status === 'done' || item.status === 'failed')
 
@@ -67,9 +79,10 @@ export function DownloadsPage() {
         </button>
       </header>
       {gone && <p className="message warn" role="alert">That file is not there any more. It may have been moved or deleted.</p>}
+      {refusal !== null && <p className="message warn" role="alert">{refusal}</p>}
       {items.length === 0
         ? <p className="muted transfer-empty">Nothing here yet. Open a page in the Browser and use the download button in the address bar.</p>
-        : <ul className="transfer-list">{items.map((item) => <Entry key={item.id} item={item} onShown={(found) => setGone(!found)} />)}</ul>}
+        : <ul className="transfer-list">{items.map((item) => <Entry key={item.id} item={item} onShown={(found) => setGone(!found)} onAgain={setRefusal} />)}</ul>}
     </div>
   )
 }

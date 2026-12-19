@@ -1236,6 +1236,135 @@ async function checkDownloadsPage(mainPage) {
   }
 }
 
+// Step 4: the link collector. Links come from the clipboard ("Paste links" and the copied-links switch) and from the
+// Collect button of the Browser; the stand-in helper reads their titles. Two entries stay for the second start.
+const collectorLink = `[...document.querySelectorAll('.top-link')].find((item) => item.textContent === 'Collector')`
+const collectNames = `[...document.querySelectorAll('.collect .transfer-name')].map((item) => item.textContent)`
+const collectInfos = `[...document.querySelectorAll('.collect .transfer-info')].map((item) => item.textContent)`
+const collectList = () => `window.brita.collectorList()`
+const ytLink = (id) => `https://www.youtube.com/watch?v=${id}`
+const setChoice = (id, value) => `(() => { const box = document.querySelector('#${id}'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(box, '${value}'); box.dispatchEvent(new Event('change', { bubbles: true })) })()`
+
+async function checkCollector(mainPage) {
+  const page = withMenu(mainPage)
+  const { clipboard } = require('electron')
+  const copiedBefore = await clipboard.readText()
+  const downloads = path.join(fs.realpathSync.native(music), 'Downloads')
+  const filesNow = () => (fs.existsSync(downloads) ? fs.readdirSync(downloads).sort() : [])
+  const filesBefore = filesNow()
+  const ids = ['cccccccccc1', 'cccccccccc2', 'cccccccccc3', 'cccccccccc4', 'cccccccccc5', 'cccccccccc6']
+  try {
+    await page(`${collectorLink}.click()`)
+    report(await waitFor(page, `document.querySelector('.collector .transfer-empty') !== null`, 5000), 'the Collector page opens and says how links get there')
+
+    const startsBefore = loggedStarts().length
+    await clipboard.writeText(`look: ${ytLink(ids[0])}&list=PLx\nyoutu.be/${ids[1]} and https://m.youtube.com/watch?v=${ids[2]} https://example.com/watch?v=${ids[3]}`)
+    await page(`document.querySelector('.collect-paste').click()`)
+    report(await waitFor(page, `document.querySelectorAll('.collect').length === 3`, 5000), '"Paste links" adds the three YouTube videos of the clipboard, not the other site')
+    report(await waitFor(page, `${collectNames}.join('|') === ${JSON.stringify(ids.slice(0, 3).map((id) => `Fake Tune ${id}`).join('|'))}`, 15000), 'each row gets its title from the downloader, in the pasted order', (await page(collectNames)).join(', '))
+    report((await page(collectInfos)).every((text) => text.startsWith('1:01') && text.includes('Song (M4A)')), 'each row shows its length and that it is saved as a song', (await page(collectInfos)).join(' | '))
+    const infoCalls = loggedStarts().slice(startsBefore)
+    report(infoCalls.length === 3 && infoCalls.every((args) => args.includes('--print') && args[args.length - 2] === '--' && !args.some((arg) => arg.startsWith('home:'))), 'the downloader only read the three links, saving nothing', String(infoCalls.length))
+    report(filesNow().length === filesBefore.length, 'collecting saved no file')
+
+    await page(`document.querySelector('.collect-paste').click()`)
+    await sleep(500)
+    report((await page(`document.querySelectorAll('.collect').length`)) === 3, 'pasting the same links again adds nothing twice')
+    await clipboard.writeText('just words')
+    await page(`document.querySelector('.collect-paste').click()`)
+    report(await waitFor(page, `/no YouTube video links/.test(document.querySelector('.collector .message')?.textContent ?? '')`, 3000), 'a clipboard without links gets a plain message')
+
+    await page(`document.querySelectorAll('.collect')[2].querySelectorAll('.kind-switch button')[1].click()`)
+    report(await waitFor(page, `${collectList()}.then((list) => list.map((entry) => entry.kind).join(' ') === 'audio audio video')`, 3000), 'the third row is switched to video')
+    report((await page(collectInfos))[2].includes('Music video (MP4)'), 'and its line says so', (await page(collectInfos))[2])
+
+    // The Collect button of the Browser takes the video the page shows.
+    process.env.BRITA_TEST_VIDEO_URL = ytLink(ids[3])
+    await page(`${browserLink}.click()`)
+    await page(`window.brita.moveBrowser('reload')`)
+    report(await waitFor(page, `document.querySelector('.collect-button')?.disabled === false`, 5000), 'on a video page the Collect button is on')
+    await page(`document.querySelector('.collect-button').click()`)
+    report(await waitFor(page, `document.querySelector('.collect-button.on') !== null`, 3000), 'after a click it shows the video is collected')
+    report(await waitFor(page, `${collectList()}.then((list) => list.length === 4 && list[3].link === ${JSON.stringify(ytLink(ids[3]))})`, 5000), 'the shown video is the fourth entry')
+    process.env.BRITA_TEST_VIDEO_URL = 'https://www.youtube.com/results?search_query=x'
+    await page(`window.brita.moveBrowser('reload')`)
+    report(await waitFor(page, `document.querySelector('.collect-button')?.disabled === true`, 5000), 'on a search page the Collect button is off')
+
+    // "Collect copied links": only links copied while it is on.
+    await page(`${gear}.click()`)
+    await waitFor(page, `document.querySelector('#setting-collect-clipboard') !== null`, 3000)
+    report((await page(`document.querySelector('#setting-collect-clipboard').value`)) === 'off', 'the switch "Collect copied links" starts off')
+    await clipboard.writeText(ytLink(ids[4]))
+    await page(setChoice('setting-collect-clipboard', 'on'))
+    await sleep(1500)
+    report((await page(`${collectList()}.then((list) => list.length)`)) === 4, 'a link copied before the switch went on is not collected')
+    await clipboard.writeText(`copied ${ytLink(ids[5])}`)
+    report(await waitFor(page, `${collectList()}.then((list) => list.some((entry) => entry.link === ${JSON.stringify(ytLink(ids[5]))}))`, 5000), 'with the switch on, a copied link appears in the collector')
+    await page(setChoice('setting-collect-clipboard', 'off'))
+    await sleep(300)
+    await clipboard.writeText(ytLink(ids[4]))
+    await sleep(2000)
+    report((await page(`${collectList()}.then((list) => list.length)`)) === 5, 'with the switch off again, copying adds nothing')
+
+    // Remove, then start one: it leaves the collector and is saved through the queue.
+    await page(`${collectorLink}.click()`)
+    await waitFor(page, `document.querySelectorAll('.collect').length === 5`, 3000)
+    await page(`document.querySelectorAll('.collect')[4].querySelector('.collect-remove').click()`)
+    await page(`document.querySelectorAll('.collect')[3].querySelector('.collect-check').click()`)
+    await page(`document.querySelector('.collect-remove-chosen').click()`)
+    report(await waitFor(page, `document.querySelectorAll('.collect').length === 3`, 3000), 'Remove takes rows away, one by one or the chosen ones')
+    await page(`document.querySelectorAll('.collect')[0].querySelector('.collect-check').click()`)
+    process.env.BRITA_FAKE_YTDLP = 'ok'
+    await page(`document.querySelector('.collect-start-chosen').click()`)
+    report(await waitFor(page, `document.querySelectorAll('.collect').length === 2`, 5000), '"Start selected" moves the chosen row out of the collector', `${(await page(collectNames)).join(', ')} / ${await page(`document.querySelector('.collector .message')?.textContent ?? 'no message'`)}`)
+    const saved = path.join(downloads, `Fake Tune ${ids[0]}.m4a`)
+    report(await until(() => fs.existsSync(saved), 10000), 'and it is saved into Downloads through the queue', filesNow().join(', '))
+    await page(`${transfersLink}.click()`)
+    report(await waitFor(page, `${entryInfos}.some((text) => text.startsWith('Done'))`, 10000), 'the Downloads page shows it done', (await page(entryInfos)).join(' | '))
+
+    // "Download again" replaces the file once the new one is complete; the song keeps its path.
+    report((await page(`window.brita.canRedownload(${JSON.stringify(saved)})`)) === true, 'the app knows the link of the saved song')
+    report((await page(`window.brita.canRedownload(${JSON.stringify(path.join(fs.realpathSync.native(music), 'a.wav'))})`)) === false, 'a song it did not save has no "Download again"')
+    fs.writeFileSync(saved, 'old content')
+    await page(`document.querySelector('.transfer-again').click()`)
+    report(await waitFor(page, `${entryInfos}.some((text) => text.includes('the old file was replaced'))`, 10000), '"Download again" ends with the old file replaced', (await page(entryInfos)).join(' | '))
+    report(fs.readFileSync(saved, 'utf8') !== 'old content' && !filesNow().some((name) => name.includes('kira-new')), 'the file has the new content under its old name, and nothing is left over')
+  } finally {
+    delete process.env.BRITA_TEST_VIDEO_URL
+    delete process.env.BRITA_FAKE_YTDLP
+    await clipboard.writeText(copiedBefore)
+    await page(`window.brita.clearDownloads()`)
+    for (const name of filesNow().filter((file) => !filesBefore.includes(file))) fs.rmSync(path.join(downloads, name), { force: true })
+    await page(clickNav('All songs'))
+  }
+}
+
+async function checkCollectorAfterRestart(mainPage) {
+  const page = withMenu(mainPage)
+  const downloads = path.join(fs.realpathSync.native(music), 'Downloads')
+  try {
+    await page(`${collectorLink}.click()`)
+    report(await waitFor(page, `${collectNames}.join('|') === 'Fake Tune cccccccccc2|Fake Tune cccccccccc3'`, 5000), 'after a restart the two waiting links are still in the collector', (await page(collectNames)).join(', '))
+    report((await page(`${collectList()}.then((list) => list.map((entry) => entry.kind).join(' '))`)) === 'audio video', 'with their choice of song and video')
+    process.env.BRITA_FAKE_YTDLP = 'ok'
+    await page(`document.querySelector('.collect-start-all').click()`)
+    const ffmpegThere = fs.existsSync(path.join(base, 'userData', 'ffmpeg', 'ffmpeg.exe'))
+    if (ffmpegThere) {
+      report(await waitFor(page, `document.querySelectorAll('.collect').length === 0`, 5000), '"Start all" empties the collector')
+      await page(`${transfersLink}.click()`)
+      report(await waitFor(page, `${entryInfos}.filter((text) => text.startsWith('Done')).length === 2`, 15000), 'both are saved through the queue', (await page(entryInfos)).join(' | '))
+    } else {
+      console.log('NOTE  ffmpeg is not on this PC, so the video entry is expected to wait')
+      report(await waitFor(page, `document.querySelectorAll('.collect').length === 1 && /Get ffmpeg first/.test(document.querySelector('.collector .message')?.textContent ?? '')`, 5000), 'without ffmpeg the song starts and the video stays with a plain reason')
+    }
+  } finally {
+    delete process.env.BRITA_FAKE_YTDLP
+    await page(`window.brita.clearDownloads()`)
+    for (const id of ['cccccccccc2', 'cccccccccc3']) fs.rmSync(path.join(downloads, `Fake Tune ${id}.m4a`), { force: true })
+    await page(clickNav('All songs'))
+  }
+}
+
 // Download menu: a local site with two "episodes", each a video file, a tiny ad file and a preview picture.
 const MEDIA_PORT = 49995
 const videosFolder = path.join(base, 'Videos', 'Brita Music')
@@ -1503,10 +1632,10 @@ async function songMenuChecks(page, clipboard) {
 
   report(await showMenu(page, 'Wild Hunt'), 'right-click on a song opens the menu')
   const labels = await page(menuLabels)
-  report(JSON.stringify(labels) === JSON.stringify(['Play next', 'Add to queue', 'Show in Explorer', 'Copy path', 'Go to artist', 'Go to album', 'Add to favorites']), 'the menu has the seven entries in order', labels.join(', '))
+  report(JSON.stringify(labels) === JSON.stringify(['Play next', 'Add to queue', 'Show in Explorer', 'Copy path', 'Download again', 'Go to artist', 'Go to album', 'Add to favorites']), 'the menu has the eight entries in order', labels.join(', '))
   report((await page(`document.querySelectorAll('.ctx-menu').length`)) === 1 && (await page(`document.querySelector('.ctx-menu').getAttribute('role')`)) === 'menu', 'one menu with the menu role')
   report((await page(focusedText)) === 'Play next', 'the first entry has the focus')
-  report((await page(menuDisabled)).length === 0, 'a normal song has every entry enabled')
+  report(JSON.stringify(await page(menuDisabled)) === JSON.stringify(['Download again']), 'a normal song has every entry enabled but "Download again" (the app did not save it)', (await page(menuDisabled)).join(', '))
 
   // Add to queue: the song goes to the end of the play order, once.
   await page(clickMenu('Add to queue'))
@@ -1532,7 +1661,7 @@ async function songMenuChecks(page, clipboard) {
   // The playing song cannot be queued behind itself.
   await showMenu(page, 'Opus Song')
   const playingOff = await page(menuDisabled)
-  report(JSON.stringify(playingOff) === JSON.stringify(['Play next', 'Add to queue']), 'the playing song has Play next and Add to queue switched off', playingOff.join(', '))
+  report(JSON.stringify(playingOff) === JSON.stringify(['Play next', 'Add to queue', 'Download again']), 'the playing song has Play next and Add to queue switched off', playingOff.join(', '))
   report((await page(focusedText)) === 'Show in Explorer', 'the focus skips switched-off entries')
   await page(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`)
   report(await waitFor(page, menuGone, 3000), 'a click outside closes the menu')
@@ -1578,7 +1707,7 @@ async function songMenuChecks(page, clipboard) {
   // A song without tags has nothing to go to.
   await showMenu(page, 'tone-mp3')
   const noTags = await page(menuDisabled)
-  report(JSON.stringify(noTags) === JSON.stringify(['Go to artist', 'Go to album']), 'a song without artist and album has the two Go to entries switched off', noTags.join(', '))
+  report(JSON.stringify(noTags) === JSON.stringify(['Download again', 'Go to artist', 'Go to album']), 'a song without artist and album has the two Go to entries switched off', noTags.join(', '))
 
   // Keyboard and closing.
   await page(keyOnFocused({ key: 'ArrowDown' }))
@@ -2968,7 +3097,7 @@ async function checkSettingsPage(page, window) {
       addButton: [...document.querySelectorAll('.settings .btn')].some((item) => item.textContent.includes('Add folder')),
     }
   })()`)
-  report(shape.title === 'Settings' && shape.selects === 7 && shape.above, 'the gear opens a settings page with seven choices, each with its label above it', JSON.stringify(shape))
+  report(shape.title === 'Settings' && shape.selects === 8 && shape.above, 'the gear opens a settings page with eight choices, each with its label above it', JSON.stringify(shape))
   report(shape.gearOn && shape.listsOn === 0, 'the gear is lit and no playlist is selected while the settings are open')
   report(same(shape.values, ['paused', '3', 'remember', 'remember']), 'the choices start with the same behaviour as before: wait paused, restart after 3 seconds, shuffle and repeat like last time', shape.values.join(', '))
   report(same(await page(folderNames), ['Musik']) && shape.addButton, 'the page lists the music folders and offers "Add folder"')
@@ -3607,6 +3736,7 @@ async function firstStart(page) {
   await guard('downloader', () => checkDownloader(page))
   await guard('download this song', () => checkSongDownload(page))
   await guard('the downloads page', () => checkDownloadsPage(page))
+  await guard('link collector', () => checkCollector(page))
   await guard('bookmarks, pins and history', () => checkSavedPages(page, window0))
   await guard('download menu', () => checkMediaMenu(page, window0))
   await guard('thumbnail buttons', () => checkThumbar(page, window0))
@@ -3647,6 +3777,7 @@ async function run(window, started) {
     await guard('remembered history', () => checkRememberedHistory(page))
     await guard('video folders after restart', () => checkVideoFoldersAfterRestart(page))
     await guard('downloader after restart', () => checkDownloaderAfterRestart(page))
+    await guard('link collector after restart', () => checkCollectorAfterRestart(page))
     await guard('bookmarks, pins and history after restart', () => checkSavedPagesAfterRestart(page, window))
     await guard('ad blocking after restart', () => checkAdblockAfterRestart(page, window))
     await guard('thumbnail buttons after restart', () => checkThumbarAfterRestart())

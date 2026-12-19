@@ -2,8 +2,10 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { DEFAULT_DOWNLOADS_AT_ONCE, DEFAULT_RESTART_AFTER, DOWNLOADS_AT_ONCE_CHOICES, RESTART_CHOICES } from '../shared/choices.ts'
 import { startPageFrom } from '../shared/address.ts'
-import type { Library, Play, SavedPage, Settings, Visit } from '../shared/types.ts'
+import type { CollectorEntry, DownloadKind, Library, Play, SavedPage, Settings, Visit } from '../shared/types.ts'
 import { MAX_BOOKMARKS, MAX_PINNED, sanitizePages, sanitizeVisits } from './savedPagesModel.ts'
+import { sanitizeCollector } from './collectorModel.ts'
+import { videoLink } from './songDownloadModel.ts'
 
 /** What was true about a file when its details were read. A changed stamp means: read again. */
 export interface Stamp {
@@ -42,7 +44,7 @@ const BUSY_CODES = ['EPERM', 'EACCES', 'EBUSY']
 /** The pause before each further try, in milliseconds. After the last one the error goes to the caller. */
 const RETRY_PAUSES = [20, 50, 100, 200, 400]
 
-async function renameWithRetry(from: string, to: string): Promise<void> {
+export async function renameWithRetry(from: string, to: string): Promise<void> {
   for (const pause of RETRY_PAUSES) {
     try {
       return await rename(from, to)
@@ -158,6 +160,7 @@ export const DEFAULT_SETTINGS: Settings = {
   adBlock: true,
   downloadsAtOnce: DEFAULT_DOWNLOADS_AT_ONCE,
   homePage: '',
+  collectClipboard: false,
 }
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -188,7 +191,48 @@ export function sanitizeSettings(data: unknown): Settings {
     adBlock: raw.adBlock !== false,
     downloadsAtOnce: DOWNLOADS_AT_ONCE_CHOICES.find((count) => count === raw.downloadsAtOnce) ?? DEFAULT_DOWNLOADS_AT_ONCE,
     homePage: (typeof raw.homePage === 'string' ? startPageFrom(raw.homePage) : null) ?? '',
+    collectClipboard: raw.collectClipboard === true,
   }
+}
+
+export async function loadCollector(file: string): Promise<CollectorEntry[]> {
+  return sanitizeCollector(await readJson(file))
+}
+
+export function saveCollector(file: string, entries: CollectorEntry[]): Promise<void> {
+  return writeJson(file, { entries })
+}
+
+/** Where a saved file came from, so "Download again" can fetch it once more. */
+export interface Source {
+  file: string
+  link: string
+  kind: DownloadKind
+}
+
+/** The most saved links kept; the oldest go first. */
+export const MAX_SOURCES = 5000
+
+export function sanitizeSources(data: unknown): Source[] {
+  const raw = typeof data === 'object' && data !== null ? (data as Record<string, unknown>).sources : null
+  if (!Array.isArray(raw)) return []
+  const sources: Source[] = []
+  for (const value of raw.slice(-MAX_SOURCES)) {
+    if (typeof value !== 'object' || value === null) continue
+    const { file, link, kind } = value as Record<string, unknown>
+    const clean = videoLink(link)
+    if (typeof file !== 'string' || !path.isAbsolute(file) || clean === null) continue
+    sources.push({ file, link: clean, kind: kind === 'video' ? 'video' : 'audio' })
+  }
+  return sources
+}
+
+export async function loadSources(file: string): Promise<Source[]> {
+  return sanitizeSources(await readJson(file))
+}
+
+export function saveSources(file: string, sources: Source[]): Promise<void> {
+  return writeJson(file, { sources })
 }
 
 export async function loadSettings(file: string): Promise<Settings> {

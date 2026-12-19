@@ -101,6 +101,9 @@ test('found files share the download list and its places', async () => {
     report: () => undefined,
     reportList: () => undefined,
     saved: () => undefined,
+    remember: () => undefined,
+    sourceOf: () => null,
+    replaceFile: async () => undefined,
     startFile: (request) => {
       let end: (outcome: FileOutcome | null) => void = () => undefined
       const ended = new Promise<FileOutcome | null>((resolve) => { end = resolve })

@@ -146,6 +146,10 @@ export const SONG_MESSAGES = {
   noStart: 'The downloader could not be started. Restart Kira Music and try again.',
   noFile: 'The downloader finished but no song file appeared. Restart Kira Music and try again.',
   generic: 'The song could not be saved. Restart Kira Music, which updates the downloader, and try again; YouTube changes often.',
+  unknownSource: 'Kira Music does not know the link this file was saved from, so it cannot download it again.',
+  notAgain: 'This entry cannot be downloaded again.',
+  inUse: 'The new file is complete, but the old one could not be replaced; it may be playing or open in another program. Play another song and try again.',
+  otherType: 'The new file has another type than the old one, so the old one was kept.',
 } as const
 
 /** The last line the helper marked as an error, without its prefix; null if there is none. */

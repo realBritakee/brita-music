@@ -1,0 +1,177 @@
+// The link collector: links wait here with title, length and picture until the person starts them into the queue.
+import type { CollectorEntry, DownloadKind } from '../shared/types.ts'
+import { COLLECTOR_MESSAGES, infoArgs, infoProblem, MAX_ENTRIES, newEntry, parseInfoLine, pictureAddress } from './collectorModel.ts'
+
+/** How many links are read at the same time. */
+const READ_AT_ONCE = 2
+
+export interface CollectorDeps {
+  load(): Promise<CollectorEntry[]>
+  save(entries: CollectorEntry[]): Promise<void>
+  /** The full path of the downloader, or null while it is not ready. */
+  helper(): string | null
+  /** Runs the helper once and gives back what it printed. */
+  run(exe: string, args: readonly string[]): Promise<{ code: number | null; stdout: string; stderr: string }>
+  /** Fetches a picture and gives it back as a data address, or null. */
+  picture(address: string): Promise<string | null>
+  report(entries: CollectorEntry[]): void
+  /** Puts a link into the download queue. Plain words if it cannot start, else null. */
+  start(link: string, kind: DownloadKind, title: string | null): string | null
+}
+
+export interface Collector {
+  /** Resolves once the stored list is read. */
+  ready: Promise<void>
+  list(): CollectorEntry[]
+  /** Adds links that are not there yet. `title` names a single link until its real title is read. Plain words if not all fit, else null. */
+  add(links: string[], title?: string | null): string | null
+  remove(links: string[]): void
+  setKind(links: string[], kind: DownloadKind): void
+  /** Puts the entries into the queue, in the collector's order; started ones leave the collector. Plain words if some could not start, else null. */
+  start(links: string[]): string | null
+  /** The downloader became ready: entries without a title are read now. */
+  helperReady(): void
+}
+
+export function createCollector(deps: CollectorDeps): Collector {
+  let entries: CollectorEntry[] = []
+  const reading = new Set<string>()
+  let writing: Promise<void> = Promise.resolve()
+
+  const list = (): CollectorEntry[] => entries.map((entry) => ({ ...entry }))
+
+  function changed(): void {
+    const snapshot = list()
+    deps.report(snapshot)
+    writing = writing.then(() => deps.save(snapshot)).catch((error: unknown) => console.error('Could not save the link collector', error))
+  }
+
+  async function readPicture(link: string): Promise<string | null> {
+    try {
+      return await deps.picture(pictureAddress(link))
+    } catch (error) {
+      console.error('Could not fetch the picture of a collected link', error)
+      return null
+    }
+  }
+
+  async function readInfo(exe: string, link: string): Promise<Partial<CollectorEntry>> {
+    try {
+      const ended = await deps.run(exe, infoArgs(link))
+      const info = ended.stdout.split(/\r?\n/).map(parseInfoLine).find((line) => line !== null) ?? null
+      if (ended.code === 0 && info !== null) return { title: info.title === '' ? null : info.title, duration: info.duration, state: 'ready', message: null }
+      console.error('Could not read a collected link', ended.code, ended.stderr.slice(-600))
+      return { state: 'problem', message: infoProblem(ended.stderr) }
+    } catch (error) {
+      console.error('The downloader could not read a collected link', error)
+      return { state: 'problem', message: COLLECTOR_MESSAGES.noInfo }
+    }
+  }
+
+  async function read(exe: string, link: string): Promise<void> {
+    reading.add(link)
+    const before = entries.find((entry) => entry.link === link)
+    const [info, picture] = await Promise.all([readInfo(exe, link), before?.picture ? Promise.resolve(before.picture) : readPicture(link)])
+    reading.delete(link)
+    const entry = entries.find((item) => item.link === link)
+    // The person may have removed or started it meanwhile.
+    if (entry !== undefined) {
+      Object.assign(entry, info, { picture })
+      // Without a real title the page's title stays.
+      if (entry.title === null) entry.title = before?.title ?? null
+      changed()
+    }
+    pumpReading()
+  }
+
+  /** Starts reading entries that wait for their title, a few at a time. */
+  function pumpReading(): void {
+    const waiting = entries.filter((entry) => entry.state === 'reading' && !reading.has(entry.link))
+    if (waiting.length === 0) return
+    const exe = deps.helper()
+    if (exe === null) {
+      let told = false
+      for (const entry of waiting) {
+        if (entry.message === COLLECTOR_MESSAGES.noHelper) continue
+        entry.message = COLLECTOR_MESSAGES.noHelper
+        told = true
+      }
+      if (told) changed()
+      return
+    }
+    for (const entry of waiting) {
+      if (reading.size >= READ_AT_ONCE) return
+      entry.message = null
+      void read(exe, entry.link)
+    }
+  }
+
+  const ready = deps.load().then(
+    (stored) => {
+      entries = stored
+      deps.report(list())
+      pumpReading()
+    },
+    (error: unknown) => console.error('Could not read the link collector', error),
+  )
+
+  const pick = (links: string[]): Set<string> => new Set(links)
+
+  return {
+    ready,
+    list,
+    add(links, title = null) {
+      let full = false
+      let added = 0
+      for (const link of links) {
+        if (entries.some((entry) => entry.link === link)) continue
+        if (entries.length >= MAX_ENTRIES) {
+          full = true
+          break
+        }
+        entries.push(newEntry(link, links.length === 1 ? title : null))
+        added += 1
+      }
+      if (added > 0) {
+        changed()
+        pumpReading()
+      }
+      return full ? COLLECTOR_MESSAGES.full : null
+    },
+    remove(links) {
+      const gone = pick(links)
+      const before = entries.length
+      entries = entries.filter((entry) => !gone.has(entry.link))
+      if (entries.length !== before) changed()
+    },
+    setKind(links, kind) {
+      const chosen = pick(links)
+      let any = false
+      for (const entry of entries) {
+        if (!chosen.has(entry.link) || entry.kind === kind) continue
+        entry.kind = kind
+        any = true
+      }
+      if (any) changed()
+    },
+    start(links) {
+      const chosen = pick(links)
+      let refusal: string | null = null
+      const started = new Set<string>()
+      for (const entry of entries) {
+        if (!chosen.has(entry.link)) continue
+        const message = deps.start(entry.link, entry.kind, entry.title)
+        if (message === null) started.add(entry.link)
+        else refusal ??= message
+      }
+      if (started.size > 0) {
+        entries = entries.filter((entry) => !started.has(entry.link))
+        changed()
+      }
+      return refusal
+    },
+    helperReady() {
+      pumpReading()
+    },
+  }
+}

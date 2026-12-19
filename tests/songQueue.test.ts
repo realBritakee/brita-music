@@ -1,13 +1,14 @@
 // The runner of the downloads: one video each, several at once, the others wait.
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { createSongDownload, type SongDownloadDeps } from '../src/main/songDownload.ts'
 import { downloadArgs, FILE_TAG, PROGRESS_TAG, SONG_MESSAGES, TITLE_TAG, videoDownloadArgs } from '../src/main/songDownloadModel.ts'
-import type { DownloadItem, SongDownloadState } from '../src/shared/types.ts'
+import { replaceFile } from '../src/main/replaceFile.ts'
+import type { DownloadItem, DownloadKind, SongDownloadState } from '../src/shared/types.ts'
 
 const ID = 'jNQXAC9IVRw'
 const LINK = `https://www.youtube.com/watch?v=${ID}`
@@ -33,6 +34,8 @@ interface Rig {
   /** What the stand-in helper does when started; with `hold` it waits for the test to end it. */
   script: { lines: string[]; code: number; stderr: string; throws: boolean; hold: boolean }
   over: { url: string; title: string; helper: string | null; ffmpeg: string | null; folder: string | null; videos: string | null }
+  /** The links the queue noted for its saved files. */
+  sources: Map<string, { link: string; kind: DownloadKind }>
 }
 
 async function rig(): Promise<Rig> {
@@ -43,6 +46,7 @@ async function rig(): Promise<Rig> {
   const lists: DownloadItem[][] = []
   const starts: Started[] = []
   const saved = { count: 0 }
+  const sources: Rig['sources'] = new Map()
   const script: Rig['script'] = { lines: [], code: 0, stderr: '', throws: false, hold: false }
   const over: Rig['over'] = { url: LINK, title: 'Page title - YouTube', helper: 'C:\\data\\yt-dlp.exe', ffmpeg: 'C:\\data\\ffmpeg.exe', folder: music, videos: null }
   const deps: SongDownloadDeps = {
@@ -74,8 +78,11 @@ async function rig(): Promise<Rig> {
     reportList: (items) => lists.push(items),
     saved: () => { saved.count += 1 },
     startFile: () => ({ ended: Promise.resolve(null), stop: () => undefined }),
+    remember: (file, link, kind) => sources.set(file, { link, kind }),
+    sourceOf: (file) => sources.get(file) ?? null,
+    replaceFile,
   }
-  return { music, downloads: path.join(music, 'Downloads'), deps, states, lists, starts, saved, script, over }
+  return { music, downloads: path.join(music, 'Downloads'), deps, states, lists, starts, saved, script, over, sources }
 }
 
 const last = (r: Rig) => r.states[r.states.length - 1]
@@ -115,7 +122,7 @@ test('a saved song reports title and progress, ends done, and asks the library t
   run.end(0)
   await done
   assert.deepEqual(last(r), { kind: 'done', name: 'Me at the zoo', already: false })
-  assert.deepEqual(songs.list(), [{ id: 1, name: 'Me at the zoo', kind: 'audio', status: 'done', received: 400, total: 400, speed: null, eta: null, already: false, message: null }])
+  assert.deepEqual(songs.list(), [{ id: 1, name: 'Me at the zoo', kind: 'audio', status: 'done', received: 400, total: 400, speed: null, eta: null, already: false, message: null, again: true }])
   assert.deepEqual(r.lists[r.lists.length - 1], songs.list())
   assert.equal(songs.fileOf(1), path.join(r.downloads, 'Me at the zoo.m4a'))
   assert.equal(r.saved.count, 1)
@@ -443,4 +450,88 @@ test('a finished entry shows the real size of the saved file, not the last strea
   await done
   assert.equal(songs.list()[0].total, 5000)
   assert.equal(songs.list()[0].received, 5000)
+})
+
+const homeOf = (run: Started): string => (run.args.find((arg) => arg.startsWith('home:')) ?? '').slice('home:'.length)
+
+/** Lets the held helper run `index` save a file called `name` into the folder it was given, and end. */
+async function saveFrom(run: Started, name: string, data: string): Promise<string> {
+  const file = path.join(homeOf(run), name)
+  await mkdir(path.dirname(file), { recursive: true })
+  await writeFile(file, data)
+  run.print(`${FILE_TAG}|${file}`)
+  run.end(0)
+  return file
+}
+
+test('downloadLink queues a given link with its name, without the browser page, and refuses in plain words', async () => {
+  const r = await rig()
+  r.script.hold = true
+  r.over.url = 'https://www.youtube.com/results?search_query=x'
+  const songs = createSongDownload(r.deps)
+  assert.equal(songs.downloadLink(link(1), 'audio', 'Collected title'), null)
+  assert.equal(songs.downloadLink(link(1), 'audio', 'Again'), null, 'a link that is already queued is not added twice')
+  assert.deepEqual(songs.list().map((item) => item.name), ['Collected title'])
+  await until(() => r.starts.length === 1, 'the helper starts')
+  assert.equal(r.starts[0].args[r.starts[0].args.length - 1], link(1))
+  r.over.ffmpeg = null
+  assert.equal(songs.downloadLink(link(2), 'video', null), SONG_MESSAGES.noFfmpeg)
+  r.over.helper = null
+  assert.equal(songs.downloadLink(link(3), 'audio', null), SONG_MESSAGES.noHelper)
+  r.over.helper = 'C:\\data\\yt-dlp.exe'
+  r.over.folder = null
+  assert.equal(songs.downloadLink(link(4), 'audio', null), SONG_MESSAGES.noMusicFolder)
+  assert.equal(songs.list().length, 1)
+  r.starts[0].end(1, 'stopped')
+})
+
+test('Download again saves into a side folder and replaces the old file only when the new one is complete', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const first = songs.download()
+  await until(() => r.starts.length === 1, 'the first run starts')
+  const old = await saveFrom(r.starts[0], 'Me at the zoo.m4a', 'old')
+  await first
+  assert.deepEqual(r.sources.get(old), { link: LINK, kind: 'audio' }, 'the link of the saved file is noted')
+  assert.equal(songs.list()[0].again, true, 'a finished entry offers Download again')
+
+  // A failed second run leaves the old file as it was.
+  assert.equal(songs.redownload({ id: 1 }), null)
+  await until(() => r.starts.length === 2, 'the second run starts')
+  assert.ok(!homeOf(r.starts[1]).startsWith(r.downloads), 'the new file goes into a side folder, not next to the old one')
+  r.starts[1].end(1, 'ERROR: Video unavailable')
+  await until(() => songs.list()[0].status === 'failed', 'the second run fails')
+  assert.equal(await readFile(old, 'utf8'), 'old')
+
+  // Trying again replaces it once the new file is there; the name stays, so hearts and plays stay.
+  const savedBefore = r.saved.count
+  assert.equal(songs.redownload({ id: songs.list()[0].id }), null)
+  await until(() => r.starts.length === 3, 'the third run starts')
+  await saveFrom(r.starts[2], 'Me at the zoo (new title).m4a', 'new')
+  await until(() => songs.list()[0].status === 'done', 'the third run ends')
+  assert.equal(await readFile(old, 'utf8'), 'new')
+  assert.deepEqual(await readdir(r.downloads), ['Me at the zoo.m4a'], 'no second file and no leftover')
+  assert.equal(songs.list()[0].replaced, true)
+  assert.equal(songs.list()[0].name, 'Me at the zoo')
+  assert.equal(r.saved.count, savedBefore + 1, 'the library looks again')
+  assert.ok(!existsSync(homeOf(r.starts[2])), 'the side folder is gone')
+})
+
+test('Download again of a library file needs its noted link, and a new file of another type is not put in its place', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const file = path.join(r.downloads, 'Song.m4a')
+  await mkdir(r.downloads)
+  await writeFile(file, 'old')
+  assert.equal(songs.redownload({ file }), SONG_MESSAGES.unknownSource)
+  r.sources.set(file, { link: LINK, kind: 'audio' })
+  assert.equal(songs.redownload({ file }), null)
+  await until(() => r.starts.length === 1, 'the run starts')
+  await saveFrom(r.starts[0], 'Song.webm', 'new')
+  await until(() => songs.list()[0].status === 'failed', 'the run ends')
+  assert.equal(songs.list()[0].message, SONG_MESSAGES.otherType)
+  assert.equal(await readFile(file, 'utf8'), 'old')
+  assert.equal(songs.redownload({ id: 99 }), SONG_MESSAGES.notAgain)
 })

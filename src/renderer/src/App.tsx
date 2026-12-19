@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   ArrowDown, ArrowUp, ArrowUpToLine, Check, Copy, Disc3, FolderOpen, FolderPlus, Heart, History,Library as LibraryIcon, ListEnd, ListMusic, ListOrdered, ListPlus, Maximize, Music,
-  Moon, PanelLeftClose, PanelLeftOpen, Pause, PictureInPicture2, Play, RefreshCw, Repeat, Repeat1, Search, Shuffle, SkipBack, SkipForward, Speaker, User, Volume1, Volume2,
+  Moon, PanelLeftClose, PanelLeftOpen, Pause, PictureInPicture2, Play, RefreshCw, Repeat, RotateCcw, Repeat1, Search, Shuffle, SkipBack, SkipForward, Speaker, User, Volume1, Volume2,
   TrendingUp, Video, VolumeX, X, type LucideIcon,
 } from 'lucide-react'
 import logo from '../../../build/icon.png'
@@ -13,6 +13,7 @@ import type { SortKey } from './search'
 import { SLEEP_MINUTES, sleepLabel, sleepTitle } from './sleep'
 import { DownloadPage } from './Download'
 import { DownloadsPage } from './Downloads'
+import { CollectorPage } from './Collector'
 import { VideosPage } from './Videos'
 import { AddFolderButton, SettingsPage, UpdateActions, updateText } from './Settings'
 import { isVideoExt } from '../../shared/videos'
@@ -185,6 +186,7 @@ export function App() {
           <UpdateBanner />
           {page === 'settings' && <SettingsPage />}
           {page === 'download' && <DownloadPage />}
+          {page === 'collector' && <CollectorPage />}
           {page === 'transfers' && <DownloadsPage />}
           {page === 'videos' && <VideosPage />}
           {page === 'library' && (hasFolder || loading ? <SongList /> : <FirstStart />)}
@@ -349,6 +351,17 @@ interface MenuItem {
 
 const MENU_EDGE = 8
 
+/** Whether the app knows the link this song was saved from, so "Download again" works; false until the answer is there. */
+function useCanAgain(path: string): boolean {
+  const [can, setCan] = useState(false)
+  useEffect(() => {
+    let alive = true
+    window.brita.canRedownload(path).then((answer) => { if (alive) setCan(answer) }).catch((error: unknown) => console.error('Could not ask about Download again', error))
+    return () => { alive = false }
+  }, [path])
+  return can
+}
+
 /** The right-click menu of a song row. */
 function SongMenu({ target, onClose }: { target: MenuTarget; onClose: (restoreFocus: boolean) => void }) {
   const { song } = target
@@ -357,6 +370,8 @@ function SongMenu({ target, onClose }: { target: MenuTarget; onClose: (restoreFo
   const addToQueue = useMusic((state) => state.addToQueue)
   const revealSong = useMusic((state) => state.revealSong)
   const copyPath = useMusic((state) => state.copyPath)
+  const downloadAgain = useMusic((state) => state.downloadAgain)
+  const canAgain = useCanAgain(song.path)
   const goTo = useMusic((state) => state.goTo)
   const isFavorite = useMusic((state) => state.favorites.includes(song.path))
   const toggleFavorite = useMusic((state) => state.toggleFavorite)
@@ -372,6 +387,7 @@ function SongMenu({ target, onClose }: { target: MenuTarget; onClose: (restoreFo
     [
       { label: 'Show in Explorer', icon: FolderOpen, run: () => void revealSong(song.path) },
       { label: 'Copy path', icon: Copy, run: () => void copyPath(song.path) },
+      { label: 'Download again', icon: RotateCcw, run: () => void downloadAgain(song.path), disabled: canAgain ? undefined : 'Only for songs Kira Music downloaded itself' },
     ],
     [
       { label: 'Go to artist', icon: User, run: () => goTo(song.artist), disabled: song.artist === '' ? 'This song has no artist' : undefined },
@@ -543,10 +559,11 @@ function FoldButton({ folded }: { folded: boolean }) {
 }
 
 /** The pages, in the order of the top navigation. */
-const PAGES: Array<{ page: 'library' | 'videos' | 'download' | 'transfers' | 'settings'; label: string }> = [
+const PAGES: Array<{ page: 'library' | 'videos' | 'download' | 'collector' | 'transfers' | 'settings'; label: string }> = [
   { page: 'library', label: 'Library' },
   { page: 'videos', label: 'Videos' },
   { page: 'download', label: 'Browser' },
+  { page: 'collector', label: 'Collector' },
   { page: 'transfers', label: 'Downloads' },
   { page: 'settings', label: 'Settings' },
 ]

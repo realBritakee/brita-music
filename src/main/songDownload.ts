@@ -37,6 +37,12 @@ export interface SongDownloadDeps {
   saved(): void
   /** Starts saving a found media file. */
   startFile(request: FileRequest, report: (progress: FileProgress) => void): FileTransfer
+  /** Notes the link a file was saved from, for "Download again". */
+  remember(file: string, link: string, kind: DownloadKind): void
+  /** The link and kind a file was saved from, or null if the app does not know it. */
+  sourceOf(file: string): { link: string; kind: DownloadKind } | null
+  /** Puts the new file in place of the old one: copied next to it first, then renamed over it, so a broken copy never replaces it. */
+  replaceFile(from: string, to: string): Promise<void>
 }
 
 /** A found media file to save. `folder` is the Downloads folder it goes into; null means the music one. */
@@ -56,6 +62,13 @@ export interface SongDownload {
    * Only the person's click starts this. Resolves when that download has ended.
    */
   download(kind?: DownloadKind): Promise<void>
+  /** Adds a clean video link to the list without waiting for it (the link collector). Plain words if it cannot start, else null. */
+  downloadLink(link: string, kind: DownloadKind, name: string | null): string | null
+  /**
+   * "Download again": a failed entry is tried again; a finished one, or a file the app once saved, is fetched again and
+   * replaces the old file only when the new one is complete. Plain words if it cannot start, else null.
+   */
+  redownload(target: { id: number } | { file: string }): string | null
   /** Adds a found media file to the list. It shares the places with the songs. Resolves when it has ended. */
   addFile(request: FileJobRequest): Promise<void>
   /** Stops a waiting or running download and takes it off the list. */
@@ -81,6 +94,8 @@ interface Job {
   root: string
   /** Where it is saved in plain words, or undefined for a playlist of the music folder. */
   where?: string
+  /** "Download again": the file the new one replaces once it is complete; `home` is then a side folder of the app. */
+  replace: string | null
   /** The title the helper reported, or null before that. */
   title: string | null
   file: string | null
@@ -93,7 +108,7 @@ interface Job {
 }
 
 /** `size` is the saved file's real size when it could be read: a video's progress only counts its last stream (the sound). */
-type Outcome = { status: 'done'; file: string; already: boolean; size?: number } |{ status: 'failed'; message: string }
+type Outcome = { status: 'done'; file: string; already: boolean; size?: number; replaced?: true } | { status: 'failed'; message: string }
 
 const failed = (message: string): Outcome => ({ status: 'failed', message })
 
@@ -156,7 +171,8 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     return idle(link !== null)
   }
 
-  const list = (): DownloadItem[] => jobs.map((job) => ({ ...job.item }))
+  // Only a video saved by the downloader can be fetched again (a found file has no lasting address).
+  const list = (): DownloadItem[] => jobs.map((job) => ({ ...job.item, ...(job.source === null && !isActive(job.item) ? { again: true as const } : {}) }))
 
   function publish(): void {
     // While the program leaves, the window and its browser view may be gone already.
@@ -205,11 +221,24 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
       return failed(failureMessage(ended.stderr, job.kind))
     }
     if (job.file === null) return failed(SONG_MESSAGES.noFile)
+    if (job.replace !== null) return placeNew(job.file, job.replace)
     const name = path.basename(job.file)
     // A file still in the unfinished folder was not moved: a song of that name is in Downloads already.
     const stayed = job.file.toLowerCase().startsWith(`${temp.toLowerCase()}${path.sep}`)
     const file = path.join(job.home, name)
     return { status: 'done', file, already: stayed || before.has(name.toLowerCase()), size: await sizeOf(file) }
+  }
+
+  /** "Download again": the complete new file takes the place (and the name) of the old one, so hearts and plays stay. */
+  async function placeNew(file: string, target: string): Promise<Outcome> {
+    if (path.extname(file).toLowerCase() !== path.extname(target).toLowerCase()) return failed(SONG_MESSAGES.otherType)
+    try {
+      await deps.replaceFile(file, target)
+    } catch (error) {
+      console.error('Could not replace the old file', error)
+      return failed(SONG_MESSAGES.inUse)
+    }
+    return { status: 'done', file: target, already: false, replaced: true, size: await sizeOf(target) }
   }
 
   /** One line of the helper's output. */
@@ -239,6 +268,8 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     } else {
       job.file = outcome.file
       job.item.already = outcome.already
+      if (outcome.replaced) job.item.replaced = true
+      deps.remember(outcome.file, job.link, job.kind)
       if (job.where !== undefined) job.item.where = job.where
       if (outcome.size !== undefined) Object.assign(job.item, { received: outcome.size, total: outcome.size })
       job.item.name = songName(outcome.file)
@@ -248,6 +279,9 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     if (videoLink(address) === job.link) result = { address, state: shown }
     if (outcome.status === 'done' && !outcome.already) deps.saved()
   }
+
+  /** The side folder a "Download again" saves into before the new file replaces the old one. */
+  const sideFolder = (id: number): string => path.join(deps.tempFolder, `${id}-new`)
 
   /** Saves a found media file. Returns how it ended, or null if the person cancelled it. */
   async function workFile(job: Job, source: FileRequest): Promise<Outcome | null> {
@@ -286,6 +320,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
       finish(job, failed(SONG_MESSAGES.generic))
     } finally {
       await removeTemp(temp)
+      if (job.replace !== null) await removeTemp(job.home)
       pump()
       publish()
       job.settle()
@@ -314,24 +349,27 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     return { home: path.join(music, kind === 'video' ? VIDEOS_FOLDER : DOWNLOADS_FOLDER), root: music }
   }
 
-  function download(kind: DownloadKind = 'audio'): Promise<void> {
-    if (deps.helper() === null) return refuse(SONG_MESSAGES.noHelper)
-    if (kind === 'video' && deps.ffmpeg() === null) return refuse(SONG_MESSAGES.noFfmpeg)
-    const link = videoLink(deps.currentUrl())
-    if (link === null) return refuse(SONG_MESSAGES.notAVideo)
-    const place = placeFor(kind)
-    if (place === null) return refuse(SONG_MESSAGES.noMusicFolder)
-    if (jobs.some((job) => job.link === link && job.kind === kind && isActive(job.item))) return Promise.resolve()
+  /** Why a download of this kind cannot start right now, or null. */
+  function helperProblem(kind: DownloadKind): string | null {
+    if (deps.helper() === null) return SONG_MESSAGES.noHelper
+    if (kind === 'video' && deps.ffmpeg() === null) return SONG_MESSAGES.noFfmpeg
+    return null
+  }
 
+  const busy = (link: string, kind: DownloadKind): boolean => jobs.some((job) => job.link === link && job.kind === kind && isActive(job.item))
+
+  /** Adds a checked download to the list. Resolves when it has ended. */
+  function queue(link: string, kind: DownloadKind, name: string, place: { home: string; root: string; where?: string }, replace: string | null): Promise<void> {
     // A new try replaces the finished or failed entry of the same video and kind (song and music video of one video stay apart).
     jobs = jobs.filter((job) => job.link !== link || job.kind !== kind)
-    result = null
+    const id = nextId++
     return new Promise<void>((resolve) => {
       jobs.push({
-        item: newItem(nextId++, nameFromPageTitle(deps.pageTitle()), kind),
+        item: newItem(id, name, kind),
         kind,
         link,
-        ...place,
+        ...(replace === null ? place : { home: sideFolder(id), root: path.dirname(replace) }),
+        replace,
         title: null,
         file: null,
         running: null,
@@ -342,6 +380,51 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
       pump()
       publish()
     })
+  }
+
+  function download(kind: DownloadKind = 'audio'): Promise<void> {
+    const problem = helperProblem(kind)
+    if (problem !== null) return refuse(problem)
+    const link = videoLink(deps.currentUrl())
+    if (link === null) return refuse(SONG_MESSAGES.notAVideo)
+    const place = placeFor(kind)
+    if (place === null) return refuse(SONG_MESSAGES.noMusicFolder)
+    if (busy(link, kind)) return Promise.resolve()
+    result = null
+    return queue(link, kind, nameFromPageTitle(deps.pageTitle()), place, null)
+  }
+
+  function downloadLink(link: string, kind: DownloadKind, name: string | null): string | null {
+    const problem = helperProblem(kind)
+    if (problem !== null) return problem
+    const place = placeFor(kind)
+    if (place === null) return SONG_MESSAGES.noMusicFolder
+    if (!busy(link, kind)) void queue(link, kind, name ?? 'YouTube video', place, null)
+    return null
+  }
+
+  /** What "Download again" fetches: the link, its kind, a name, and the file it replaces (null: a fresh download). */
+  function againOf(target: { id: number } | { file: string }): { link: string; kind: DownloadKind; name: string; replace: string | null } | string {
+    if ('file' in target) {
+      const source = deps.sourceOf(target.file)
+      if (source === null) return SONG_MESSAGES.unknownSource
+      return { ...source, name: songName(target.file), replace: target.file }
+    }
+    const job = jobs.find((entry) => entry.item.id === target.id)
+    if (job === undefined || job.source !== null || isActive(job.item)) return SONG_MESSAGES.notAgain
+    return { link: job.link, kind: job.kind, name: job.item.name, replace: job.item.status === 'done' ? job.file : job.replace }
+  }
+
+  function redownload(target: { id: number } | { file: string }): string | null {
+    const again = againOf(target)
+    if (typeof again === 'string') return again
+    const problem = helperProblem(again.kind)
+    if (problem !== null) return problem
+    if (busy(again.link, again.kind)) return null
+    const place = placeFor(again.kind)
+    if (again.replace === null && place === null) return SONG_MESSAGES.noMusicFolder
+    void queue(again.link, again.kind, again.name, place ?? { home: '', root: '' }, again.replace)
+    return null
   }
 
   function addFile(request: FileJobRequest): Promise<void> {
@@ -358,6 +441,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
         link: request.url,
         home: folder ?? '',
         root: folder ?? '',
+        replace: null,
         title: null,
         file: null,
         running: null,
@@ -393,6 +477,8 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     state,
     list,
     download,
+    downloadLink,
+    redownload,
     addFile,
     cancel,
     clearFinished() {

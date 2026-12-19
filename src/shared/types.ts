@@ -91,6 +91,8 @@ export interface Preferences {
   downloadsAtOnce: number
   /** The address a new tab of the Browser page opens, or '' for YouTube. */
   homePage: string
+  /** Every video link copied in any program goes into the link collector (nothing is downloaded). */
+  collectClipboard: boolean
 }
 
 /** What the player remembers between starts. */
@@ -276,7 +278,38 @@ export interface DownloadItem {
   message: string | null
   /** Where it is saved, in plain words, such as `the video folder “Videos”`; absent means the playlist Downloads or Music Videos. */
   where?: string
+  /** Set when "Download again" replaced an older file of the same name. */
+  replaced?: true
+  /** The entry can be started again with "Download again" (a video saved by the downloader, not a found file). */
+  again?: true
 }
+
+/** One link waiting in the link collector until it is started. */
+export interface CollectorEntry {
+  /** The clean video address; it also names the entry. */
+  link: string
+  /** The video's title, or null until it is read. */
+  title: string | null
+  /** Length in seconds, or null while unknown. */
+  duration: number | null
+  /** A small picture of the video as a data address, or null. */
+  picture: string | null
+  kind: DownloadKind
+  /** `reading` while title and length are fetched; `problem` when that failed (`message` says why; it can still be started). */
+  state: 'reading' | 'ready' | 'problem'
+  message: string | null
+}
+
+export type CollectorAction =
+  /** The video the Browser page shows. */
+  | { type: 'page' }
+  /** Every video link on the clipboard. */
+  | { type: 'paste' }
+  | { type: 'remove' | 'start'; links: string[] }
+  | { type: 'kind'; links: string[]; kind: DownloadKind }
+
+/** What "Download again" works on: an entry of the Downloads page, or a song file of the library. */
+export type RedownloadTarget = { type: 'download'; id: number } | { type: 'song'; path: string }
 
 /** What the Browser page says about the song of the video it shows. */
 export type SongDownloadState =
@@ -382,6 +415,18 @@ export interface BritaApi {
   clearDownloads(): void
   /** Opens Windows Explorer with the saved song selected. False if the file is gone. */
   showDownload(id: number): Promise<boolean>
+  /**
+   * Saves a finished or failed download, or a song the app once saved, again. A file that is there is replaced only
+   * when the new one is complete. Plain words if it cannot start, else null.
+   */
+  redownload(target: RedownloadTarget): Promise<string | null>
+  /** True when the app knows the link this song file was saved from, so "Download again" can be offered. */
+  canRedownload(path: string): Promise<boolean>
+  /** The links in the link collector, oldest first. Later changes arrive through onCollector. */
+  collectorList(): Promise<CollectorEntry[]>
+  onCollector(listener: (entries: CollectorEntry[]) => void): () => void
+  /** Adds, removes, changes or starts collector entries. Plain words when there is something to say, else null. */
+  collect(action: CollectorAction): Promise<string | null>
   /** The media files found in the Browser page, grouped by tab. Later changes arrive through onMedia. */
   mediaList(): Promise<MediaGroup[]>
   onMedia(listener: (groups: MediaGroup[]) => void): () => void

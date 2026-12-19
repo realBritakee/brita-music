@@ -161,6 +161,10 @@ const ADBLOCK_OPTIONS: Option[] = [
   { value: 'on', label: 'Block ads and trackers' },
   { value: 'off', label: 'Do not block' },
 ]
+const CLIPBOARD_OPTIONS: Option[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'on', label: 'Put copied video links into the link collector' },
+]
 
 /** One plain sentence about the ad blocker; empty when there is nothing to say. */
 function adblockText(state: AdblockState): string {
@@ -209,6 +213,7 @@ function StartPageField() {
 function BrowserSettings() {
   const adBlock = useMusic((state) => state.prefs.adBlock)
   const atOnce = useMusic((state) => state.prefs.downloadsAtOnce)
+  const collectClipboard = useMusic((state) => state.prefs.collectClipboard)
   const setPreference = useMusic((state) => state.setPreference)
   const [state, setState] = useState<AdblockState | null>(null)
   useEffect(() => {
@@ -247,6 +252,14 @@ function BrowserSettings() {
         value={String(atOnce)}
         options={AT_ONCE_OPTIONS}
         onChange={(value) => setPreference('downloadsAtOnce', Number(value))}
+      />
+      <ChoiceField
+        id="setting-collect-clipboard"
+        label="Collect copied links"
+        hint="A YouTube video link you copy in any program goes into the link collector. Nothing is downloaded until you press Start."
+        value={collectClipboard ? 'on' : 'off'}
+        options={CLIPBOARD_OPTIONS}
+        onChange={(value) => setPreference('collectClipboard', value === 'on')}
       />
     </section>
   )

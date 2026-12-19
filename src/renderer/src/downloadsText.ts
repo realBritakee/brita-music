@@ -29,6 +29,7 @@ export function itemText(item: DownloadItem): string {
   if (item.status === 'done') {
     // Music videos saved from YouTube go into their own playlist. (Found video files go to the Windows Videos folder; their line still says Downloads, as before.)
     const place = item.where ?? `the playlist ${item.kind === 'video' ? 'Music Videos' : 'Downloads'}`
+    if (item.replaced) return item.total === null ? 'Done. The old file was replaced.' : `Done. ${formatBytes(item.total)} saved; the old file was replaced.`
     if (item.already) return `Done. It was in ${place} already.`
     return item.total === null ? `Done. Saved to ${place}.` : `Done. ${formatBytes(item.total)} saved to ${place}.`
   }

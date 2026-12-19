@@ -22,7 +22,7 @@ Brita Music: a Windows desktop player (Electron, React, TypeScript, Zustand, pla
 
 ## Rules
 
-- The app only reads music files. It writes into a music folder only to create an empty playlist folder or to copy dropped songs (never overwriting).
+- The app only reads music files. It writes into a music folder only to create an empty playlist folder, to copy dropped songs or to save downloads (never overwriting). The one overwrite: "Download again" on the person's click replaces a file the app itself saved (its link is in `sources.json`), and only once the new file is complete (Chris, 2026-12-18).
 - App data (library cache, favorites, history, settings, window and mini player position) goes in the app's own data folder, never in music folders.
 - Files are served to the player only from folders the user added.
 - Look: dark only, orange accent `#FF6F00`, square corners, Saira font bundled locally (no external hosts), Lucide icons. Tokens are in `src/renderer/src/styles/theme.css`.
