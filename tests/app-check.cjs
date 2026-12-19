@@ -583,6 +583,34 @@ async function checkDownloadPage(page, window) {
     report(await waitFor(page, `document.querySelectorAll('.tab').length === 3`, 3000), 'the plus button opens a third tab')
     views()[2].webContents.sendInputEvent({ type: 'keyDown', keyCode: 'W', modifiers: ['control'] })
     report(await waitFor(page, `document.querySelectorAll('.tab').length === 2`, 3000), 'Ctrl+W in a page closes its tab')
+    // A page's pop-up goes beside its tab, behind the tabs that page opened before (/three), not to the end (Chris 2026-12-19).
+    await page(`document.querySelector('.tab-new').click()`)
+    await waitFor(page, `document.querySelectorAll('.tab').length === 3`, 3000)
+    await page(`document.querySelector('.tab-title').click()`)
+    await waitFor(page, address(`${root}/two`), 3000)
+    await contents.executeJavaScript(`window.open('${root}/four')`, true)
+    const besideOrder = `(() => { const titles = ${tabTitles}; return titles.length === 4 && titles.slice(0, 3).join('|') === 'Test site /two|Test site /three|Test site /four' })()`
+    report(await waitFor(page, besideOrder, 5000), 'a tab a page opens sits beside that page, before a new empty tab', (await page(tabTitles)).join(', '))
+    for (let closed = 0; closed < 2; closed++) {
+      await page(`document.querySelectorAll('.tab-close')[2].click()`)
+      await waitFor(page, `document.querySelectorAll('.tab').length === ${3 - closed}`, 3000)
+    }
+    // Many tabs get narrower and all fit in the bar, with the plus button still there.
+    for (let made = 0; made < 18; made++) await page(`document.querySelector('.tab-new').click()`)
+    await waitFor(page, `document.querySelectorAll('.tab').length === 20`, 8000)
+    const fit = await page(`(() => {
+      const bar = document.querySelector('.tab-bar').getBoundingClientRect()
+      const tabs = [...document.querySelectorAll('.tab')].map((tab) => tab.getBoundingClientRect())
+      const plus = document.querySelector('.tab-new').getBoundingClientRect()
+      return { inside: tabs.every((tab) => tab.right <= plus.left + 1) && plus.right <= bar.right, narrowest: Math.round(Math.min(...tabs.map((tab) => tab.width))), closes: [...document.querySelectorAll('.tab-close')].filter((button) => button.offsetWidth > 0).length }
+    })()`)
+    report(fit.inside && fit.narrowest >= 20, '20 tabs get narrower and all fit beside the plus button', JSON.stringify(fit))
+    report(fit.closes >= 1 && fit.closes < 20, 'narrow tabs hide their close button, the shown one keeps it', String(fit.closes))
+    for (let closed = 0; closed < 18; closed++) {
+      await page(`document.querySelector('.tab.on .tab-close').click()`)
+      await waitFor(page, `document.querySelectorAll('.tab').length === ${19 - closed}`, 3000)
+    }
+    report(await waitFor(page, `document.querySelectorAll('.tab').length === 2`, 8000), 'and they close again', String(await tabCount()))
     // The video of one tab pauses when another tab starts one, and the bar follows.
     const second = views()[1].webContents
     second.setAudioMuted(true)
@@ -1437,7 +1465,9 @@ const STREAM_LIST = `http://127.0.0.1:${MEDIA_PORT}/hls/master.m3u8`
 /** Second start: the stream collected in the first one is still there and is saved by the helper as one MP4. */
 async function checkStreamAfterRestart(mainPage) {
   const page = withMenu(mainPage)
-  const saved = path.join(videosFolder, 'Stream page.mp4')
+  // With a video folder (set while the app was closed), found videos go into its Downloads, as YouTube videos do.
+  const home = fs.existsSync(stillLib) ? path.join(fs.realpathSync.native(stillLib), 'Downloads') : videosFolder
+  const saved = path.join(home, 'Stream page.mp4')
   const stream = () => page(`${collectList()}.then((list) => list.find((entry) => entry.link === ${JSON.stringify(STREAM_LIST)}) ?? null)`)
   try {
     report((await stream())?.file?.stream === 'hls', 'after a restart the collected stream is still there, marked as a stream')
@@ -1453,7 +1483,7 @@ async function checkStreamAfterRestart(mainPage) {
     process.env.BRITA_FAKE_YTDLP = 'ok'
     const before = loggedStarts().length
     report((await page(start)) === null, 'starting it is accepted')
-    report(await until(() => fs.existsSync(saved), 10000), 'the helper saves it as one MP4 named after its page, in Videos\\Brita Music', fs.existsSync(videosFolder) ? fs.readdirSync(videosFolder).join(', ') : 'no folder')
+    report(await until(() => fs.existsSync(saved), 10000), 'the helper saves it as one MP4 named after its page, into Downloads of the video folder', fs.existsSync(home) ? `${home}: ${fs.readdirSync(home).join(', ')}` : `no folder ${home}`)
     const args = loggedStarts().slice(before)[0] ?? []
     const referer = args[args.indexOf('--referer') + 1]
     report(args.at(-1) === STREAM_LIST && referer === `http://127.0.0.1:${MEDIA_PORT}/` && args.includes('--merge-output-format'), 'the helper gets the list\'s address and the page\'s site as referer', JSON.stringify([referer, args.at(-1)]))
@@ -1465,6 +1495,8 @@ async function checkStreamAfterRestart(mainPage) {
     await page(`window.brita.collect({ type: 'remove', links: [${JSON.stringify(STREAM_LIST)}] })`)
     await page(`window.brita.clearDownloads()`)
     fs.rmSync(saved, { force: true })
+    // The test video folder's Downloads was made by this check only.
+    if (home !== videosFolder) fs.rmSync(home, { recursive: true, force: true })
     await page(clickNav('All songs'))
   }
 }

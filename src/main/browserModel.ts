@@ -28,8 +28,27 @@ export function resolveTypedAddress(text: unknown): string | null {
   return address === undefined ? `${HOME_URL}results?search_query=${encodeURIComponent(typed)}` : address
 }
 
-/** More tabs than this cost too much memory; further pop-ups open in the tab at hand. */
-export const MAX_TABS = 12
+/** More tabs than this cost too much memory; further pop-ups open in the tab at hand. Was 12 until Chris needed more (2026-12-19). */
+export const MAX_TABS = 30
+
+/** What `newTabPlace` needs to know of a tab. `opener` is the tab a page opened it from, or null. */
+export interface TabPlace {
+  id: number
+  opener: number | null
+  pinned: boolean
+}
+
+/**
+ * Where a tab a page opened goes, as in Chrome: right after the tab it came from, behind the tabs that tab opened
+ * before (so episode 1, 2, 3 stay in order), never among the pinned tabs. Without an opener: at the end.
+ */
+export function newTabPlace(tabs: readonly TabPlace[], opener: number | null): number {
+  const at = tabs.findIndex((tab) => tab.id === opener)
+  if (at === -1) return tabs.length
+  let place = at + 1
+  while (place < tabs.length && tabs[place].opener === opener) place++
+  return Math.max(place, tabs.filter((tab) => tab.pinned).length)
+}
 
 /** The tab that is shown after `closing` is gone: the one that was shown, else the right neighbour, else the left one. */
 export function activeAfterClose(ids: readonly number[], closing: number, active: number): number | null {

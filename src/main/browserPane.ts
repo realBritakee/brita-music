@@ -1,5 +1,5 @@
 import { Menu, session, WebContentsView, type BrowserWindow, type Session } from 'electron'
-import { activeAfterClose, isAllowedAddress, MAX_TABS, neighbourTab, resolveTypedAddress, type Bounds } from './browserModel.ts'
+import { activeAfterClose, isAllowedAddress, MAX_TABS, neighbourTab, newTabPlace, resolveTypedAddress, type Bounds } from './browserModel.ts'
 import type { MediaList } from './mediaList.ts'
 import { watchMedia } from './mediaWatch.ts'
 import type { SavedPages } from './savedPages.ts'
@@ -50,6 +50,8 @@ interface Tab {
   pinned: SavedPage | null
   /** The address still to be loaded: a pinned tab loads its page when it is shown the first time. */
   pending: string | null
+  /** The tab whose page opened this one, or null. */
+  opener: number | null
 }
 
 /** The browser's own session (the name is from the first version, which only showed YouTube). */
@@ -117,7 +119,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
       if (!isAllowedAddress(url)) return { action: 'deny' }
       // Later, not inside the handler: Electron is still answering the page.
       setImmediate(() => {
-        if (tabs.length < MAX_TABS) openTab(url, disposition !== 'background-tab')
+        if (tabs.length < MAX_TABS) openTab(url, disposition !== 'background-tab', tab.id)
         else load(contents, url)
       })
       return { action: 'deny' }
@@ -166,8 +168,8 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     contents.loadURL(url).catch((error: unknown) => console.error('Could not open a page in the browser', error))
   }
 
-  /** A new view at the right end of the tab list; it loads nothing yet. */
-  function createTab(title: string, pinned: SavedPage | null): Tab {
+  /** A new view in the tab list (at the end, or beside the tab that opened it); it loads nothing yet. */
+  function createTab(title: string, pinned: SavedPage | null, opener: number | null = null): Tab {
     if (!locked) {
       lockSession(session.fromPartition(BROWSER_PARTITION))
       locked = true
@@ -175,8 +177,9 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     const view = new WebContentsView({
       webPreferences: { partition: BROWSER_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
     })
-    const tab: Tab = { id: nextId++, view, title, loading: false, pinned, pending: pinned?.url ?? null }
-    tabs.push(tab)
+    const tab: Tab = { id: nextId++, view, title, loading: false, pinned, pending: pinned?.url ?? null, opener }
+    const places = tabs.map((t) => ({ id: t.id, opener: t.opener, pinned: t.pinned !== null }))
+    tabs.splice(newTabPlace(places, opener), 0, tab)
     watchMedia(view.webContents, tab.id, options.media)
     options.onTab(view.webContents)
     wire(tab)
@@ -186,9 +189,9 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     return tab
   }
 
-  function openTab(url: string, show: boolean): void {
+  function openTab(url: string, show: boolean, opener: number | null = null): void {
     if (tabs.length >= MAX_TABS || window.isDestroyed()) return
-    const tab = createTab('New tab', null)
+    const tab = createTab('New tab', null, opener)
     if (show) active = tab.id
     showActive()
     load(tab.view.webContents, url)

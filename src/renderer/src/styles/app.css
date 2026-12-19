@@ -109,8 +109,16 @@
 .view-head p { margin-top: 6px; }
 .video-cover { display: inline-flex; align-items: center; justify-content: center; background: var(--surface); border: 1px solid var(--border); color: var(--text-3); }
 .browse { height: 100%; display: flex; flex-direction: column; }
-.tab-bar { flex: none; height: 40px; display: flex; align-items: flex-end; gap: 4px; padding: 6px 16px 0; background: var(--bg); }
-.tab { flex: 0 1 200px; min-width: 0; display: flex; align-items: center; background: var(--surface); border: 1px solid var(--border); border-bottom: 0; border-radius: var(--rad-sm) var(--rad-sm) 0 0; }
+.tab-bar { flex: none; height: 40px; display: flex; align-items: flex-end; gap: 4px; padding: 6px 16px 0; overflow: hidden; background: var(--bg); }
+.tab { flex: 0 1 200px; min-width: 0; container-type: inline-size; display: flex; align-items: center; background: var(--surface); border: 1px solid var(--border); border-bottom: 0; border-radius: var(--rad-sm) var(--rad-sm) 0 0; }
+/* Many tabs: they get narrower, as in Chrome; a narrow tab drops its close button (the shown one keeps it), a tiny shown one its title. */
+@container (max-width: 90px) {
+  .tab:not(.on) .tab-close { display: none; }
+  .tab-title { padding: 6px 4px; }
+}
+@container (max-width: 44px) {
+  .tab.on .tab-title { display: none; }
+}
 .tab.on { background: var(--raised); border-top-color: var(--accent); }
 .tab-title { flex: 1; min-width: 0; padding: 6px 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; background: none; border: 0; color: var(--text-2); font-size: 13px; }
 .tab.on .tab-title { color: var(--text); }

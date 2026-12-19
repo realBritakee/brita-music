@@ -39,7 +39,7 @@ import { COLLECTOR_MESSAGES, linksIn, sanitizeCollectorAction } from './collecto
 import { createAutoCollect } from './autoCollect.ts'
 import { createSources } from './sources.ts'
 import { replaceFile } from './replaceFile.ts'
-import { nameFromPageTitle, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
+import { DOWNLOADS_FOLDER, nameFromPageTitle, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
 import { createPlaylist } from './playlist.ts'
 import { buildLibrary, scanFolder, withoutVideoFolders } from './scan.ts'
 import { findSong, isSongPath } from './songActions.ts'
@@ -579,7 +579,11 @@ app.whenReady().then(async () => {
     fetchPicture,
     report: (card) => mediaMenu?.contents()?.send('media:page', card),
   })
-  const videosFolder = () => path.join(app.getPath('videos'), 'Brita Music')
+  /**
+   * Where found videos and streams are saved: `Downloads` in the first video folder, as YouTube videos are (Chris,
+   * 2026-12-19); without a video folder, `Videos\Brita Music` as since 0.4.
+   */
+  const videosFolder = () => (videoFolders[0] === undefined ? path.join(app.getPath('videos'), 'Brita Music') : path.join(videoFolders[0], DOWNLOADS_FOLDER))
   /** Found files wait in the link collector until they are started from there. */
   const collectMedia = (entries: MediaEntry[]): void => {
     const message = collector?.addFiles(entries.map((entry) => ({
@@ -795,7 +799,7 @@ app.whenReady().then(async () => {
     start: (link, format, title, list) => (songs === null ? SONG_MESSAGES.noStart : songs.downloadLink(link, format, title, list)),
     startFile: (entry) => {
       if (songs === null || entry.file === undefined) return SONG_MESSAGES.noStart
-      // Videos go to the Windows Videos folder, sound into the playlist Downloads (as found files always did).
+      // Videos go into Downloads of the first video folder (else the Windows Videos folder), sound into the playlist Downloads.
       const folder = entry.file.kind === 'video' ? videosFolder() : null
       if (entry.file.stream !== undefined) return songs.addStream({ url: entry.link, referer: entry.file.referer, name: entry.title ?? 'Video', folder: videosFolder() })
       void songs.addFile({ url: entry.link, referer: entry.file.referer, name: entry.title ?? entry.file.kind, ext: entry.file.ext, folder })
