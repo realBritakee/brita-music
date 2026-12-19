@@ -1214,7 +1214,7 @@ async function checkDownloadsPage(mainPage) {
     fs.writeFileSync(songGate, 'go')
     report(await waitFor(page, `${entryInfos}.length === 3 && ${entryInfos}.every((text) => text.startsWith('Done'))`, 20000), 'the three that were not cancelled finish', (await page(entryInfos)).join(' | '))
     const added = filesNow().filter((name) => !filesBefore.includes(name))
-    report(added.join('|') === ['Fake Tune bbbbbbbbbb1.m4a', 'Fake Tune bbbbbbbbbb3.m4a', 'Fake Tune bbbbbbbbbb4.m4a'].join('|'), 'exactly their files were saved, nothing of the cancelled one', added.join(', '))
+    report(added.join('|') === ['Fake Tune bbbbbbbbbb1.m4a', 'Fake Tune bbbbbbbbbb3.m4a', 'Fake Tune bbbbbbbbbb4.m4a'].join('|'), 'exactly their files were saved, nothing of the cancelled one', `${added.join(', ')} / starts: ${loggedStarts().map((args) => args[args.length - 1].slice(-11)).join(' ')}`)
     report(await until(() => !fs.existsSync(tempFolder) || fs.readdirSync(tempFolder).length === 0, 10000), 'no unfinished files are left')
     report((await page(totalLine)) === 'Nothing is downloading.', 'the total line says nothing runs')
 
