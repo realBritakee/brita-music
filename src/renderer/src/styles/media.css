@@ -6,6 +6,8 @@ body { background: var(--raised); }
 .media-body { flex: 1; min-height: 0; overflow-y: auto; }
 .media .dl-helper { flex-wrap: wrap; padding: 10px 12px; background: var(--raised); }
 .media .dl-helper-text { flex-basis: 100%; font-size: 13px; line-height: 1.35; }
+.dl-song-actions { display: flex; align-items: center; gap: 6px; }
+.dl-song-actions .format-select { height: 32px; }
 .media-empty { margin: 0; padding: 16px 12px; color: var(--text-2); font-size: 13px; line-height: 1.4; }
 .media-group h2 { margin: 0; padding: 10px 12px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-3); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; }
 .media-group ul { margin: 0; padding: 0 12px; list-style: none; }

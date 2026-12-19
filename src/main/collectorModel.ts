@@ -1,5 +1,6 @@
 // Rules of the link collector. Plain functions, so they can be tested without Electron or the helper.
-import type { CollectorAction, CollectorEntry, DownloadKind, PlaylistPlace } from '../shared/types.ts'
+import type { CollectorAction, CollectorEntry, DownloadFormat, PlaylistPlace } from '../shared/types.ts'
+import { DEFAULT_FORMAT, isFormat } from '../shared/formats.ts'
 import { lastError, playlistId, playlistLink, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
 
 /** The most entries the collector keeps; links beyond that are not added. */
@@ -153,8 +154,8 @@ export function infoProblem(stderr: string): string {
   return COLLECTOR_MESSAGES.noInfo
 }
 
-export function newEntry(link: string, title: string | null, kind: DownloadKind = 'audio'): CollectorEntry {
-  return { link, title, duration: null, picture: null, kind, state: 'reading', message: null }
+export function newEntry(link: string, title: string | null, format: DownloadFormat = DEFAULT_FORMAT): CollectorEntry {
+  return { link, title, duration: null, picture: null, format, state: 'reading', message: null }
 }
 
 const isPicture = (value: unknown): value is string => typeof value === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value) && value.length < 300000
@@ -178,6 +179,12 @@ function sanitizePlace(value: unknown): PlaylistPlace | null {
 /** A stored address: a clean video, or a clean playlist that waits to be read. */
 const storedLink = (value: unknown): string | null => videoLink(value) ?? (typeof value === 'string' && isPlaylist(value) ? value : null)
 
+/** The stored format; a list of 0.4.17 or older names only song or video, which were saved as M4A and MP4. */
+function storedFormat(raw: Record<string, unknown>): DownloadFormat {
+  if (isFormat(raw.format)) return raw.format
+  return raw.kind === 'video' ? 'mp4' : DEFAULT_FORMAT
+}
+
 /** One stored entry, checked; null if it is not one. An entry that was being read is read again. */
 function sanitizeEntry(value: unknown): CollectorEntry | null {
   if (typeof value !== 'object' || value === null) return null
@@ -193,7 +200,7 @@ function sanitizeEntry(value: unknown): CollectorEntry | null {
     title,
     duration,
     picture: isPicture(raw.picture) ? raw.picture : null,
-    kind: raw.kind === 'video' ? 'video' : 'audio',
+    format: storedFormat(raw),
     state,
     message: state === 'problem' && typeof raw.message === 'string' ? raw.message.slice(0, 300) : null,
     ...(place === null ? {} : { list: place }),
@@ -231,6 +238,6 @@ export function sanitizeCollectorAction(value: unknown): CollectorAction | null 
   if (raw.type === 'paste') return { type: 'paste' }
   const links = sanitizeLinks(raw.links)
   if (raw.type === 'remove' || raw.type === 'start') return { type: raw.type, links }
-  if (raw.type === 'kind' && (raw.kind === 'audio' || raw.kind === 'video')) return { type: 'kind', links, kind: raw.kind }
+  if (raw.type === 'format' && isFormat(raw.format)) return { type: 'format', links, format: raw.format }
   return null
 }

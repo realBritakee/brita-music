@@ -1,5 +1,5 @@
 // Rules for saving a song with the downloader. Plain functions, so they can be tested without Electron or the helper.
-import type { SongDownloadState } from '../shared/types.ts'
+import type { DownloadFormat, SongDownloadState } from '../shared/types.ts'
 
 export const DOWNLOADS_FOLDER = 'Downloads'
 /** Where music videos are saved, inside the first music folder, so they show up as a playlist. */
@@ -108,6 +108,26 @@ export function videoDownloadArgs(home: string, temp: string, link: string, ffmp
   return baseArgs(home, temp, link, ['-f', VIDEO_FORMAT, '--merge-output-format', 'mp4', ...COVER_ARGS, '--ffmpeg-location', ffmpeg], prefix)
 }
 
+/**
+ * The choice of streams and the converting for the formats beyond M4A and MP4 (checked with the real helper and ffmpeg
+ * 2026-12-19). Songs are converted from the best sound (`-x`, quality 0 is the best). MKV gets no cover: embedding one
+ * there needs ffprobe, which the app does not keep. WebM cannot hold a cover, and takes only WebM streams.
+ */
+const OTHER_FORMATS: Record<Exclude<DownloadFormat, 'm4a' | 'mp4'>, string[]> = {
+  mp3: ['-f', 'bestaudio', '-x', '--audio-format', 'mp3', '--audio-quality', '0', ...COVER_ARGS],
+  opus: ['-f', 'bestaudio[acodec=opus]/bestaudio', '-x', '--audio-format', 'opus', ...COVER_ARGS],
+  ogg: ['-f', 'bestaudio', '-x', '--audio-format', 'vorbis', '--audio-quality', '0', ...COVER_ARGS],
+  mkv: ['-f', 'bv*[height<=1080]+ba/b[height<=1080]', '--merge-output-format', 'mkv'],
+  webm: ['-f', 'bv*[height<=1080][ext=webm]+ba[ext=webm]/b[height<=1080][ext=webm]', '--merge-output-format', 'webm'],
+}
+
+/** The helper's arguments for saving `link` as `format`. Every format but M4A needs `ffmpeg`; without it, M4A is saved. */
+export function formatArgs(format: DownloadFormat, home: string, temp: string, link: string, ffmpeg: string | null, prefix = ''): string[] {
+  if (ffmpeg === null || format === 'm4a') return downloadArgs(home, temp, link, ffmpeg, prefix)
+  if (format === 'mp4') return videoDownloadArgs(home, temp, link, ffmpeg, prefix)
+  return baseArgs(home, temp, link, [...OTHER_FORMATS[format], '--ffmpeg-location', ffmpeg], prefix)
+}
+
 /** `prefix` is a playlist song's number (`07 - `); anything else is left out, so no template sign reaches the file name. */
 function baseArgs(home: string, temp: string, link: string, choice: string[], prefix: string): string[] {
   const number = /^\d{2,4} - $/.test(prefix) ? prefix : ''
@@ -184,7 +204,8 @@ export const SONG_MESSAGES = {
   folderGone: 'The music folder is not available right now. Connect its drive and try again.',
   noM4a: 'YouTube offers no M4A audio for this video, so nothing was saved.',
   noVideoFormat: 'YouTube offers no picture up to 1080p for this video, so nothing was saved.',
-  noFfmpeg: 'Get ffmpeg first. It joins the picture and the sound of a music video.',
+  noFfmpeg: 'Get ffmpeg first. It joins the picture and the sound of a video and makes every format but M4A.',
+  noWebm: 'YouTube offers no WebM picture up to 1080p for this video, so nothing was saved. Try MP4 or MKV.',
   unavailable: 'This video is not available (private, removed or blocked in your country).',
   ageOrLogin: 'YouTube wants a sign-in for this video (age limit or a bot check), so it cannot be saved.',
   network: 'The song could not be fetched. Check your internet connection and try again.',
@@ -213,10 +234,16 @@ export function lastError(stderr: string): string | null {
   return last === undefined ? null : last.replace(/^ERROR:\s*/, '')
 }
 
+function noFormatMessage(format: DownloadFormat): string {
+  if (format === 'webm') return SONG_MESSAGES.noWebm
+  if (format === 'mp4' || format === 'mkv') return SONG_MESSAGES.noVideoFormat
+  return format === 'm4a' ? SONG_MESSAGES.noM4a : SONG_MESSAGES.generic
+}
+
 /** A plain-words reason from what the helper said when it failed. */
-export function failureMessage(stderr: string, kind: 'audio' | 'video' = 'audio'): string {
+export function failureMessage(stderr: string, format: DownloadFormat = 'm4a'): string {
   const error = lastError(stderr) ?? stderr
-  if (/requested format is not available|no video formats|format.*not available/i.test(error)) return kind === 'video' ? SONG_MESSAGES.noVideoFormat : SONG_MESSAGES.noM4a
+  if (/requested format is not available|no video formats|format.*not available/i.test(error)) return noFormatMessage(format)
   if (/sign in|confirm your age|not a bot|log in|login required/i.test(error)) return SONG_MESSAGES.ageOrLogin
   if (/private video|unavailable|has been removed|available in your country|made this video available|blocked it|who has blocked|copyright|terminated/i.test(error)) return SONG_MESSAGES.unavailable
   if (/http error 403|http error 429|too many requests|forbidden/i.test(error)) return SONG_MESSAGES.blocked

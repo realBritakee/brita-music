@@ -1,5 +1,6 @@
 // The words of the link collector page. Plain functions, so they can be tested without a window.
 import type { CollectorEntry } from '../../shared/types.ts'
+import { formatName, kindOf } from '../../shared/formats.ts'
 import { formatTime } from './time.ts'
 
 /** A playlist link that is not listed yet (its songs replace it once it is read). */
@@ -9,7 +10,7 @@ export function isPlaylistEntry(entry: CollectorEntry): boolean {
 
 /** The line under an entry's title: its length and what it is saved as, or why it waits. */
 export function entryInfo(entry: CollectorEntry): string {
-  const kind = entry.kind === 'video' ? 'Music video (MP4)' : 'Song (M4A)'
+  const kind = formatName(entry.format)
   if (entry.state === 'reading' && isPlaylistEntry(entry)) return entry.message ?? `Playlist · reading its songs · ${kind}`
   if (entry.state === 'problem' && isPlaylistEntry(entry)) return `Playlist · ${entry.message ?? ''}`
   if (entry.state === 'reading') return entry.message ?? `Reading title and length · ${kind}`
@@ -20,7 +21,7 @@ export function entryInfo(entry: CollectorEntry): string {
 /** The line at the top of the page. */
 export function collectorTotal(entries: CollectorEntry[]): string {
   if (entries.length === 0) return 'Links wait here until you start them.'
-  const videos = entries.filter((entry) => entry.kind === 'video').length
+  const videos = entries.filter((entry) => kindOf(entry.format) === 'video').length
   const reading = entries.filter((entry) => entry.state === 'reading').length
   const lists = new Set(entries.map((entry) => entry.list?.id).filter((id) => id !== undefined)).size
   const parts = [
@@ -52,9 +53,11 @@ export function collectorBlocks(entries: CollectorEntry[]): CollectorBlock[] {
 export function groupInfo(entries: CollectorEntry[], total: number): string {
   const songs = entries.length === 1 ? '1 song' : `${entries.length} songs`
   const count = entries.length < total ? `${songs} of ${total}` : songs
-  const videos = entries.filter((entry) => entry.kind === 'video').length
-  let kind = `${videos} as music videos`
-  if (videos === 0) kind = 'as songs (M4A)'
-  else if (videos === entries.length) kind = 'as music videos (MP4)'
+  const formats = new Set(entries.map((entry) => entry.format))
+  const videos = entries.filter((entry) => kindOf(entry.format) === 'video').length
+  let kind = `${videos} as videos`
+  if (formats.size === 1) kind = `as ${formatName(entries[0].format)}s`
+  else if (videos === 0) kind = 'as songs'
+  else if (videos === entries.length) kind = 'as videos'
   return `Playlist · ${count} · ${kind} · saved into a folder of its name`
 }

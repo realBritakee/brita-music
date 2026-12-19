@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { downloadArgs, failureMessage, FILE_TAG, nameFromPageTitle, parseOutputLine, percentOf, PROGRESS_TAG, SONG_MESSAGES, songName, TITLE_TAG, VIDEO_FORMAT, videoDownloadArgs, videoLink } from '../src/main/songDownloadModel.ts'
+import { FORMATS, formatName, formatOfFile, isFormat, kindOf, needsFfmpeg } from '../src/shared/formats.ts'
+import { downloadArgs, failureMessage, FILE_TAG, formatArgs, nameFromPageTitle, parseOutputLine, percentOf, PROGRESS_TAG, SONG_MESSAGES, songName, TITLE_TAG, VIDEO_FORMAT, videoDownloadArgs, videoLink } from '../src/main/songDownloadModel.ts'
 
 const ID = 'jNQXAC9IVRw'
 const LINK = `https://www.youtube.com/watch?v=${ID}`
@@ -129,4 +130,48 @@ test('songName drops the folder and the ending', () => {
   assert.equal(songName('C:\\Music\\Downloads\\Me at the zoo.m4a'), 'Me at the zoo')
   assert.equal(songName('C:/Music/Downloads/Artist - Song (live).m4a'), 'Artist - Song (live)')
   assert.equal(songName('plain'), 'plain')
+})
+
+test('formatArgs: M4A and MP4 are the known lists, the other formats convert or join with ffmpeg', () => {
+  const ffmpeg = 'C:\\data\\ffmpeg.exe'
+  assert.deepEqual(formatArgs('m4a', 'h', 't', LINK, ffmpeg), downloadArgs('h', 't', LINK, ffmpeg))
+  assert.deepEqual(formatArgs('mp4', 'h', 't', LINK, ffmpeg), videoDownloadArgs('h', 't', LINK, ffmpeg))
+  assert.deepEqual(formatArgs('mp3', 'h', 't', LINK, null), downloadArgs('h', 't', LINK), 'without ffmpeg only M4A can be saved')
+  const after = (args: string[], flag: string) => args[args.indexOf(flag) + 1]
+  for (const [format, audio] of [['mp3', 'mp3'], ['opus', 'opus'], ['ogg', 'vorbis']] as const) {
+    const args = formatArgs(format, 'h', 't', LINK, ffmpeg)
+    assert.ok(args.includes('-x') && after(args, '--audio-format') === audio, `${format} is converted to ${audio}`)
+    assert.ok(args.includes('--embed-thumbnail'), `${format} gets the cover`)
+  }
+  for (const format of ['mkv', 'webm'] as const) {
+    const args = formatArgs(format, 'h', 't', LINK, ffmpeg)
+    assert.equal(after(args, '--merge-output-format'), format)
+    assert.ok(!args.includes('--embed-thumbnail') && !args.includes('-x'), `${format} is joined without a cover (it would need ffprobe)`)
+    assert.ok(after(args, '-f').includes('height<=1080'), `${format} stays at 1080p at most`)
+  }
+  for (const format of ['mp3', 'opus', 'ogg', 'mkv', 'webm'] as const) {
+    const args = formatArgs(format, 'h', 't', LINK, ffmpeg, '07 - ')
+    assert.equal(after(args, '--ffmpeg-location'), ffmpeg)
+    assert.deepEqual(args.slice(-2), ['--', LINK], 'the link comes last')
+    assert.ok(args.includes('--no-overwrites') && after(args, '-o') === '07 - %(title)s.%(ext)s')
+  }
+})
+
+test('failureMessage names the format YouTube does not offer', () => {
+  const missing = 'ERROR: [youtube] x: Requested format is not available. Use --list-formats'
+  assert.equal(failureMessage(missing, 'webm'), SONG_MESSAGES.noWebm)
+  assert.equal(failureMessage(missing, 'mkv'), SONG_MESSAGES.noVideoFormat)
+  assert.equal(failureMessage(missing, 'mp3'), SONG_MESSAGES.generic)
+})
+
+test('the format list: kinds, names, file endings and which formats need ffmpeg', () => {
+  assert.deepEqual(FORMATS.map((choice) => choice.format), ['mp4', 'mkv', 'webm', 'm4a', 'mp3', 'opus', 'ogg'])
+  assert.equal(kindOf('webm'), 'video')
+  assert.equal(kindOf('ogg'), 'audio')
+  assert.equal(formatName('mp3'), 'MP3 song')
+  assert.equal(formatName('mkv'), 'MKV video')
+  assert.equal(formatOfFile('C:\\Music\\Downloads\\A b.OPUS'), 'opus')
+  assert.equal(formatOfFile('C:\\Videos\\clip.avi'), null)
+  assert.ok(!needsFfmpeg('m4a') && needsFfmpeg('mp3') && needsFfmpeg('mp4'))
+  for (const value of ['MP3', 'exe', '', null, 3]) assert.equal(isFormat(value), false, String(value))
 })

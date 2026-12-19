@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { createSongDownload, type SongDownloadDeps } from '../src/main/songDownload.ts'
-import { downloadArgs, FILE_TAG, PROGRESS_TAG, SONG_MESSAGES, TITLE_TAG, videoDownloadArgs } from '../src/main/songDownloadModel.ts'
+import { downloadArgs, FILE_TAG, formatArgs, PROGRESS_TAG, SONG_MESSAGES, TITLE_TAG, videoDownloadArgs } from '../src/main/songDownloadModel.ts'
 import { replaceFile } from '../src/main/replaceFile.ts'
 import type { DownloadItem, DownloadKind, SongDownloadState } from '../src/shared/types.ts'
 
@@ -348,7 +348,7 @@ test('a music video is saved into Music Videos with the video arguments and ffmp
   const r = await rig()
   r.script.hold = true
   const songs = createSongDownload(r.deps)
-  const done = songs.download('video')
+  const done = songs.download('mp4')
   assert.equal(songs.list()[0].kind, 'video')
   await until(() => r.starts.length === 1, 'the helper starts')
   const run = r.starts[0]
@@ -370,7 +370,7 @@ test('with a video folder, a music video goes into its Downloads folder and says
   r.over.videos = videos
   r.script.hold = true
   const songs = createSongDownload(r.deps)
-  const done = songs.download('video')
+  const done = songs.download('mp4')
   await until(() => r.starts.length === 1, 'the helper starts')
   const run = r.starts[0]
   const home = path.join(videos, 'Downloads')
@@ -384,7 +384,7 @@ test('with a video folder, a music video goes into its Downloads folder and says
   assert.equal(songs.list()[0].where, where)
   assert.ok(!existsSync(path.join(r.music, 'Music Videos')), 'nothing was made in the music folder')
   r.script.hold = false
-  await songs.download('audio')
+  await songs.download('m4a')
   assert.deepEqual(r.starts[1].args, downloadArgs(r.downloads, path.join(r.deps.tempFolder, '2'), LINK, 'C:\\data\\ffmpeg.exe'))
   assert.equal(songs.list()[1].where, undefined)
 })
@@ -394,7 +394,7 @@ test('a music video needs no music folder when a video folder is there; a missin
   r.over.folder = null
   r.over.videos = path.join(r.music, 'not there')
   const songs = createSongDownload(r.deps)
-  await songs.download('video')
+  await songs.download('mp4')
   assert.equal(r.starts.length, 0)
   assert.deepEqual(songs.list().map((item) => [item.status, item.message]), [['failed', SONG_MESSAGES.folderGone]])
 })
@@ -403,11 +403,11 @@ test('a music video without ffmpeg starts nothing and says so; a song still work
   const r = await rig()
   r.over.ffmpeg = null
   const songs = createSongDownload(r.deps)
-  await songs.download('video')
+  await songs.download('mp4')
   assert.deepEqual(last(r), { kind: 'error', message: SONG_MESSAGES.noFfmpeg })
   assert.equal(r.starts.length, 0)
   assert.equal(songs.list().length, 0)
-  await songs.download('audio')
+  await songs.download('m4a')
   assert.equal(r.starts.length, 1)
   assert.deepEqual(r.starts[0].args, downloadArgs(r.downloads, path.join(r.deps.tempFolder, '1'), LINK), 'without ffmpeg the song is saved without a cover')
 })
@@ -416,9 +416,9 @@ test('the song and the music video of one video are separate entries and run sid
   const r = await rig()
   r.script.hold = true
   const songs = createSongDownload(r.deps)
-  void songs.download('audio')
-  void songs.download('video')
-  void songs.download('video')
+  void songs.download('m4a')
+  void songs.download('mp4')
+  void songs.download('mp4')
   assert.deepEqual(songs.list().map((item) => item.kind), ['audio', 'video'], 'a second press of the same kind adds nothing')
   await until(() => r.starts.length === 2, 'both start')
   for (const run of r.starts) run.end(1, 'ERROR: Video unavailable')
@@ -430,9 +430,9 @@ test('a missing video format gets its own words, a missing M4A keeps the old one
   r.script.code = 1
   r.script.stderr = 'ERROR: Requested format is not available. Use --list-formats'
   const songs = createSongDownload(r.deps)
-  await songs.download('video')
+  await songs.download('mp4')
   assert.equal(songs.list()[0].message, SONG_MESSAGES.noVideoFormat)
-  await songs.download('audio')
+  await songs.download('m4a')
   assert.equal(songs.list().find((item) => item.kind === 'audio')?.message, SONG_MESSAGES.noM4a)
 })
 
@@ -440,7 +440,7 @@ test('a finished entry shows the real size of the saved file, not the last strea
   const r = await rig()
   r.script.hold = true
   const songs = createSongDownload(r.deps)
-  const done = songs.download('video')
+  const done = songs.download('mp4')
   await until(() => r.starts.length === 1, 'the helper starts')
   const file = path.join(r.music, 'Music Videos', 'Clip.mp4')
   await mkdir(path.dirname(file), { recursive: true })
@@ -470,18 +470,18 @@ test('downloadLink queues a given link with its name, without the browser page, 
   r.script.hold = true
   r.over.url = 'https://www.youtube.com/results?search_query=x'
   const songs = createSongDownload(r.deps)
-  assert.equal(songs.downloadLink(link(1), 'audio', 'Collected title'), null)
-  assert.equal(songs.downloadLink(link(1), 'audio', 'Again'), null, 'a link that is already queued is not added twice')
+  assert.equal(songs.downloadLink(link(1), 'm4a', 'Collected title'), null)
+  assert.equal(songs.downloadLink(link(1), 'm4a', 'Again'), null, 'a link that is already queued is not added twice')
   assert.deepEqual(songs.list().map((item) => item.name), ['Collected title'])
   await until(() => r.starts.length === 1, 'the helper starts')
   assert.equal(r.starts[0].args[r.starts[0].args.length - 1], link(1))
   r.over.ffmpeg = null
-  assert.equal(songs.downloadLink(link(2), 'video', null), SONG_MESSAGES.noFfmpeg)
+  assert.equal(songs.downloadLink(link(2), 'mp4', null), SONG_MESSAGES.noFfmpeg)
   r.over.helper = null
-  assert.equal(songs.downloadLink(link(3), 'audio', null), SONG_MESSAGES.noHelper)
+  assert.equal(songs.downloadLink(link(3), 'm4a', null), SONG_MESSAGES.noHelper)
   r.over.helper = 'C:\\data\\yt-dlp.exe'
   r.over.folder = null
-  assert.equal(songs.downloadLink(link(4), 'audio', null), SONG_MESSAGES.noMusicFolder)
+  assert.equal(songs.downloadLink(link(4), 'm4a', null), SONG_MESSAGES.noMusicFolder)
   assert.equal(songs.list().length, 1)
   r.starts[0].end(1, 'stopped')
 })
@@ -542,7 +542,7 @@ test('a download YouTube refuses waits and is tried again, then counts as failed
   r.deps.retryDelays = [20, 20]
   r.script.hold = true
   const songs = createSongDownload(r.deps)
-  const done = songs.downloadLink(link(1), 'audio', 'One')
+  const done = songs.downloadLink(link(1), 'm4a', 'One')
   assert.equal(done, null)
   await until(() => r.starts.length === 1, 'the first try starts')
   r.starts[0].end(1, 'ERROR: unable to download video data: HTTP Error 403: Forbidden')
@@ -559,7 +559,7 @@ test('a download YouTube refuses waits and is tried again, then counts as failed
   assert.equal(r.starts.length, 3, 'no fourth try')
 
   // A refusal, then success: saved normally.
-  songs.downloadLink(link(2), 'audio', 'Two')
+  songs.downloadLink(link(2), 'm4a', 'Two')
   await until(() => r.starts.length === 4, 'the next song starts')
   r.starts[3].end(1, 'ERROR: HTTP Error 403: Forbidden')
   await until(() => r.starts.length === 5, 'it is tried again')
@@ -568,7 +568,7 @@ test('a download YouTube refuses waits and is tried again, then counts as failed
   await until(() => songs.list()[1].status === 'done', 'the second try saves it')
 
   // Not a refusal: no new try.
-  songs.downloadLink(link(3), 'audio', 'Three')
+  songs.downloadLink(link(3), 'm4a', 'Three')
   await until(() => r.starts.length === 6, 'the third song starts')
   r.starts[5].end(1, 'ERROR: [youtube] x: Private video')
   await until(() => songs.list()[2].status === 'failed', 'it fails at once')
@@ -581,7 +581,7 @@ test('a playlist song goes numbered into a folder named after its playlist; a fa
   r.script.hold = true
   const songs = createSongDownload(r.deps)
   const list = { id: 'PLaaaaaaaaaaaaaa', title: 'Road: trip?', position: 7, total: 120 }
-  assert.equal(songs.downloadLink(link(1), 'audio', 'Song 7', list), null)
+  assert.equal(songs.downloadLink(link(1), 'm4a', 'Song 7', list), null)
   await until(() => r.starts.length === 1, 'the helper starts')
   const home = path.join(r.music, 'Road trip')
   assert.deepEqual(r.starts[0].args, downloadArgs(home, path.join(r.deps.tempFolder, '1'), link(1), 'C:\\data\\ffmpeg.exe', '007 - '))
@@ -601,8 +601,49 @@ test('a playlist song goes numbered into a folder named after its playlist; a fa
   const videos = path.join(path.dirname(r.music), 'Videos')
   await mkdir(videos)
   r.over.videos = videos
-  assert.equal(songs.downloadLink(link(2), 'video', null, { ...list, position: 2, total: 9 }), null)
+  assert.equal(songs.downloadLink(link(2), 'mp4', null, { ...list, position: 2, total: 9 }), null)
   await until(() => r.starts.length === 3, 'the video starts')
   assert.deepEqual(r.starts[2].args, videoDownloadArgs(path.join(videos, 'Road trip'), path.join(r.deps.tempFolder, '3'), link(2), 'C:\\data\\ffmpeg.exe', '02 - '))
   r.starts[2].end(0)
+})
+
+test('other formats: MP3 goes into Downloads, MKV into Music Videos, each with its own arguments; without ffmpeg they are refused', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const ffmpeg = 'C:\\data\\ffmpeg.exe'
+  assert.equal(songs.downloadLink(link(1), 'mp3', 'One'), null)
+  assert.equal(songs.downloadLink(link(1), 'mkv', 'One'), null)
+  assert.equal(songs.downloadLink(link(1), 'mp3', 'Again'), null, 'the same link and format is not added twice')
+  await until(() => r.starts.length === 2, 'both run')
+  // Both start at once, in either order.
+  const mp3 = r.starts.find((run) => run.args.includes('-x'))
+  const mkv = r.starts.find((run) => run.args.includes('mkv'))
+  assert.ok(mp3 !== undefined && mkv !== undefined)
+  assert.deepEqual(mp3.args, formatArgs('mp3', r.downloads, path.join(r.deps.tempFolder, '1'), link(1), ffmpeg))
+  assert.deepEqual(mkv.args, formatArgs('mkv', path.join(r.music, 'Music Videos'), path.join(r.deps.tempFolder, '2'), link(1), ffmpeg))
+  assert.deepEqual(songs.list().map((item) => item.kind), ['audio', 'video'])
+  await saveFrom(mp3, 'One.mp3', 'sound')
+  await until(() => songs.list()[0].status === 'done', 'the MP3 is done')
+  assert.deepEqual(r.sources.get(path.join(r.downloads, 'One.mp3')), { link: link(1), kind: 'audio' })
+  mkv.end(1, 'stopped')
+  r.over.ffmpeg = null
+  for (const format of ['mp3', 'opus', 'ogg', 'mkv', 'webm'] as const) assert.equal(songs.downloadLink(link(2), format, null), SONG_MESSAGES.noFfmpeg, format)
+  assert.equal(songs.downloadLink(link(2), 'm4a', null), null, 'M4A needs no ffmpeg')
+})
+
+test('Download again of an MP3 file fetches an MP3 again', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const file = path.join(r.downloads, 'Song.mp3')
+  await mkdir(r.downloads)
+  await writeFile(file, 'old')
+  r.sources.set(file, { link: LINK, kind: 'audio' })
+  assert.equal(songs.redownload({ file }), null)
+  await until(() => r.starts.length === 1, 'the run starts')
+  assert.equal(r.starts[0].args[r.starts[0].args.indexOf('--audio-format') + 1], 'mp3')
+  await saveFrom(r.starts[0], 'Song.mp3', 'new')
+  await until(() => songs.list()[0].status === 'done', 'the run ends')
+  assert.equal(await readFile(file, 'utf8'), 'new')
 })

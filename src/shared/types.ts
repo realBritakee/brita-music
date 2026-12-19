@@ -262,6 +262,9 @@ export type FfmpegState =
 /** What a download saves: only the sound as an M4A song, or the picture with the sound as an MP4 music video. */
 export type DownloadKind = 'audio' | 'video'
 
+/** The file type a download is saved as: a video (picture and sound) or a song (sound only). See `shared/formats.ts`. */
+export type DownloadFormat = 'mp4' | 'mkv' | 'webm' | 'm4a' | 'mp3' | 'opus' | 'ogg'
+
 /** One entry of the Downloads page. Sizes are bytes, `speed` is bytes per second, `eta` is seconds; null while unknown. */
 export interface DownloadItem {
   id: number
@@ -294,7 +297,8 @@ export interface CollectorEntry {
   duration: number | null
   /** A small picture of the video as a data address, or null. */
   picture: string | null
-  kind: DownloadKind
+  /** What it is saved as; a collector list of 0.4.17 or older is read as M4A (song) or MP4 (video). */
+  format: DownloadFormat
   /** `reading` while title and length are fetched; `problem` when that failed (`message` says why; it can still be started). */
   state: 'reading' | 'ready' | 'problem'
   message: string | null
@@ -320,7 +324,7 @@ export type CollectorAction =
   /** Every video link on the clipboard. */
   | { type: 'paste' }
   | { type: 'remove' | 'start'; links: string[] }
-  | { type: 'kind'; links: string[]; kind: DownloadKind }
+  | { type: 'format'; links: string[]; format: DownloadFormat }
 
 /** What "Download again" works on: an entry of the Downloads page, or a song file of the library. */
 export type RedownloadTarget = { type: 'download'; id: number } | { type: 'song'; path: string }
@@ -415,10 +419,11 @@ export interface BritaApi {
   /** Where saving a song stands. Later changes arrive through onSongDownload. */
   songDownloadState(): Promise<SongDownloadState>
   /**
-   * Adds the video the browser shows to the downloads. `audio` (the default): its sound goes into the playlist Downloads, as M4A.
-   * `video`: picture and sound go into the playlist Music Videos, as MP4 (needs ffmpeg). Only the person's click starts this; the address is the browser's own.
+   * Adds the video the browser shows to the downloads, saved as `format` (M4A by default). A song goes into the playlist
+   * Downloads, a video into Downloads of the video folder or the playlist Music Videos; every format but M4A needs ffmpeg.
+   * Only the person's click starts this; the address is the browser's own.
    */
-  downloadSong(kind?: DownloadKind): Promise<void>
+  downloadSong(format?: DownloadFormat): Promise<void>
   onSongDownload(listener: (state: SongDownloadState) => void): () => void
   /** The entries of the Downloads page, oldest first. Later changes arrive through onDownloads. */
   downloadsList(): Promise<DownloadItem[]>

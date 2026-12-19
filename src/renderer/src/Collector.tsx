@@ -1,21 +1,18 @@
 import { ClipboardPaste, Image, ListMusic, ListPlus, Play, Trash2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import type { CollectorAction, CollectorEntry, DownloadKind } from '../../shared/types'
+import type { CollectorAction, CollectorEntry, DownloadFormat } from '../../shared/types'
 import { collectorBlocks, collectorTotal, entryInfo, groupInfo, isPlaylistEntry } from './collectorText'
+import { FormatSelect } from './FormatSelect'
 import { useMainState } from './useMainState'
 
 const NONE: CollectorEntry[] = []
 const readList = () => window.brita.collectorList()
 const followList = (listener: (entries: CollectorEntry[]) => void) => window.brita.onCollector(listener)
 
-/** Song or video for one entry (or for the chosen ones): two small buttons, the chosen one pressed. */
-function KindSwitch({ kind, label, onPick }: { kind: DownloadKind | null; label: string; onPick: (kind: DownloadKind) => void }) {
-  return (
-    <div className="kind-switch" role="group" aria-label={label}>
-      <button type="button" className={kind === 'audio' ? 'on' : ''} aria-pressed={kind === 'audio'} onClick={() => onPick('audio')}>Song</button>
-      <button type="button" className={kind === 'video' ? 'on' : ''} aria-pressed={kind === 'video'} onClick={() => onPick('video')}>Video</button>
-    </div>
-  )
+/** The one format the entries share, or null when they differ. */
+function sharedFormat(entries: CollectorEntry[]): DownloadFormat | null {
+  const formats = new Set(entries.map((entry) => entry.format))
+  return formats.size === 1 ? [...formats][0] : null
 }
 
 /** The small picture of a single link; a playlist that is not listed yet shows a list sign. */
@@ -35,7 +32,7 @@ function Row({ entry, chosen, onChoose, run }: { entry: CollectorEntry; chosen: 
         <span className="transfer-name" title={`${name}\n${entry.link}`}>{name}</span>
         <span className={`transfer-info${entry.state === 'problem' ? ' warn' : ''}`}>{entryInfo(entry)}</span>
       </div>
-      <KindSwitch kind={entry.kind} label={`Save ${name} as`} onPick={(kind) => run({ type: 'kind', links: [entry.link], kind })} />
+      <FormatSelect value={entry.format} label={`Save ${name} as`} onPick={(format) => run({ type: 'format', links: [entry.link], format })} />
       <button type="button" className="icon-btn collect-remove" aria-label={`Remove ${name}`} title="Remove" onClick={() => run({ type: 'remove', links: [entry.link] })}>
         <X className="i" aria-hidden />
       </button>
@@ -61,12 +58,10 @@ interface GroupProps {
   run: (action: CollectorAction) => void
 }
 
-/** A playlist: its header (picture of the first song, title, count, choose all or none, song or video, remove) and its songs in order. */
+/** A playlist: its header (picture of the first song, title, count, choose all or none, format, remove) and its songs in order. */
 function Group({ title, total, entries, picked, choose, run }: GroupProps) {
   const links = entries.map((entry) => entry.link)
   const chosen = links.filter((link) => picked.has(link)).length
-  const kinds = new Set(entries.map((entry) => entry.kind))
-  const kind = kinds.size === 1 ? [...kinds][0] : null
   const picture = entries.find((entry) => entry.picture !== null)?.picture ?? null
   return (
     <li className="collect-group">
@@ -77,7 +72,7 @@ function Group({ title, total, entries, picked, choose, run }: GroupProps) {
           <span className="transfer-name collect-group-name" title={title}>{title}</span>
           <span className="transfer-info">{groupInfo(entries, total)}</span>
         </div>
-        <KindSwitch kind={kind} label={`Save the songs of ${title} as`} onPick={(next) => run({ type: 'kind', links, kind: next })} />
+        <FormatSelect value={sharedFormat(entries)} label={`Save the songs of ${title} as`} onPick={(format) => run({ type: 'format', links, format })} />
         <button type="button" className="icon-btn collect-remove collect-group-remove" aria-label={`Remove the playlist ${title}`} title="Remove the playlist" onClick={() => run({ type: 'remove', links })}>
           <X className="i" aria-hidden />
         </button>
@@ -101,8 +96,7 @@ export function CollectorPage() {
   const chosen = entries.filter((entry) => picked.has(entry.link)).map((entry) => entry.link)
   const all = entries.map((entry) => entry.link)
   const scope = chosen.length > 0 ? chosen : all
-  const scopeKinds = new Set(entries.filter((entry) => scope.includes(entry.link)).map((entry) => entry.kind))
-  const sharedKind = scopeKinds.size === 1 ? [...scopeKinds][0] : null
+  const scopeFormat = sharedFormat(entries.filter((entry) => scope.includes(entry.link)))
 
   const run = (action: CollectorAction) => {
     window.brita.collect(action)
@@ -145,7 +139,7 @@ export function CollectorPage() {
             {chosen.length === 0 ? 'Choose all' : `${chosen.length} chosen`}
           </label>
           <span className="collect-label">{chosen.length > 0 ? 'Save chosen as' : 'Save all as'}</span>
-          <KindSwitch kind={sharedKind} label={chosen.length > 0 ? 'Save chosen as' : 'Save all as'} onPick={(kind) => run({ type: 'kind', links: scope, kind })} />
+          <FormatSelect value={scopeFormat} label={chosen.length > 0 ? 'Save chosen as' : 'Save all as'} onPick={(format) => run({ type: 'format', links: scope, format })} />
           <span className="collect-gap" />
           <button type="button" className="btn btn-secondary collect-start-chosen" disabled={chosen.length === 0} onClick={() => run({ type: 'start', links: chosen })}>
             <Play className="i" aria-hidden />

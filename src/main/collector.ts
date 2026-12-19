@@ -1,5 +1,5 @@
 // The link collector: links wait here with title, length and picture until the person starts them into the queue.
-import type { CollectorEntry, DownloadKind, PlaylistPlace } from '../shared/types.ts'
+import type { CollectorEntry, DownloadFormat, PlaylistPlace } from '../shared/types.ts'
 import { COLLECTOR_MESSAGES, infoArgs, infoProblem, isPlaylist, listArgs, MAX_ENTRIES, newEntry, parseInfoLine, parseListOutput, pictureAddress, placeIn, type PlaylistInfo } from './collectorModel.ts'
 import { SONG_MESSAGES } from './songDownloadModel.ts'
 
@@ -17,7 +17,7 @@ export interface CollectorDeps {
   picture(address: string): Promise<string | null>
   report(entries: CollectorEntry[]): void
   /** Puts a link into the download queue; a playlist song names its playlist. Plain words if it cannot start, else null. */
-  start(link: string, kind: DownloadKind, title: string | null, list: PlaylistPlace | null): string | null
+  start(link: string, format: DownloadFormat, title: string | null, list: PlaylistPlace | null): string | null
 }
 
 export interface Collector {
@@ -27,7 +27,7 @@ export interface Collector {
   /** Adds links that are not there yet. `title` names a single link until its real title is read. Plain words if not all fit, else null. */
   add(links: string[], title?: string | null): string | null
   remove(links: string[]): void
-  setKind(links: string[], kind: DownloadKind): void
+  setFormat(links: string[], format: DownloadFormat): void
   /** Puts the entries into the queue, in the collector's order; started ones leave the collector. Plain words if some could not start, else null. */
   start(links: string[]): string | null
   /** The downloader became ready: entries without a title are read now. */
@@ -89,13 +89,13 @@ export function createCollector(deps: CollectorDeps): Collector {
   }
 
   /**
-   * The playlist's entry makes way for its songs, in its place and with its choice of song or video. A song that
+   * The playlist's entry makes way for its songs, in its place and with its format. A song that
    * waits on its own already joins the group; one in another playlist stays there. Songs beyond the limit are left out.
    */
   function expand(link: string, info: PlaylistInfo): void {
     const at = entries.findIndex((entry) => entry.link === link)
     if (at < 0) return
-    const kind = entries[at].kind
+    const format = entries[at].format
     const joining = new Set(info.songs.map((song) => song.link))
     const before = entries.slice(0, at).filter((entry) => !joining.has(entry.link) || entry.list !== undefined)
     const after = entries.slice(at + 1).filter((entry) => !joining.has(entry.link) || entry.list !== undefined)
@@ -104,7 +104,7 @@ export function createCollector(deps: CollectorDeps): Collector {
     const group: CollectorEntry[] = info.songs
       .filter((song) => !taken.has(song.link))
       .slice(0, Math.max(0, room))
-      .map((song) => ({ ...newEntry(song.link, song.title === '' ? null : song.title, kind), duration: song.duration, state: 'ready' as const, list: placeIn(link, info.title, song.position, info.total) }))
+      .map((song) => ({ ...newEntry(song.link, song.title === '' ? null : song.title, format), duration: song.duration, state: 'ready' as const, list: placeIn(link, info.title, song.position, info.total) }))
     entries = [...before, ...group, ...after]
     changed()
     const first = group[0]
@@ -212,12 +212,12 @@ export function createCollector(deps: CollectorDeps): Collector {
       entries = entries.filter((entry) => !gone.has(entry.link))
       if (entries.length !== before) changed()
     },
-    setKind(links, kind) {
+    setFormat(links, format) {
       const chosen = pick(links)
       let any = false
       for (const entry of entries) {
-        if (!chosen.has(entry.link) || entry.kind === kind) continue
-        entry.kind = kind
+        if (!chosen.has(entry.link) || entry.format === format) continue
+        entry.format = format
         any = true
       }
       if (any) changed()
@@ -233,7 +233,7 @@ export function createCollector(deps: CollectorDeps): Collector {
           if (entry.state === 'reading') refusal ??= COLLECTOR_MESSAGES.listWaits
           continue
         }
-        const message = deps.start(entry.link, entry.kind, entry.title, entry.list ?? null)
+        const message = deps.start(entry.link, entry.format, entry.title, entry.list ?? null)
         if (message === null) started.add(entry.link)
         else refusal ??= message
       }

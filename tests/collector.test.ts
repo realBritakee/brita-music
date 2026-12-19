@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createCollector, type CollectorDeps } from '../src/main/collector.ts'
-import { COLLECTOR_MESSAGES, infoArgs, INFO_TAG, ITEM_TAG, LIST_TAG, linksIn, listArgs, MAX_ENTRIES, parseInfoLine, parseListOutput, pictureAddress, sanitizeCollector, sanitizeLinks } from '../src/main/collectorModel.ts'
+import { COLLECTOR_MESSAGES, infoArgs, INFO_TAG, ITEM_TAG, LIST_TAG, linksIn, listArgs, MAX_ENTRIES, parseInfoLine, parseListOutput, pictureAddress, sanitizeCollector, sanitizeCollectorAction, sanitizeLinks } from '../src/main/collectorModel.ts'
 import { folderNameFor, placePrefix, playlistLink, SONG_MESSAGES } from '../src/main/songDownloadModel.ts'
 import { createAutoCollect } from '../src/main/autoCollect.ts'
 import { createSources } from '../src/main/sources.ts'
 import { collectorBlocks, collectorTotal, entryInfo, groupInfo } from '../src/renderer/src/collectorText.ts'
-import type { CollectorEntry, DownloadKind, PlaylistPlace } from '../src/shared/types.ts'
+import type { CollectorEntry, DownloadFormat, PlaylistPlace } from '../src/shared/types.ts'
 
 const link = (n: number) => `https://www.youtube.com/watch?v=bbbbbbbbbb${n}`
 const PICTURE = 'data:image/jpeg;base64,AAAA'
@@ -46,9 +46,11 @@ test('a stored list is checked: wrong entries, foreign links and repeats are dro
     ],
   }
   assert.deepEqual(sanitizeCollector(stored), [
-    { link: link(1), title: 'One', duration: 60, picture: PICTURE, kind: 'video', state: 'ready', message: null },
-    { link: link(3), title: null, duration: null, picture: null, kind: 'audio', state: 'reading', message: null },
+    { link: link(1), title: 'One', duration: 60, picture: PICTURE, format: 'mp4', state: 'ready', message: null },
+    { link: link(3), title: null, duration: null, picture: null, format: 'm4a', state: 'reading', message: null },
   ])
+  assert.equal(sanitizeCollector({ entries: [{ link: link(1), format: 'opus', kind: 'video' }] })[0].format, 'opus', 'a stored format wins over the old song or video')
+  assert.equal(sanitizeCollector({ entries: [{ link: link(1), format: 'exe' }] })[0].format, 'm4a', 'an unknown format is read as M4A')
   assert.deepEqual(sanitizeCollector(null), [])
   assert.deepEqual(sanitizeLinks([link(1), link(1), `${link(2)}&t=1`, 5, '--exec']), [link(1)])
 })
@@ -58,7 +60,7 @@ interface Rig {
   saved: CollectorEntry[][]
   reports: CollectorEntry[][]
   runs: string[]
-  started: Array<{ link: string; kind: DownloadKind; title: string | null; list?: PlaylistPlace }>
+  started: Array<{ link: string; format: DownloadFormat; title: string | null; list?: PlaylistPlace }>
   over: { helper: string | null; refuse: string | null; answer: (link: string) => { code: number; stdout: string; stderr: string } }
 }
 
@@ -80,9 +82,9 @@ function rig(stored: CollectorEntry[] = []): Rig {
       },
       picture: async () => PICTURE,
       report: (entries) => r.reports.push(entries),
-      start: (target, kind, title, list) => {
+      start: (target, format, title, list) => {
         if (r.over.refuse !== null) return r.over.refuse
-        r.started.push({ link: target, kind, title, ...(list === null ? {} : { list }) })
+        r.started.push({ link: target, format, title, ...(list === null ? {} : { list }) })
         return null
       },
     },
@@ -107,7 +109,7 @@ test('added links are read for title, length and picture, kept, and each link on
   collector.add([link(1), link(2), link(3)])
   assert.equal(collector.list().length, 3)
   await until(() => collector.list().every((entry) => entry.state === 'ready'), 'all are read')
-  assert.deepEqual(collector.list()[0], { link: link(1), title: 'Title 1', duration: 61, picture: PICTURE, kind: 'audio', state: 'ready', message: null })
+  assert.deepEqual(collector.list()[0], { link: link(1), title: 'Title 1', duration: 61, picture: PICTURE, format: 'm4a', state: 'ready', message: null })
   assert.deepEqual(r.runs.sort(), [link(1), link(2), link(3)])
   await until(() => r.saved.length > 0 && r.saved[r.saved.length - 1].every((entry) => entry.state === 'ready'), 'the read list is saved')
 })
@@ -142,16 +144,16 @@ test('without the downloader the links wait, and are read once it is there', asy
   assert.equal(collector.list()[0].message, null)
 })
 
-test('kinds, remove and start: started entries leave the collector in its order, refused ones stay with the reason', async () => {
-  const ready = (n: number): CollectorEntry => ({ link: link(n), title: `T${n}`, duration: 1, picture: null, kind: 'audio', state: 'ready', message: null })
+test('formats, remove and start: started entries leave the collector in its order, refused ones stay with the reason', async () => {
+  const ready = (n: number): CollectorEntry => ({ link: link(n), title: `T${n}`, duration: 1, picture: null, format: 'm4a', state: 'ready', message: null })
   const r = rig([ready(1), ready(2), ready(3), ready(4)])
   const collector = createCollector(r.deps)
   await collector.ready
   assert.equal(collector.list().length, 4, 'the stored list is back after a restart')
-  collector.setKind([link(2)], 'video')
+  collector.setFormat([link(2)], 'mp3')
   collector.remove([link(4)])
   assert.equal(collector.start([link(3), link(1), link(2)]), null)
-  assert.deepEqual(r.started, [{ link: link(1), kind: 'audio', title: 'T1' }, { link: link(2), kind: 'video', title: 'T2' }, { link: link(3), kind: 'audio', title: 'T3' }])
+  assert.deepEqual(r.started, [{ link: link(1), format: 'm4a', title: 'T1' }, { link: link(2), format: 'mp3', title: 'T2' }, { link: link(3), format: 'm4a', title: 'T3' }])
   assert.deepEqual(collector.list(), [])
   collector.add([link(5)])
   r.over.refuse = SONG_MESSAGES.noFfmpeg
@@ -247,11 +249,11 @@ test('a collected playlist expands in its place into its songs; they start into 
   await until(() => collector.list()[0].state === 'ready', 'the single link is read')
   collector.add([link(9), LIST])
   assert.equal(collector.list()[2].state, 'reading')
-  collector.setKind([LIST], 'video')
+  collector.setFormat([LIST], 'mkv')
   await until(() => collector.list().length === 4 && collector.list().every((entry) => entry.link !== LIST), 'the playlist is expanded')
   const list = collector.list()
   assert.deepEqual(list.map((entry) => entry.link), [link(9), link(1), link(2), link(3)], 'the waiting single song joins the group, in the playlist place')
-  assert.deepEqual(list.slice(1).map((entry) => [entry.title, entry.kind, entry.state, entry.list?.position]), [['One', 'video', 'ready', 1], ['Two', 'video', 'ready', 2], ['Three', 'video', 'ready', 3]])
+  assert.deepEqual(list.slice(1).map((entry) => [entry.title, entry.format, entry.state, entry.list?.position]), [['One', 'mkv', 'ready', 1], ['Two', 'mkv', 'ready', 2], ['Three', 'mkv', 'ready', 3]])
   assert.deepEqual(list[1].list, { id: 'PLbbbbbbbbbbbbbbbb', title: 'Road trip', position: 1, total: 3 })
   assert.equal(r.runs.filter((target) => target === LIST).length, 1, 'read once, not song by song')
   await until(() => collector.list()[1].picture === PICTURE, 'the first song gets the group picture')
@@ -293,23 +295,31 @@ test('auto collect takes a playlist page, but a video played inside a playlist o
 })
 
 test('the page words of a playlist: its rows, header line and groups', () => {
-  const song = (n: number, kind: DownloadKind = 'audio'): CollectorEntry => ({ link: link(n), title: `S${n}`, duration: 60, picture: null, kind, state: 'ready', message: null, list: { id: 'PLbbbbbbbbbbbbbbbb', title: 'Road', position: n, total: 5 } })
-  const single: CollectorEntry = { link: link(9), title: 'One', duration: 1, picture: null, kind: 'audio', state: 'ready', message: null }
+  const song = (n: number, format: DownloadFormat = 'm4a'): CollectorEntry => ({ link: link(n), title: `S${n}`, duration: 60, picture: null, format, state: 'ready', message: null, list: { id: 'PLbbbbbbbbbbbbbbbb', title: 'Road', position: n, total: 5 } })
+  const single: CollectorEntry = { link: link(9), title: 'One', duration: 1, picture: null, format: 'm4a', state: 'ready', message: null }
   const waiting: CollectorEntry = { ...single, link: LIST, title: null, state: 'reading' }
-  assert.equal(entryInfo(waiting), 'Playlist · reading its songs · Song (M4A)')
+  assert.equal(entryInfo(waiting), 'Playlist · reading its songs · M4A song')
   assert.equal(entryInfo({ ...waiting, state: 'problem', message: 'Gone.' }), 'Playlist · Gone.')
   const blocks = collectorBlocks([single, song(1), song(2), waiting])
   assert.deepEqual(blocks.map((block) => (block.type === 'single' ? block.entry.link : block.entries.length)), [link(9), 2, LIST])
-  assert.equal(groupInfo([song(1), song(2)], 5), 'Playlist · 2 songs of 5 · as songs (M4A) · saved into a folder of its name')
-  assert.equal(groupInfo([song(1, 'video')], 1), 'Playlist · 1 song · as music videos (MP4) · saved into a folder of its name')
+  assert.equal(groupInfo([song(1), song(2)], 5), 'Playlist · 2 songs of 5 · as M4A songs · saved into a folder of its name')
+  assert.equal(groupInfo([song(1, 'mp4')], 1), 'Playlist · 1 song · as MP4 videos · saved into a folder of its name')
+  assert.equal(groupInfo([song(1, 'mp3'), song(2)], 5), 'Playlist · 2 songs of 5 · as songs · saved into a folder of its name')
+  assert.equal(groupInfo([song(1, 'mp4'), song(2)], 5), 'Playlist · 2 songs of 5 · 1 as videos · saved into a folder of its name')
   assert.equal(collectorTotal([single, song(1), song(2)]), '3 links · 1 playlist · 3 as songs · 0 as videos')
 })
 
 test('the page words: length and kind per row, totals at the top', () => {
-  const entry: CollectorEntry = { link: link(1), title: 'T', duration: 61, picture: null, kind: 'video', state: 'ready', message: null }
-  assert.equal(entryInfo(entry), '1:01 · Music video (MP4)')
-  assert.equal(entryInfo({ ...entry, state: 'reading', duration: null, kind: 'audio' }), 'Reading title and length · Song (M4A)')
-  assert.equal(entryInfo({ ...entry, state: 'problem', duration: null, message: 'Gone.' }), 'Music video (MP4) · Gone.')
+  const entry: CollectorEntry = { link: link(1), title: 'T', duration: 61, picture: null, format: 'mp4', state: 'ready', message: null }
+  assert.equal(entryInfo(entry), '1:01 · MP4 video')
+  assert.equal(entryInfo({ ...entry, state: 'reading', duration: null, format: 'mp3' }), 'Reading title and length · MP3 song')
+  assert.equal(entryInfo({ ...entry, state: 'problem', duration: null, message: 'Gone.' }), 'MP4 video · Gone.')
   assert.equal(collectorTotal([]), 'Links wait here until you start them.')
-  assert.equal(collectorTotal([entry, { ...entry, kind: 'audio', state: 'reading' }]), '2 links · 1 as songs · 1 as videos · 1 being read')
+  assert.equal(collectorTotal([entry, { ...entry, format: 'ogg', state: 'reading' }]), '2 links · 1 as songs · 1 as videos · 1 being read')
+})
+
+test('a format action from the page is checked: only the seven formats, only clean links', () => {
+  assert.deepEqual(sanitizeCollectorAction({ type: 'format', links: [link(1), 'https://evil.example/x'], format: 'mp3' }), { type: 'format', links: [link(1)], format: 'mp3' })
+  assert.equal(sanitizeCollectorAction({ type: 'format', links: [link(1)], format: 'exe' }), null)
+  assert.equal(sanitizeCollectorAction({ type: 'kind', links: [link(1)], kind: 'video' }), null, 'the old song or video action is gone')
 })

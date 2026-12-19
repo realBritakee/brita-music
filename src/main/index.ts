@@ -33,6 +33,7 @@ import { isMiniKey } from './miniModel.ts'
 import { createMiniPlayer } from './miniPlayer.ts'
 import { loadCache, loadCollector, loadFavorites, loadFolders, loadHistory, loadSettings, loadSources, sanitizeFavorites, sanitizePlays, saveCache, saveCollector, saveFavorites, saveFolders, saveHistory, saveSettings, saveSources, sanitizeSettings, type Stamp } from './persist.ts'
 import { createCollector, type Collector } from './collector.ts'
+import { DEFAULT_FORMAT, isFormat } from '../shared/formats.ts'
 import { COLLECTOR_MESSAGES, linksIn, sanitizeCollectorAction } from './collectorModel.ts'
 import { createAutoCollect } from './autoCollect.ts'
 import { createSources } from './sources.ts'
@@ -713,7 +714,7 @@ app.whenReady().then(async () => {
     },
   })
   ipcMain.handle('song-download:state', () => songs?.state() ?? { kind: 'idle', canSave: false })
-  ipcMain.handle('song-download:start', (event, kind: unknown) => (fromUi(event.sender) ? songs?.download(kind === 'video' ? 'video' : 'audio') : undefined))
+  ipcMain.handle('song-download:start', (event, format: unknown) => (fromUi(event.sender) ? songs?.download(isFormat(format) ? format : DEFAULT_FORMAT) : undefined))
   ipcMain.handle('downloads:list', () => songs?.list() ?? [])
   ipcMain.on('downloads:cancel', (event, id: unknown) => {
     if (fromMainWindow(event.sender) && typeof id === 'number') songs?.cancel(id)
@@ -756,7 +757,7 @@ app.whenReady().then(async () => {
     },
     report: (entries) => toUi('collector:list', entries),
     // null from the queue means "started", so it must not fall through to a message.
-    start: (link, kind, title, list) => (songs === null ? SONG_MESSAGES.noStart : songs.downloadLink(link, kind, title, list)),
+    start: (link, format, title, list) => (songs === null ? SONG_MESSAGES.noStart : songs.downloadLink(link, format, title, list)),
   })
   ipcMain.handle('collector:list', (event) => (fromMainWindow(event.sender) ? collector?.list() ?? [] : []))
   ipcMain.handle('collector:action', async (event, value: unknown) => {
@@ -767,7 +768,7 @@ app.whenReady().then(async () => {
       return links.length === 0 ? COLLECTOR_MESSAGES.noLinks : collector.add(links)
     }
     if (action.type === 'remove') collector.remove(action.links)
-    else if (action.type === 'kind') collector.setKind(action.links, action.kind)
+    else if (action.type === 'format') collector.setFormat(action.links, action.format)
     else return collector.start(action.links)
     return null
   })

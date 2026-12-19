@@ -1077,6 +1077,8 @@ async function checkDownloader(mainPage) {
 // (the app accepts that only in a development run), because the local test site is not on YouTube.
 const songText = `(document.querySelector('.dl-song .dl-helper-text')?.textContent ?? '')`
 const songButton = `document.querySelector('.dl-song .btn')`
+/** Picks a format in a format list the way a person does (React reads the change event of a select). */
+const pickFormat = (selector, format) => `(() => { const list = document.querySelector(${JSON.stringify(selector)}); list.value = ${JSON.stringify(format)}; list.dispatchEvent(new Event('change', { bubbles: true })) })()`
 const songLog = path.join(base, 'fake-ytdlp.log')
 const songGate = path.join(base, 'fake-ytdlp.gate')
 const songTitle = 'Fake Tune ÄÖ 日本'
@@ -1100,8 +1102,14 @@ async function checkSongDownload(mainPage) {
 
     process.env.BRITA_TEST_VIDEO_URL = `${watchLink}&list=PLtest&index=2&t=5s`
     await reload()
-    report(await waitFor(page, `/Save the sound of this video/.test(${songText})`, 5000), 'on a video page the strip offers to save its sound')
-    report((await page(`${songButton}.disabled`)) === false && (await page(`${songButton}.textContent`)) === 'Download this song', 'on a video page the button "Download this song" is on')
+    report(await waitFor(page, `/Save this video as a song/.test(${songText})`, 5000), 'on a video page the strip offers to save its sound')
+    report((await page(`${songButton}.disabled`)) === false && (await page(`${songButton}.textContent`)) === 'Download', 'on a video page the button "Download" is on')
+    report((await page(`[...document.querySelectorAll('.dl-song .format-select option')].map((option) => option.value).join(' ')`)) === 'mp4 mkv webm m4a mp3 opus ogg' && (await page(`document.querySelector('.dl-song .format-select').value`)) === 'm4a', 'beside it, the format list holds the seven formats and starts at M4A')
+    const ffmpegReady = await page(`window.brita.ffmpegState().then((state) => state.kind === 'ready')`)
+    await page(pickFormat('.dl-song .format-select', 'mp3'))
+    report((await page(`${songButton}.disabled`)) === !ffmpegReady, ffmpegReady ? 'with ffmpeg there, MP3 can be picked and the button stays on' : 'without ffmpeg, picking MP3 turns the button off')
+    await page(pickFormat('.dl-song .format-select', 'm4a'))
+    report((await page(`${songButton}.disabled`)) === false, 'back on M4A the button is on')
     report(loggedStarts().length === 0 && !fs.existsSync(downloads), 'nothing runs and no folder is made before the click', String(loggedStarts().length))
 
     // A slow run: the strip shows title and progress, a second click does nothing, and the song lands in Downloads.
@@ -1151,7 +1159,7 @@ async function checkSongDownload(mainPage) {
     // A new page clears the old message.
     process.env.BRITA_TEST_VIDEO_URL = 'https://youtu.be/AAAAAAAAAAA'
     await reload()
-    report(await waitFor(page, `/Save the sound of this video/.test(${songText})`, 5000), 'a new page clears the old message')
+    report(await waitFor(page, `/Save this video as a song/.test(${songText})`, 5000), 'a new page clears the old message')
   } finally {
     delete process.env.BRITA_TEST_VIDEO_URL
     delete process.env.BRITA_FAKE_YTDLP
@@ -1187,9 +1195,9 @@ async function checkDownloadsPage(mainPage) {
     for (const id of videos) {
       process.env.BRITA_TEST_VIDEO_URL = `https://www.youtube.com/watch?v=${id}`
       await page(`window.brita.moveBrowser('reload')`)
-      await waitFor(page, `/Save the sound of this video/.test(${songText})`, 5000)
+      await waitFor(page, `/Save this video as a song/.test(${songText})`, 5000)
       await page(`${songButton}.click()`)
-      await waitFor(page, `!/Save the sound of this video/.test(${songText})`, 5000)
+      await waitFor(page, `!/Save this video as a song/.test(${songText})`, 5000)
     }
     report((await page(songText)).startsWith('Waiting') && (await page(`${songButton}.disabled`)) === true, 'the fourth video waits, and the strip says so', await page(songText))
 
@@ -1262,7 +1270,7 @@ async function checkCollector(mainPage) {
     await page(`document.querySelector('.collect-paste').click()`)
     report(await waitFor(page, `document.querySelectorAll('.collect').length === 3`, 5000), '"Paste links" adds the three YouTube videos of the clipboard, not the other site')
     report(await waitFor(page, `${collectNames}.join('|') === ${JSON.stringify(ids.slice(0, 3).map((id) => `Fake Tune ${id}`).join('|'))}`, 15000), 'each row gets its title from the downloader, in the pasted order', (await page(collectNames)).join(', '))
-    report((await page(collectInfos)).every((text) => text.startsWith('1:01') && text.includes('Song (M4A)')), 'each row shows its length and that it is saved as a song', (await page(collectInfos)).join(' | '))
+    report((await page(collectInfos)).every((text) => text.startsWith('1:01') && text.includes('M4A song')), 'each row shows its length and that it is saved as a song', (await page(collectInfos)).join(' | '))
     const infoCalls = loggedStarts().slice(startsBefore)
     report(infoCalls.length === 3 && infoCalls.every((args) => args.includes('--print') && args[args.length - 2] === '--' && !args.some((arg) => arg.startsWith('home:'))), 'the downloader only read the three links, saving nothing', String(infoCalls.length))
     report(filesNow().length === filesBefore.length, 'collecting saved no file')
@@ -1274,9 +1282,9 @@ async function checkCollector(mainPage) {
     await page(`document.querySelector('.collect-paste').click()`)
     report(await waitFor(page, `/no YouTube video or playlist links/.test(document.querySelector('.collector .message')?.textContent ?? '')`, 3000), 'a clipboard without links gets a plain message')
 
-    await page(`document.querySelectorAll('.collect')[2].querySelectorAll('.kind-switch button')[1].click()`)
-    report(await waitFor(page, `${collectList()}.then((list) => list.map((entry) => entry.kind).join(' ') === 'audio audio video')`, 3000), 'the third row is switched to video')
-    report((await page(collectInfos))[2].includes('Music video (MP4)'), 'and its line says so', (await page(collectInfos))[2])
+    await page(pickFormat('.collect:nth-child(3) .format-select', 'mp4'))
+    report(await waitFor(page, `${collectList()}.then((list) => list.map((entry) => entry.format).join(' ') === 'm4a m4a mp4')`, 3000), 'the third row is switched to MP4 video in its format list')
+    report((await page(collectInfos))[2].includes('MP4 video'), 'and its line says so', (await page(collectInfos))[2])
 
     // Auto collect: the list button of the Browser is an on/off switch; while on, every video opened goes into the collector.
     const autoButton = `document.querySelector('.collect-button')`
@@ -1394,7 +1402,7 @@ async function checkCollectorAfterRestart(mainPage) {
   try {
     await page(`${collectorLink}.click()`)
     report(await waitFor(page, `${collectNames}.join('|') === 'Fake Tune cccccccccc2|Fake Tune cccccccccc3'`, 5000), 'after a restart the two waiting links are still in the collector', (await page(collectNames)).join(', '))
-    report((await page(`${collectList()}.then((list) => list.map((entry) => entry.kind).join(' '))`)) === 'audio video', 'with their choice of song and video')
+    report((await page(`${collectList()}.then((list) => list.map((entry) => entry.format).join(' '))`)) === 'm4a mp4', 'with their formats')
     process.env.BRITA_FAKE_YTDLP = 'ok'
     await page(`document.querySelector('.collect-start-all').click()`)
     const ffmpegThere = fs.existsSync(path.join(base, 'userData', 'ffmpeg', 'ffmpeg.exe'))

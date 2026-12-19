@@ -1,6 +1,10 @@
 // The rows of the download menu for the song of a YouTube video, and for the helper program that saves it.
-import type { DownloaderState, FfmpegState, SongDownloadState } from '../../shared/types'
+import { Download } from 'lucide-react'
+import { useState } from 'react'
+import type { DownloaderState, DownloadFormat, FfmpegState, SongDownloadState } from '../../shared/types'
+import { DEFAULT_FORMAT, isFormat, needsFfmpeg } from '../../shared/formats'
 import { helperInstalled, helperStripShown } from './downloaderText'
+import { FormatSelect } from './FormatSelect'
 import { useMainState } from './useMainState'
 
 const HELPER_NOT_READ: DownloaderState = { kind: 'missing' }
@@ -19,9 +23,10 @@ const followSong = (listener: (state: SongDownloadState) => void) => window.brit
 export const useHelper = () => useMainState(HELPER_NOT_READ, readHelper, followHelper, 'the downloader state')
 export const useSong = () => useMainState(SONG_NOT_READ, readSong, followSong, 'the song download state')
 
-/** Saves the song of the video on the shown page into the playlist Downloads. */
+/** Saves the video on the shown page as a song or a video, in the format picked beside the button. */
 export function SongStrip({ helper, ffmpeg }: { helper: DownloaderState; ffmpeg: FfmpegState }) {
   const song = useSong()
+  const [format, pickFormat] = useLastFormat()
   if (!helperInstalled(helper)) return null
 
   const working = song.kind === 'working'
@@ -38,25 +43,42 @@ export function SongStrip({ helper, ffmpeg }: { helper: DownloaderState; ffmpeg:
       return song.already ? `"${song.name}" is already in ${place}.` : `Saved "${song.name}" to ${place}.`
     }
     if (song.kind === 'error') return song.message
-    return onVideo ? 'Save the sound of this video as an M4A song, or the picture and sound as an MP4 music video.' : 'Open a single YouTube video to save its song.'
+    return onVideo ? 'Save this video as a song (M4A, MP3, OPUS, OGG) or as a video (MP4, MKV, WebM). Pick the type beside the button.' : 'Open a single YouTube video to save its song.'
   }
-  const start = (kind: 'audio' | 'video') => {
-    window.brita.downloadSong(kind).catch((error: unknown) => console.error('Saving the download failed', error))
+  const start = () => {
+    window.brita.downloadSong(format).catch((error: unknown) => console.error('Saving the download failed', error))
   }
-  const blocked = listed || !onVideo || helper.kind !== 'ready'
+  const noFfmpeg = needsFfmpeg(format) && ffmpeg.kind !== 'ready'
+  const blocked = listed || !onVideo || helper.kind !== 'ready' || noFfmpeg
 
   return (
     <div className="dl-helper dl-song" role="status">
       <p className={`dl-helper-text${song.kind === 'error' ? ' warn' : ''}`}>{text()}</p>
       {working && <div className="dl-bar" aria-hidden><div className="dl-bar-fill" style={{ width: `${percent ?? 0}%` }} /></div>}
-      <button type="button" className="btn btn-primary" disabled={blocked} onClick={() => start('audio')}>
-        Download this song
-      </button>
-      <button type="button" className="btn btn-secondary" disabled={blocked || ffmpeg.kind !== 'ready'} title={ffmpeg.kind === 'ready' ? undefined : 'Get ffmpeg first'} onClick={() => start('video')}>
-        Download as music video
-      </button>
+      <div className="dl-song-actions">
+        <button type="button" className="btn btn-primary dl-song-start" disabled={blocked} title={noFfmpeg ? `Get ffmpeg first; it makes ${format.toUpperCase()}` : undefined} onClick={start}>
+          <Download className="i" aria-hidden />
+          Download
+        </button>
+        <FormatSelect value={format} label="Save as" className="dl-song-format" onPick={pickFormat} />
+      </div>
     </div>
   )
+}
+
+const FORMAT_KEY = 'kira-music.download-format'
+
+/** The format chosen last in the download menu (kept on this PC), else M4A. */
+function useLastFormat(): [DownloadFormat, (format: DownloadFormat) => void] {
+  const [format, setFormat] = useState<DownloadFormat>(() => {
+    const kept = window.localStorage.getItem(FORMAT_KEY)
+    return isFormat(kept) ? kept : DEFAULT_FORMAT
+  })
+  const pick = (next: DownloadFormat) => {
+    setFormat(next)
+    window.localStorage.setItem(FORMAT_KEY, next)
+  }
+  return [format, pick]
 }
 
 /** Shown while ffmpeg, which music videos need, is missing or broken. Only after the downloader itself is there. */

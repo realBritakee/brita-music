@@ -1,9 +1,10 @@
 import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
-import type { DownloadItem, DownloadKind, PlaylistPlace, SongDownloadState } from '../shared/types.ts'
+import type { DownloadFormat, DownloadItem, DownloadKind, PlaylistPlace, SongDownloadState } from '../shared/types.ts'
 import type { FileProgress, FileRequest, FileTransfer } from './fileDownload.ts'
 import { DEFAULT_DOWNLOADS_AT_ONCE } from '../shared/choices.ts'
-import { DOWNLOADS_FOLDER, downloadArgs, folderNameFor, videoFolderWhere, failureMessage, idle, nameFromPageTitle, parseOutputLine, percentOf, placePrefix, RETRY_DELAYS, retryMessage, SONG_MESSAGES, songName, videoDownloadArgs, videoLink, VIDEOS_FOLDER } from './songDownloadModel.ts'
+import { DEFAULT_FORMAT, formatOfFile, kindOf, needsFfmpeg } from '../shared/formats.ts'
+import { DOWNLOADS_FOLDER, folderNameFor, formatArgs, videoFolderWhere, failureMessage, idle, nameFromPageTitle, parseOutputLine, percentOf, placePrefix, RETRY_DELAYS, retryMessage, SONG_MESSAGES, songName, videoLink, VIDEOS_FOLDER } from './songDownloadModel.ts'
 
 /** A started helper: how it ended, and a way to end it early. */
 export interface RunningHelper {
@@ -60,15 +61,15 @@ export interface SongDownload {
   state(): SongDownloadState
   list(): DownloadItem[]
   /**
-   * Adds the video the browser shows to the list, as a song (`audio`, the default) or as a music video (`video`).
+   * Adds the video the browser shows to the list, saved as `format` (M4A, the song, by default).
    * Only the person's click starts this. Resolves when that download has ended.
    */
-  download(kind?: DownloadKind): Promise<void>
+  download(format?: DownloadFormat): Promise<void>
   /**
    * Adds a clean video link to the list without waiting for it (the link collector); a playlist song goes into its
    * playlist's folder. Plain words if it cannot start, else null.
    */
-  downloadLink(link: string, kind: DownloadKind, name: string | null, list?: PlaylistPlace | null): string | null
+  downloadLink(link: string, format: DownloadFormat, name: string | null, list?: PlaylistPlace | null): string | null
   /**
    * "Download again": a failed entry is tried again; a finished one, or a file the app once saved, is fetched again and
    * replaces the old file only when the new one is complete. Plain words if it cannot start, else null.
@@ -104,6 +105,8 @@ interface Place {
 interface Job extends Place {
   item: DownloadItem
   kind: DownloadKind
+  /** What a video link is saved as; a found file keeps its own type. */
+  format: DownloadFormat
   link: string
   /** "Download again": the file the new one replaces once it is complete; `home` is then a side folder of the app. */
   replace: string | null
@@ -215,9 +218,9 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     }
     const exe = deps.helper()
     if (exe === null) return failed(SONG_MESSAGES.noHelper)
-    // A song uses ffmpeg only for its cover, if it is there; a music video cannot be saved without it.
+    // An M4A song uses ffmpeg only for its cover, if it is there; every other format cannot be saved without it.
     const ffmpeg = deps.ffmpeg()
-    if (job.kind === 'video' && ffmpeg === null) return failed(SONG_MESSAGES.noFfmpeg)
+    if (needsFfmpeg(job.format) && ffmpeg === null) return failed(SONG_MESSAGES.noFfmpeg)
     const before = await namesIn(job.home)
     if (job.cancelled) return null
 
@@ -225,7 +228,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     try {
       // "Download again" keeps the old name, so the new file is saved without a number.
       const prefix = job.replace === null ? job.prefix ?? '' : ''
-      const args = job.kind === 'video' && ffmpeg !== null ? videoDownloadArgs(job.home, temp, job.link, ffmpeg, prefix) : downloadArgs(job.home, temp, job.link, ffmpeg, prefix)
+      const args = formatArgs(job.format, job.home, temp, job.link, ffmpeg, prefix)
       const helper = deps.start(exe, args, (line) => read(job, line))
       job.running = helper
       ended = await helper.ended
@@ -236,7 +239,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     if (job.cancelled) return null
     if (ended.code !== 0) {
       console.error('The downloader failed', ended.code, ended.stderr.slice(-600))
-      return failed(failureMessage(ended.stderr, job.kind))
+      return failed(failureMessage(ended.stderr, job.format))
     }
     if (job.file === null) return failed(SONG_MESSAGES.noFile)
     if (job.replace !== null) return placeNew(job.file, job.replace)
@@ -395,24 +398,26 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     return { home: path.join(music, kind === 'video' ? VIDEOS_FOLDER : DOWNLOADS_FOLDER), root: music }
   }
 
-  /** Why a download of this kind cannot start right now, or null. */
-  function helperProblem(kind: DownloadKind): string | null {
+  /** Why a download in this format cannot start right now, or null. */
+  function helperProblem(format: DownloadFormat): string | null {
     if (deps.helper() === null) return SONG_MESSAGES.noHelper
-    if (kind === 'video' && deps.ffmpeg() === null) return SONG_MESSAGES.noFfmpeg
+    if (needsFfmpeg(format) && deps.ffmpeg() === null) return SONG_MESSAGES.noFfmpeg
     return null
   }
 
-  const busy = (link: string, kind: DownloadKind): boolean => jobs.some((job) => job.link === link && job.kind === kind && isActive(job.item))
+  const busy = (link: string, format: DownloadFormat): boolean => jobs.some((job) => job.link === link && job.format === format && isActive(job.item))
 
   /** Adds a checked download to the list. Resolves when it has ended. */
-  function queue(link: string, kind: DownloadKind, name: string, place: Place, replace: string | null): Promise<void> {
-    // A new try replaces the finished or failed entry of the same video and kind (song and music video of one video stay apart).
-    jobs = jobs.filter((job) => job.link !== link || job.kind !== kind)
+  function queue(link: string, format: DownloadFormat, name: string, place: Place, replace: string | null): Promise<void> {
+    // A new try replaces the finished or failed entry of the same video and format (other formats of one video stay apart).
+    jobs = jobs.filter((job) => job.link !== link || job.format !== format)
     const id = nextId++
+    const kind = kindOf(format)
     return new Promise<void>((resolve) => {
       jobs.push({
         item: newItem(id, name, kind),
         kind,
+        format,
         link,
         ...(replace === null ? place : { home: sideFolder(id), root: path.dirname(replace) }),
         replace,
@@ -430,53 +435,55 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     })
   }
 
-  function download(kind: DownloadKind = 'audio'): Promise<void> {
-    const problem = helperProblem(kind)
+  function download(format: DownloadFormat = DEFAULT_FORMAT): Promise<void> {
+    const problem = helperProblem(format)
     if (problem !== null) return refuse(problem)
     const link = videoLink(deps.currentUrl())
     if (link === null) return refuse(SONG_MESSAGES.notAVideo)
-    const place = placeFor(kind)
+    const place = placeFor(kindOf(format))
     if (place === null) return refuse(SONG_MESSAGES.noMusicFolder)
-    if (busy(link, kind)) return Promise.resolve()
+    if (busy(link, format)) return Promise.resolve()
     result = null
-    return queue(link, kind, nameFromPageTitle(deps.pageTitle()), place, null)
+    return queue(link, format, nameFromPageTitle(deps.pageTitle()), place, null)
   }
 
-  function downloadLink(link: string, kind: DownloadKind, name: string | null, list: PlaylistPlace | null = null): string | null {
-    const problem = helperProblem(kind)
+  function downloadLink(link: string, format: DownloadFormat, name: string | null, list: PlaylistPlace | null = null): string | null {
+    const problem = helperProblem(format)
     if (problem !== null) return problem
-    const place = placeFor(kind, list)
+    const place = placeFor(kindOf(format), list)
     if (place === null) return SONG_MESSAGES.noMusicFolder
-    if (!busy(link, kind)) void queue(link, kind, name ?? 'YouTube video', place, null)
+    if (!busy(link, format)) void queue(link, format, name ?? 'YouTube video', place, null)
     return null
   }
 
   /**
-   * What "Download again" fetches: the link, its kind, a name, and the file it replaces (null: a fresh download).
-   * A failed entry is tried again in the place it was meant for (a playlist song keeps its folder and number).
+   * What "Download again" fetches: the link, its format, a name, and the file it replaces (null: a fresh download).
+   * A saved file is fetched in its own format, so the new file can take its place. A failed entry is tried again in
+   * the place it was meant for (a playlist song keeps its folder and number).
    */
-  function againOf(target: { id: number } | { file: string }): { link: string; kind: DownloadKind; name: string; replace: string | null; place?: Place } | string {
+  function againOf(target: { id: number } | { file: string }): { link: string; format: DownloadFormat; name: string; replace: string | null; place?: Place } | string {
     if ('file' in target) {
       const source = deps.sourceOf(target.file)
       if (source === null) return SONG_MESSAGES.unknownSource
-      return { ...source, name: songName(target.file), replace: target.file }
+      const format = formatOfFile(target.file) ?? (source.kind === 'video' ? 'mp4' : 'm4a')
+      return { link: source.link, format, name: songName(target.file), replace: target.file }
     }
     const job = jobs.find((entry) => entry.item.id === target.id)
     if (job === undefined || job.source !== null || isActive(job.item)) return SONG_MESSAGES.notAgain
     const replace = job.item.status === 'done' ? job.file : job.replace
     const place = replace === null ? { place: { home: job.home, root: job.root, where: job.where, prefix: job.prefix } } : {}
-    return { link: job.link, kind: job.kind, name: job.item.name, replace, ...place }
+    return { link: job.link, format: job.format, name: job.item.name, replace, ...place }
   }
 
   function redownload(target: { id: number } | { file: string }): string | null {
     const again = againOf(target)
     if (typeof again === 'string') return again
-    const problem = helperProblem(again.kind)
+    const problem = helperProblem(again.format)
     if (problem !== null) return problem
-    if (busy(again.link, again.kind)) return null
-    const place = again.place ?? placeFor(again.kind)
+    if (busy(again.link, again.format)) return null
+    const place = again.place ?? placeFor(kindOf(again.format))
     if (again.replace === null && place === null) return SONG_MESSAGES.noMusicFolder
-    void queue(again.link, again.kind, again.name, place ?? { home: '', root: '' }, again.replace)
+    void queue(again.link, again.format, again.name, place ?? { home: '', root: '' }, again.replace)
     return null
   }
 
@@ -491,6 +498,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
       const job: Job = {
         item: newItem(nextId++, name, kind),
         kind,
+        format: kind === 'video' ? 'mp4' : 'm4a',
         link: request.url,
         home: folder ?? '',
         root: folder ?? '',
