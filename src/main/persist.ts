@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { DEFAULT_DOWNLOADS_AT_ONCE, DEFAULT_RESTART_AFTER, DOWNLOADS_AT_ONCE_CHOICES, RESTART_CHOICES } from '../shared/choices.ts'
+import { DEFAULT_DOWNLOADS_AT_ONCE, DEFAULT_RESTART_AFTER, DOWNLOADS_AT_ONCE_CHOICES, RESTART_CHOICES, THEME_NAMES } from '../shared/choices.ts'
 import { startPageFrom } from '../shared/address.ts'
 import type { CollectorEntry, DownloadKind, Library, Play, SavedPage, Settings, Visit } from '../shared/types.ts'
 import { MAX_BOOKMARKS, MAX_PINNED, sanitizePages, sanitizeVisits } from './savedPagesModel.ts'
@@ -162,6 +162,7 @@ export const DEFAULT_SETTINGS: Settings = {
   homePage: '',
   autoCollect: false,
   autoUpdate: false,
+  theme: 'classic',
 }
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -194,6 +195,7 @@ export function sanitizeSettings(data: unknown): Settings {
     homePage: (typeof raw.homePage === 'string' ? startPageFrom(raw.homePage) : null) ?? '',
     autoCollect: raw.autoCollect === true,
     autoUpdate: raw.autoUpdate === true,
+    theme: oneOf(raw.theme, THEME_NAMES, 'classic'),
   }
 }
 

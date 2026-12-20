@@ -1,0 +1,20 @@
+/* Theme "Kira Pro" (DESIGN.md, Step 6h): the same pages, calmer surfaces and rounder corners.
+   Only tokens and a few layout rules live here; "Kira Classic" is theme.css alone. */
+
+:root[data-theme='pro'] {
+  --side-bg: #0f1012;
+  --bg: #0f1012;
+  --raised: #16171a;
+  --surface: #1d1e22;
+  --surface-hover: #24252a;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --text: #f4f4f5;
+
+  --rad-xs: 6px;
+  --rad-sm: 8px;
+  --rad-md: 10px;
+}
+
+/* The sidebar has the page's own near-black, so a line divides it from the content. */
+:root[data-theme='pro'] .side { border-right: 1px solid var(--border); }

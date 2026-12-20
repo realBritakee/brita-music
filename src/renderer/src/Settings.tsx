@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Download, FolderMinus, FolderPlus, RefreshCw, RotateCw, Settings as SettingsIcon } from 'lucide-react'
 import { startPageFrom } from '../../shared/address'
-import { DOWNLOADS_AT_ONCE_CHOICES, RESTART_CHOICES } from '../../shared/choices'
-import type { AdblockState, RepeatAtStart, ShuffleAtStart } from '../../shared/types'
+import { DOWNLOADS_AT_ONCE_CHOICES, RESTART_CHOICES, THEME_NAMES } from '../../shared/choices'
+import type { AdblockState, RepeatAtStart, ShuffleAtStart, ThemeName } from '../../shared/types'
 import { folderLabels } from './queue'
 import { useMusic } from './store'
 
@@ -386,6 +386,31 @@ function UpdateSettings() {
   )
 }
 
+const THEME_LABELS: Record<ThemeName, string> = { classic: 'Kira Classic', pro: 'Kira Pro' }
+const THEME_OPTIONS: Option[] = THEME_NAMES.map((name) => ({ value: name, label: THEME_LABELS[name] }))
+
+function AppearanceSettings() {
+  const theme = useMusic((state) => state.prefs.theme)
+  const setPreference = useMusic((state) => state.setPreference)
+  const choose = (value: string): void => {
+    const name = THEME_NAMES.find((item) => item === value)
+    if (name !== undefined) setPreference('theme', name)
+  }
+  return (
+    <section className="panel" aria-labelledby="settings-appearance">
+      <h2 id="settings-appearance">Appearance</h2>
+      <ChoiceField
+        id="setting-theme"
+        label="Theme"
+        hint="Changes every page and the mini player at once."
+        value={theme}
+        options={THEME_OPTIONS}
+        onChange={choose}
+      />
+    </section>
+  )
+}
+
 function DataSettings() {
   const [folder, setFolder] = useState<string | null>(null)
   useEffect(() => {
@@ -411,6 +436,7 @@ export function SettingsPage() {
         </div>
       </header>
       <div className="settings-body">
+        <AppearanceSettings />
         <PlaybackSettings />
         <FolderSettings />
         <VideoFolderSettings />

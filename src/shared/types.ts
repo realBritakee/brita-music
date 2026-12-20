@@ -95,7 +95,12 @@ export interface Preferences {
   autoCollect: boolean
   /** A version found at start is downloaded and installed on a start screen before the app opens. */
   autoUpdate: boolean
+  /** The look of every window: "Kira Classic" or "Kira Pro". */
+  theme: ThemeName
 }
+
+/** The themes the app offers; each is one set of tokens in the styles (DESIGN.md). */
+export type ThemeName = 'classic' | 'pro'
 
 /** What the player remembers between starts. */
 export interface Settings extends Preferences {
@@ -506,6 +511,9 @@ export interface BritaApi {
   /** What the player last reported, for the mini player to start from. Later changes arrive through onPlayback. */
   playbackState(): Promise<PlaybackReport>
   onPlayback(listener: (report: PlaybackReport) => void): () => void
+  /** The saved theme, for the mini player and the download menu to start from. Later changes arrive through onTheme. */
+  theme(): Promise<ThemeName>
+  onTheme(listener: (theme: ThemeName) => void): () => void
   /** A button of the mini player: the main window plays, pauses or skips. */
   controlPlayer(key: MiniKey): void
   /** Called when a media key is pressed (or a tray menu entry is chosen). Returns a function that stops listening. */

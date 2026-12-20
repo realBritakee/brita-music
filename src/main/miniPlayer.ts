@@ -11,6 +11,8 @@ export interface MiniPlayerController {
   report(report: PlaybackReport): void
   /** What the player last reported. */
   state(): PlaybackReport
+  /** Sends a message to the mini player's page, if it is open. */
+  send(channel: string, value: unknown): void
 }
 
 export interface MiniPlayerOptions {
@@ -116,5 +118,8 @@ export function createMiniPlayer(options: MiniPlayerOptions): MiniPlayerControll
       if (window !== null && !window.isDestroyed()) window.webContents.send('mini:state', report)
     },
     state: () => latest,
+    send(channel, value) {
+      if (window !== null && !window.isDestroyed()) window.webContents.send(channel, value)
+    },
   }
 }

@@ -51,7 +51,7 @@ import { createStartScreen } from './updateWindow.ts'
 import { createStartUpdate, type StartUpdate } from './updates.ts'
 import { createWatcher } from './watch.ts'
 import { DEFAULT_SIZE, loadWindowState, MIN_HEIGHT, MIN_WIDTH, saveWindowState, type WindowState } from './windowState.ts'
-import type { CreateResult, DropResult, Library, MediaKey, Progress } from '../shared/types.ts'
+import type { CreateResult, DropResult, Library, MediaKey, Progress, ThemeName } from '../shared/types.ts'
 import trayIcon from '../../build/icon.ico?asset'
 import { dataFolder } from './dataFolder.ts'
 
@@ -81,6 +81,8 @@ let adblock: Blocker | null = null
 let homePage = ''
 /** "Install updates automatically": the start screen installs a newer version before the app opens. */
 let autoUpdate = false
+/** The theme chosen in the settings; the mini player and the download menu follow it. */
+let theme: ThemeName = 'classic'
 /** The floating download menu over the Browser page. */
 let mediaMenu: MediaMenu | null = null
 /** Links that wait until the person starts them. */
@@ -352,6 +354,14 @@ function applyTraySetting(keepInTray: boolean): void {
   if (!tray.isActive() && mainWindow !== null && !mainWindow.isDestroyed() && !mainWindow.isVisible()) showWindow()
 }
 
+/** Keeps the theme and hands a change to the app's other pages (the main window changed it itself). */
+function setTheme(next: ThemeName): void {
+  if (next === theme) return
+  theme = next
+  mini.send('theme', next)
+  mediaMenu?.contents()?.send('theme', next)
+}
+
 function storeSettings(data: unknown): void {
   const settings = sanitizeSettings(data)
   applyTraySetting(settings.closeToTray)
@@ -359,6 +369,7 @@ function storeSettings(data: unknown): void {
   songs?.setLimit(settings.downloadsAtOnce)
   homePage = settings.homePage
   autoUpdate = settings.autoUpdate
+  setTheme(settings.theme)
   autoCollect.setEnabled(settings.autoCollect, shownAddress())
   settingsWrite = settingsWrite
     .then(() => saveSettings(settingsFile(), settings))
@@ -555,6 +566,7 @@ app.whenReady().then(async () => {
   ipcMain.on('mini:close', () => mini.close())
   ipcMain.on('mini:show-main', showWindow)
   ipcMain.handle('mini:state', () => mini.state())
+  ipcMain.handle('theme:get', () => theme)
   ipcMain.on('mini:key', (_event, key: unknown) => {
     if (isMiniKey(key)) sendMediaKey(key)
   })
@@ -861,6 +873,7 @@ app.whenReady().then(async () => {
     songs.setLimit(settings.downloadsAtOnce)
     homePage = settings.homePage
     autoUpdate = settings.autoUpdate
+    theme = settings.theme
     autoCollect.setEnabled(settings.autoCollect, shownAddress())
     // Not awaited: the window must not wait for uBlock, which is fetched at the first start.
     void adblock.setEnabled(settings.adBlock)

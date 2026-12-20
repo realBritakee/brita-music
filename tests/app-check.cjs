@@ -1580,6 +1580,12 @@ async function checkMediaMenu(page, window) {
     const [width] = window.getContentSize()
     report(area.x > width / 3 && area.x + area.width <= width && window.contentView.children.at(-1) === menuView(), 'the menu floats at the right, above the web page', JSON.stringify(area))
     const inMenu = (expression) => menu.executeJavaScript(expression)
+    // Step 6h: the menu starts in the saved theme and follows a change while it is open.
+    report(await until(async () => (await inMenu(themeOf)) === 'classic', 3000), 'the download menu starts in the saved theme (Kira Classic)', await inMenu(themeOf))
+    await page(saveTheme('pro'))
+    report(await until(async () => (await inMenu(themeOf)) === 'pro', 3000), 'an open download menu follows a theme change at once', await inMenu(themeOf))
+    await page(saveTheme('classic'))
+    await until(async () => (await inMenu(themeOf)) === 'classic', 3000)
     const names = `[...document.querySelectorAll('.media-name')].map((item) => item.textContent).join('|')`
     const heads = `[...document.querySelectorAll('.media-group h2')].map((item) => item.textContent).join('|')`
     const infos = `[...document.querySelectorAll('.media-info')].map((item) => item.textContent).join('|')`
@@ -2731,6 +2737,11 @@ const sidebar = `[...document.querySelectorAll('.s-item')].map((item) => item.te
 
 // Step 8: the music folders live on the settings page, opened with the gear button in the sidebar.
 const onSettings = `document.querySelector('.settings') !== null`
+// Step 6h: the theme on a page root and the colour the page really shows.
+const themeOf = `document.documentElement.dataset.theme ?? ''`
+const pageLook = `(() => { const css = getComputedStyle(document.documentElement); return { theme: document.documentElement.dataset.theme ?? '', bg: getComputedStyle(document.body).backgroundColor, radius: css.getPropertyValue('--rad-md').trim() } })()`
+// Saves a theme the way the settings page does, without the page: the main process hands it on to the other pages.
+const saveTheme = (theme) => `window.brita.loadSettings().then((settings) => window.brita.saveSettings({ ...settings, theme: ${JSON.stringify(theme)} }))`
 const gear = `[...document.querySelectorAll('.s-page')].find((item) => item.textContent === 'Settings')`
 const addFolderClick = `[...document.querySelectorAll('.settings .btn')].find((item) => item.textContent.includes('Add folder')).click()`
 
@@ -3278,7 +3289,7 @@ async function checkSettingsPage(page, window) {
     return {
       title: document.querySelector('.settings h1')?.textContent,
       selects: document.querySelectorAll('.settings select').length,
-      above: ['setting-start', 'setting-restart', 'setting-shuffle', 'setting-repeat', 'setting-close', 'setting-adblock', 'setting-home-page'].every(above),
+      above: ['setting-theme', 'setting-start', 'setting-restart', 'setting-shuffle', 'setting-repeat', 'setting-close', 'setting-adblock', 'setting-home-page'].every(above),
       gearOn: [...document.querySelectorAll('.s-page')].find((item) => item.textContent === 'Settings')?.classList.contains('on') === true,
       listsOn: document.querySelectorAll('.s-item.on').length,
       dataPath: document.querySelector('.data-path')?.textContent ?? '',
@@ -3286,7 +3297,7 @@ async function checkSettingsPage(page, window) {
       addButton: [...document.querySelectorAll('.settings .btn')].some((item) => item.textContent.includes('Add folder')),
     }
   })()`)
-  report(shape.title === 'Settings' && shape.selects === 9 && shape.above, 'the gear opens a settings page with nine choices, each with its label above it', JSON.stringify(shape))
+  report(shape.title === 'Settings' && shape.selects === 10 && shape.above, 'the gear opens a settings page with ten choices, each with its label above it', JSON.stringify(shape))
   report(shape.gearOn && shape.listsOn === 0, 'the gear is lit and no playlist is selected while the settings are open')
   report(same(shape.values, ['paused', '3', 'remember', 'remember']), 'the choices start with the same behaviour as before: wait paused, restart after 3 seconds, shuffle and repeat like last time', shape.values.join(', '))
   report(same(await page(folderNames), ['Musik']) && shape.addButton, 'the page lists the music folders and offers "Add folder"')
@@ -3537,6 +3548,49 @@ async function checkMiniPlayer(page, window) {
   await page(press('Pause'))
   await waitFor(page, `${playLabel} === 'Play'`, 3000)
   if (reopened !== null) await closeMini(reopened)
+}
+
+// Step 6h: "Kira Classic" and "Kira Pro". The first start ends in Kira Pro, so the second start runs in it.
+const CLASSIC_BG = 'rgb(22, 23, 26)'
+const PRO_BG = 'rgb(15, 16, 18)'
+
+async function checkThemes(page) {
+  await openSettings(page)
+  const start = await page(pageLook)
+  report((await page(`document.getElementById('setting-theme')?.value`)) === 'classic' && start.theme === 'classic' && start.bg === CLASSIC_BG && start.radius === '8px', 'Settings offers "Theme", Kira Classic at first, and the page shows Classic colours', JSON.stringify(start))
+  const names = await page(`[...document.querySelectorAll('#setting-theme option')].map((option) => option.textContent)`)
+  report(same(names, ['Kira Classic', 'Kira Pro']), 'the list offers Kira Classic and Kira Pro', names.join(', '))
+  await page(setChoice('setting-theme', 'pro'))
+  const pro = await page(pageLook)
+  report(pro.theme === 'pro' && pro.bg === PRO_BG && pro.radius === '10px', 'choosing Kira Pro changes the page at once (background, corners)', JSON.stringify(pro))
+  report(await waitForSavedSettings({ theme: 'pro' }), 'the theme is saved')
+  await closeSettings(page)
+  const library = await page(pageLook)
+  report(library.theme === 'pro' && library.bg === PRO_BG && (await page(`getComputedStyle(document.querySelector('.side')).borderRightWidth`)) === '1px', 'the Library page shows Kira Pro too, with a line beside the sidebar', JSON.stringify(library))
+
+  const mini = await openMiniFromBar(page)
+  report(mini !== null && (await waitFor(miniPage, `${themeOf} === 'pro'`, 3000)), 'the mini player opens in Kira Pro', mini === null ? 'did not open' : await miniPage(themeOf))
+  if (mini === null) return
+  await openSettings(page)
+  await page(setChoice('setting-theme', 'classic'))
+  const miniBack = await waitFor(miniPage, `${themeOf} === 'classic'`, 3000)
+  report(miniBack && (await miniPage(`getComputedStyle(document.documentElement).getPropertyValue('--raised').trim()`)) === '#1d1e22', 'an open mini player follows the switch back to Kira Classic', await miniPage(themeOf))
+  await page(setChoice('setting-theme', 'pro'))
+  report(await waitFor(miniPage, `${themeOf} === 'pro'`, 3000), 'and follows Kira Pro again')
+  report(await waitForSavedSettings({ theme: 'pro' }), 'Kira Pro stays chosen for the next start')
+  await closeSettings(page)
+  await closeMini(mini)
+}
+
+async function checkThemeAfterRestart(page) {
+  const look = await page(pageLook)
+  report(look.theme === 'pro' && look.bg === PRO_BG, 'after a restart the app opens in the saved theme (Kira Pro)', JSON.stringify(look))
+  await openSettings(page)
+  report((await page(`document.getElementById('setting-theme').value`)) === 'pro', 'Settings shows Kira Pro')
+  await closeSettings(page)
+  const mini = await openMiniFromBar(page)
+  report(mini !== null && (await waitFor(miniPage, `${themeOf} === 'pro'`, 3000)), 'the mini player opens in Kira Pro after a restart', mini === null ? 'did not open' : await miniPage(themeOf))
+  if (mini !== null) await closeMini(mini)
 }
 
 async function checkMiniAfterRestart(page, window) {
@@ -3930,6 +3984,7 @@ async function firstStart(page) {
   await guard('download menu', () => checkMediaMenu(page, window0))
   await guard('thumbnail buttons', () => checkThumbar(page, window0))
   await guard('mini player', () => checkMiniPlayer(page, window0))
+  await guard('themes', () => checkThemes(page))
   await guard('tray', () => checkTray(page, window0))
   await guard('remembered settings', () => leaveSettingsForRestart(page))
   await guard('remembered output', () => chooseOutputForRestart(page, window0))
@@ -3972,6 +4027,7 @@ async function run(window, started) {
     await guard('ad blocking after restart', () => checkAdblockAfterRestart(page, window))
     await guard('thumbnail buttons after restart', () => checkThumbarAfterRestart())
     await guard('mini player after restart', () => checkMiniAfterRestart(page, window))
+    await guard('theme after restart', () => checkThemeAfterRestart(page))
     await guard('tray after restart', () => checkTrayAfterRestart(page, window))
     await checkBigFolder(page, (folder) => { chosen = folder })
     await removeEveryFolder(page)

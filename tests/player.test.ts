@@ -97,7 +97,7 @@ test('folder labels use the last part, or the whole path when two folders end al
   assert.deepEqual(folderLabels(['D:\\']), ['D:'])
 })
 
-const CHOICES = { outputDevice: '', startPlaying: false, restartAfter: 3, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true, downloadsAtOnce: 3, homePage: '', autoCollect: false, autoUpdate: false }
+const CHOICES = { outputDevice: '', startPlaying: false, restartAfter: 3, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true, downloadsAtOnce: 3, homePage: '', autoCollect: false, autoUpdate: false, theme: 'classic' }
 
 test('settings: wrong or missing values fall back, good values stay', () => {
   assert.deepEqual(sanitizeSettings(null), { volume: 1, muted: false, shuffle: false, repeat: 'off', lastSong: null, ...CHOICES })
@@ -114,7 +114,7 @@ test('settings: wrong or missing values fall back, good values stay', () => {
 })
 
 test('settings: the choices on the settings page are kept, and wrong ones fall back', () => {
-  const chosen = { startPlaying: true, restartAfter: 0, shuffleAtStart: 'on', repeatAtStart: 'one', closeToTray: true, adBlock: false, downloadsAtOnce: 5, homePage: 'https://example.com/start', autoCollect: true, autoUpdate: true }
+  const chosen = { startPlaying: true, restartAfter: 0, shuffleAtStart: 'on', repeatAtStart: 'one', closeToTray: true, adBlock: false, downloadsAtOnce: 5, homePage: 'https://example.com/start', autoCollect: true, autoUpdate: true, theme: 'pro' }
   // Blocking is on unless it was switched off, also for a file from an older version.
   assert.equal(sanitizeSettings({ adBlock: 'no' }).adBlock, true)
   assert.deepEqual(sanitizeSettings(chosen), { volume: 1, muted: false, shuffle: false, repeat: 'off', lastSong: null, outputDevice: '', ...chosen })
@@ -132,6 +132,9 @@ test('settings: the choices on the settings page are kept, and wrong ones fall b
   // Automatic updates stay off unless they were switched on, also for a file from an older version.
   assert.equal(sanitizeSettings({ autoUpdate: 'yes' }).autoUpdate, false)
   assert.equal(sanitizeSettings({}).autoUpdate, false)
+  // An unknown theme, or none from an older version, is Kira Classic.
+  for (const wrong of ['Pro', 'dark', 1, null]) assert.equal(sanitizeSettings({ theme: wrong }).theme, 'classic', String(wrong))
+  assert.equal(sanitizeSettings({}).theme, 'classic')
 })
 
 test('settings: a file from before the settings page keeps its values and gets the default choices', () => {

@@ -47,6 +47,8 @@ const videoLib = path.join(base, 'Filme')
 for (const name of ['Concerts', 'Live 2025', 'Trailers']) fs.mkdirSync(path.join(videoLib, name), { recursive: true })
 for (const name of ['Intro.mp4', 'Making of.mkv', 'Tour diary.webm']) fs.writeFileSync(path.join(videoLib, name), '')
 fs.writeFileSync(path.join(userData, 'video-folders.json'), JSON.stringify({ folders: [videoLib] }))
+// Step 6h: BRITA_THEME=pro photographs every page in Kira Pro (default: Kira Classic).
+if (process.env.BRITA_THEME) fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ theme: process.env.BRITA_THEME }))
 app.setPath('userData', userData)
 app.setPath('videos', path.join(base, 'Videos'))
 process.env.BRITA_TEST_BROWSER_HOME = 'http://127.0.0.1:49999/'
@@ -76,6 +78,10 @@ function clickButton(text) {
 
 async function shoot(window, name) {
   await sleep(900)
+  // A window without focus may hand out an old frame: paint twice and redraw before the shot (seen 2026-12-20).
+  await window.webContents.executeJavaScript('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))')
+  window.webContents.invalidate()
+  await sleep(150)
   fs.writeFileSync(path.join(out, `${name}.png`), (await window.webContents.capturePage()).toPNG())
   console.log(`SHOT  ${name}.png`)
 }
@@ -97,7 +103,8 @@ async function run(window) {
   await page(`document.querySelector('button[aria-label="Playing next"]')?.click()`)
   await shoot(window, '3b-queue')
   await page(`document.querySelector('button[aria-label="Playing next"]')?.click()`)
-  for (const [label, name] of [['Videos', '3c-videos'], ['Collector', '4b-collector'], ['Browser', '4-browser'], ['Downloads', '5-downloads'], ['Settings', '6-settings']]) {
+  // The Browser page goes last: a shot taken right after leaving it still showed it (seen 2026-12-20).
+  for (const [label, name] of [['Videos', '3c-videos'], ['Collector', '4b-collector'], ['Downloads', '5-downloads'], ['Settings', '6-settings'], ['Browser', '4-browser']]) {
     if (!(await page(clickButton(label)))) console.log(`MISS  no button "${label}"`)
     await shoot(window, name)
   }
