@@ -7,6 +7,7 @@ import { listOutputs, pickOutput, type OutputDevice } from './output'
 import { repeatAtStart, restartsSong, shuffleAtStart } from './prefs'
 import { isInsideAny, neighbour, placeAfter, placeLast, shuffled, upcoming, without } from './queue'
 import { filterSongs, nextSort, sortSongs, type Sort, type SortKey } from './search'
+import { restoredPreferences } from './settingsSections'
 import { foldedAfter } from './sidebar'
 import { isVideoExt } from '../../shared/videos'
 import { fadeFactor, FADE_SECONDS, secondsLeft, sleepAfter, SLEEP_OFF, type SleepTimer } from './sleep'
@@ -181,6 +182,8 @@ interface MusicState {
   /** Puts the large picture of the Videos page away; the video keeps playing. */
   closeStage(): void
   setPreference<K extends keyof Preferences>(key: K, value: Preferences[K]): void
+  /** "Restore defaults" of a settings section: these choices go back to how the app came. */
+  restoreDefaults(keys: (keyof Preferences)[]): void
   setView(view: View): void
   setQuery(query: string): void
   /** A click on a column title: A to Z, then Z to A, then the folder order again. */
@@ -453,6 +456,11 @@ export const useMusic = create<MusicState>((set, get) => ({
     // reaches the mini player and the download menu at once too.
     if ((key === 'autoCollect' || key === 'theme') && settingsReady) flushSettings()
     else saveSoon()
+  },
+
+  restoreDefaults(keys) {
+    set({ prefs: restoredPreferences(get().prefs, DEFAULT_PREFERENCES, keys) })
+    if (settingsReady) flushSettings()
   },
 
   setView(view) {

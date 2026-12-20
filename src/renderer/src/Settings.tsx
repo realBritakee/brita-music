@@ -1,9 +1,13 @@
-import { useEffect, useState } from 'react'
-import { Download, FolderMinus, FolderPlus, RefreshCw, RotateCw, Settings as SettingsIcon } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import {
+  CircleCheck, Download, FolderMinus, FolderOpen, FolderPlus, Globe, Info, Play, RefreshCw, RotateCcw, RotateCw, Search,
+  SlidersHorizontal, type LucideIcon,
+} from 'lucide-react'
 import { startPageFrom } from '../../shared/address'
 import { DOWNLOADS_AT_ONCE_CHOICES, RESTART_CHOICES, THEME_NAMES } from '../../shared/choices'
 import type { AdblockState, RepeatAtStart, ShuffleAtStart, ThemeName } from '../../shared/types'
 import { folderLabels } from './queue'
+import { searchSettings, sectionById, SECTIONS, type SectionId, type SettingEntry } from './settingsSections'
 import { useMusic } from './store'
 
 export function AddFolderButton({ primary }: { primary: boolean }) {
@@ -62,23 +66,47 @@ interface Option {
   label: string
 }
 
-/** A labelled list of choices. The label sits above the list. */
-function ChoiceField({ id, label, hint, value, options, onChange }: {
+/**
+ * One setting in a card: its name and one line, and the control. Kira Classic puts the name above the control and
+ * the line under it; Kira Pro puts name and line on the left and the control on the right (DESIGN.md).
+ */
+function SettingRow({ id, name, line, children, extra }: { id: string; name: string; line: string; children: ReactNode; extra?: ReactNode }) {
+  return (
+    <div className="set-row" data-setting={id}>
+      <label className="set-name" htmlFor={id}>{name}</label>
+      <p className="set-line">{line}</p>
+      <div className="set-control">{children}</div>
+      {extra !== undefined && <div className="set-extra">{extra}</div>}
+    </div>
+  )
+}
+
+/** A list of choices in a setting row. */
+function ChoiceRow({ id, name, line, value, options, onChange, extra }: {
   id: string
-  label: string
-  hint: string
+  name: string
+  line: string
   value: string
   options: Option[]
   onChange: (value: string) => void
+  extra?: ReactNode
 }) {
   return (
-    <div className="field">
-      <label htmlFor={id}>{label}</label>
+    <SettingRow id={id} name={name} line={line} extra={extra}>
       <select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
         {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
-      <p className="field-hint">{hint}</p>
-    </div>
+    </SettingRow>
+  )
+}
+
+/** A small heading above a card of rows. */
+function Group({ id, title, children }: { id?: string; title: string; children: ReactNode }) {
+  return (
+    <section className="set-group" id={id} aria-label={title}>
+      <h3 className="set-group-title">{title}</h3>
+      <div className="set-card">{children}</div>
+    </section>
   )
 }
 
@@ -101,188 +129,81 @@ const REPEAT_OPTIONS: Option[] = [
   { value: 'all', label: 'Repeat the whole list' },
   { value: 'one', label: 'Repeat one song' },
 ]
-
 const CLOSE_OPTIONS: Option[] = [
   { value: 'quit', label: 'Quit Kira Music' },
   { value: 'tray', label: 'Keep playing in the tray' },
 ]
+const THEME_LABELS: Record<ThemeName, string> = { classic: 'Kira Classic', pro: 'Kira Pro' }
+const THEME_OPTIONS: Option[] = THEME_NAMES.map((name) => ({ value: name, label: THEME_LABELS[name] }))
 
-function PlaybackSettings() {
+function GeneralSection() {
+  const prefs = useMusic((state) => state.prefs)
+  const setPreference = useMusic((state) => state.setPreference)
+  const choose = (value: string): void => {
+    const name = THEME_NAMES.find((item) => item === value)
+    if (name !== undefined) setPreference('theme', name)
+  }
+  return (
+    <>
+      <Group title="Appearance">
+        <ChoiceRow id="setting-theme" name="Theme" line="Changes every page and the mini player at once." value={prefs.theme} options={THEME_OPTIONS} onChange={choose} />
+      </Group>
+      <Group title="Window">
+        <ChoiceRow
+          id="setting-close"
+          name="When I close the window"
+          line="In the tray, the music keeps playing and an icon near the clock opens the window again. Windows may hide the icon under the small arrow."
+          value={prefs.closeToTray ? 'tray' : 'quit'}
+          options={CLOSE_OPTIONS}
+          onChange={(value) => setPreference('closeToTray', value === 'tray')}
+        />
+      </Group>
+    </>
+  )
+}
+
+function PlayerSection() {
   const prefs = useMusic((state) => state.prefs)
   const setPreference = useMusic((state) => state.setPreference)
   return (
-    <section className="panel" aria-labelledby="settings-playback">
-      <h2 id="settings-playback">Playback</h2>
-      <ChoiceField
-        id="setting-start"
-        label="When Kira Music starts"
-        hint="It always loads the song you listened to last."
-        value={prefs.startPlaying ? 'playing' : 'paused'}
-        options={START_OPTIONS}
-        onChange={(value) => setPreference('startPlaying', value === 'playing')}
-      />
-      <ChoiceField
-        id="setting-restart"
-        label="The previous button restarts a song after"
-        hint="Before that time it goes back one song."
-        value={String(prefs.restartAfter)}
-        options={RESTART_OPTIONS}
-        onChange={(value) => setPreference('restartAfter', Number(value))}
-      />
-      <ChoiceField
-        id="setting-shuffle"
-        label="Shuffle at start"
-        hint="“Like last time” keeps what you used when you closed the app."
-        value={prefs.shuffleAtStart}
-        options={SHUFFLE_OPTIONS}
-        onChange={(value) => setPreference('shuffleAtStart', value as ShuffleAtStart)}
-      />
-      <ChoiceField
-        id="setting-repeat"
-        label="Repeat at start"
-        hint="“Like last time” keeps what you used when you closed the app."
-        value={prefs.repeatAtStart}
-        options={REPEAT_OPTIONS}
-        onChange={(value) => setPreference('repeatAtStart', value as RepeatAtStart)}
-      />
-      <ChoiceField
-        id="setting-close"
-        label="When I close the window"
-        hint="In the tray, the music keeps playing and an icon near the clock opens the window again. Windows may hide the icon under the small arrow."
-        value={prefs.closeToTray ? 'tray' : 'quit'}
-        options={CLOSE_OPTIONS}
-        onChange={(value) => setPreference('closeToTray', value === 'tray')}
-      />
-    </section>
+    <>
+      <Group title="Starting">
+        <ChoiceRow id="setting-start" name="When Kira Music starts" line="It always loads the song you listened to last." value={prefs.startPlaying ? 'playing' : 'paused'} options={START_OPTIONS} onChange={(value) => setPreference('startPlaying', value === 'playing')} />
+        <ChoiceRow id="setting-shuffle" name="Shuffle at start" line="“Like last time” keeps what you used when you closed the app." value={prefs.shuffleAtStart} options={SHUFFLE_OPTIONS} onChange={(value) => setPreference('shuffleAtStart', value as ShuffleAtStart)} />
+        <ChoiceRow id="setting-repeat" name="Repeat at start" line="“Like last time” keeps what you used when you closed the app." value={prefs.repeatAtStart} options={REPEAT_OPTIONS} onChange={(value) => setPreference('repeatAtStart', value as RepeatAtStart)} />
+      </Group>
+      <Group title="Buttons">
+        <ChoiceRow id="setting-restart" name="The previous button restarts a song after" line="Before that time it goes back one song." value={String(prefs.restartAfter)} options={RESTART_OPTIONS} onChange={(value) => setPreference('restartAfter', Number(value))} />
+      </Group>
+    </>
   )
 }
 
-const ADBLOCK_OPTIONS: Option[] = [
-  { value: 'on', label: 'Block ads and trackers' },
-  { value: 'off', label: 'Do not block' },
-]
-const AUTO_UPDATE_OPTIONS: Option[] = [
-  { value: 'off', label: 'Off, ask me first' },
-  { value: 'on', label: 'Download new versions by themselves' },
-]
-
-const AUTO_COLLECT_OPTIONS: Option[] = [
-  { value: 'off', label: 'Off' },
-  { value: 'on', label: 'Collect every video I open in the Browser' },
-]
-
-/** One plain sentence about the ad blocker; empty when there is nothing to say. */
-function adblockText(state: AdblockState): string {
-  if (!state.enabled) return ''
-  if (state.working) return 'Getting uBlock Origin ready.'
-  return state.blocking ? `uBlock Origin ${state.version} is on.` : ''
-}
-
-const AT_ONCE_OPTIONS: Option[] = DOWNLOADS_AT_ONCE_CHOICES.map((count) => ({ value: String(count), label: String(count) }))
-
-/** The address a new tab opens. It is saved when the field is left or Enter is pressed; the label sits above it. */
-function StartPageField() {
-  const saved = useMusic((state) => state.prefs.homePage)
-  const setPreference = useMusic((state) => state.setPreference)
-  const [typed, setTyped] = useState<string | null>(null)
-  const [wrong, setWrong] = useState(false)
-
-  const save = () => {
-    if (typed === null) return
-    const address = startPageFrom(typed)
-    setWrong(address === null)
-    if (address === null) return
-    setPreference('homePage', address)
-    setTyped(null)
-  }
-
-  return (
-    <form className="field" onSubmit={(event) => { event.preventDefault(); save() }}>
-      <label htmlFor="setting-home-page">Start page</label>
-      <input
-        id="setting-home-page"
-        type="text"
-        value={typed ?? saved}
-        placeholder="youtube.com"
-        spellCheck={false}
-        aria-invalid={wrong ? 'true' : undefined}
-        onChange={(event) => { setTyped(event.target.value); setWrong(false) }}
-        onBlur={save}
-      />
-      {wrong && <p className="field-error" role="alert">That is not a web address.</p>}
-      <p className="field-hint">A new tab opens this page. Leave it empty for YouTube.</p>
-    </form>
-  )
-}
-
-function BrowserSettings() {
-  const adBlock = useMusic((state) => state.prefs.adBlock)
-  const atOnce = useMusic((state) => state.prefs.downloadsAtOnce)
-  const autoCollect = useMusic((state) => state.prefs.autoCollect)
-  const setPreference = useMusic((state) => state.setPreference)
-  const [state, setState] = useState<AdblockState | null>(null)
-  useEffect(() => {
-    const stop = window.brita.onAdblock(setState)
-    window.brita.adblockState().then(setState).catch((error: unknown) => console.error('Could not read the ad blocker state', error))
-    return stop
-  }, [])
-  const text = state === null ? '' : adblockText(state)
-  const problem = state !== null && state.enabled && !state.working ? state.problem : null
-  return (
-    <section className="panel" aria-labelledby="settings-browser">
-      <h2 id="settings-browser">Browser</h2>
-      <StartPageField />
-      <ChoiceField
-        id="setting-adblock"
-        label="Ads and trackers"
-        hint="Done by uBlock Origin. Reload the page in the Browser to see a change. Some pages may not work with blocking on."
-        value={adBlock ? 'on' : 'off'}
-        options={ADBLOCK_OPTIONS}
-        onChange={(value) => setPreference('adBlock', value === 'on')}
-      />
-      {text !== '' && <p className="update-text adblock-text" role="status">{text}</p>}
-      {problem !== null && <p className="message err adblock-problem" role="alert">{problem}</p>}
-      {problem !== null && (
-        <div className="folder-buttons">
-          <button type="button" className="btn btn-secondary adblock-retry" onClick={() => void window.brita.retryAdblock()}>
-            <RefreshCw className="i" aria-hidden />
-            Try again
-          </button>
-        </div>
-      )}
-      <ChoiceField
-        id="setting-at-once"
-        label="Downloads at the same time"
-        hint="The others wait on the Downloads page until one is done."
-        value={String(atOnce)}
-        options={AT_ONCE_OPTIONS}
-        onChange={(value) => setPreference('downloadsAtOnce', Number(value))}
-      />
-      <ChoiceField
-        id="setting-auto-collect"
-        label="Auto collect"
-        hint="Every YouTube video you open in the Browser goes into the link collector. Nothing is downloaded until you press Start. The list button in the Browser's address bar switches it too."
-        value={autoCollect ? 'on' : 'off'}
-        options={AUTO_COLLECT_OPTIONS}
-        onChange={(value) => setPreference('autoCollect', value === 'on')}
-      />
-    </section>
-  )
-}
-
-function FolderSettings() {
+function LibrarySection() {
   const libraryError = useMusic((state) => state.libraryError)
   const folders = useMusic((state) => state.library.folders)
   const missing = useMusic((state) => state.library.missing)
   const removeFolder = useMusic((state) => state.removeFolder)
+  const videoFolders = useMusic((state) => state.videoFolders)
+  const removeVideoFolder = useMusic((state) => state.removeVideoFolder)
   return (
-    <section className="panel" aria-labelledby="settings-folders">
-      <h2 id="settings-folders">Music folders</h2>
-      <p className="muted">Every folder inside a music folder becomes a playlist. Removing a music folder only makes Kira Music forget it, your files stay where they are.</p>
-      {libraryError !== null && <p className="message err" role="alert">{libraryError}</p>}
-      <FolderList folders={folders} missing={missing} removeFolder={removeFolder} none="No music folder yet." />
-      <AddFolderButton primary={false} />
-    </section>
+    <>
+      <Group id="setting-music-folders" title="Music folders">
+        <div className="set-block">
+          <p className="set-line">Every folder inside a music folder becomes a playlist. Removing a music folder only makes Kira Music forget it, your files stay where they are.</p>
+          {libraryError !== null && <p className="message err" role="alert">{libraryError}</p>}
+          <FolderList folders={folders} missing={missing} removeFolder={removeFolder} none="No music folder yet." />
+          <div><AddFolderButton primary={false} /></div>
+        </div>
+      </Group>
+      <Group id="setting-video-folders" title="Video folders">
+        <div className="set-block">
+          <p className="set-line">The Videos page shows these folders. Their videos do not appear under All songs. Music videos you download go into a folder Downloads inside the first video folder; without one, into the playlist Music Videos.</p>
+          <FolderList folders={videoFolders} missing={[]} removeFolder={removeVideoFolder} none="No video folder yet." />
+          <div><AddVideoFolderButton primary={false} /></div>
+        </div>
+      </Group>
+    </>
   )
 }
 
@@ -297,16 +218,123 @@ export function AddVideoFolderButton({ primary }: { primary: boolean }) {
   )
 }
 
-function VideoFolderSettings() {
-  const folders = useMusic((state) => state.videoFolders)
-  const removeVideoFolder = useMusic((state) => state.removeVideoFolder)
+const AT_ONCE_OPTIONS: Option[] = DOWNLOADS_AT_ONCE_CHOICES.map((count) => ({ value: String(count), label: String(count) }))
+
+function DownloadsSection() {
+  const atOnce = useMusic((state) => state.prefs.downloadsAtOnce)
+  const setPreference = useMusic((state) => state.setPreference)
   return (
-    <section className="panel" aria-labelledby="settings-video-folders">
-      <h2 id="settings-video-folders">Video folders</h2>
-      <p className="muted">The Videos page shows these folders. Their videos do not appear under All songs. Music videos you download go into a folder Downloads inside the first video folder; without one, into the playlist Music Videos.</p>
-      <FolderList folders={folders} missing={[]} removeFolder={removeVideoFolder} none="No video folder yet." />
-      <AddVideoFolderButton primary={false} />
-    </section>
+    <Group title="Queue">
+      <ChoiceRow id="setting-at-once" name="Downloads at the same time" line="The others wait on the Downloads page until one is done." value={String(atOnce)} options={AT_ONCE_OPTIONS} onChange={(value) => setPreference('downloadsAtOnce', Number(value))} />
+    </Group>
+  )
+}
+
+const ADBLOCK_OPTIONS: Option[] = [
+  { value: 'on', label: 'Block ads and trackers' },
+  { value: 'off', label: 'Do not block' },
+]
+const AUTO_COLLECT_OPTIONS: Option[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'on', label: 'Collect every video I open in the Browser' },
+]
+
+/** One plain sentence about the ad blocker; empty when there is nothing to say. */
+function adblockText(state: AdblockState): string {
+  if (!state.enabled) return ''
+  if (state.working) return 'Getting uBlock Origin ready.'
+  return state.blocking ? `uBlock Origin ${state.version} is on.` : ''
+}
+
+/** The address a new tab opens. It is saved when the field is left or Enter is pressed. */
+function StartPageRow() {
+  const saved = useMusic((state) => state.prefs.homePage)
+  const setPreference = useMusic((state) => state.setPreference)
+  const [typed, setTyped] = useState<string | null>(null)
+  const [wrong, setWrong] = useState(false)
+
+  const save = () => {
+    if (typed === null) return
+    const address = startPageFrom(typed)
+    setWrong(address === null)
+    if (address === null) return
+    setPreference('homePage', address)
+    setTyped(null)
+  }
+
+  const problem = wrong ? <p className="field-error" role="alert">That is not a web address.</p> : undefined
+  return (
+    <SettingRow id="setting-home-page" name="Start page" line="A new tab opens this page. Leave it empty for YouTube." extra={problem}>
+      <form onSubmit={(event) => { event.preventDefault(); save() }}>
+        <input
+          id="setting-home-page"
+          type="text"
+          value={typed ?? saved}
+          placeholder="youtube.com"
+          spellCheck={false}
+          aria-invalid={wrong ? 'true' : undefined}
+          onChange={(event) => { setTyped(event.target.value); setWrong(false) }}
+          onBlur={save}
+        />
+      </form>
+    </SettingRow>
+  )
+}
+
+/** What the ad blocker is doing, and "Try again" after a problem; shown under its row. */
+function AdblockStatus() {
+  const [state, setState] = useState<AdblockState | null>(null)
+  useEffect(() => {
+    const stop = window.brita.onAdblock(setState)
+    window.brita.adblockState().then(setState).catch((error: unknown) => console.error('Could not read the ad blocker state', error))
+    return stop
+  }, [])
+  const text = state === null ? '' : adblockText(state)
+  const problem = state !== null && state.enabled && !state.working ? state.problem : null
+  if (text === '' && problem === null) return null
+  return (
+    <>
+      {text !== '' && <p className="update-text adblock-text" role="status">{text}</p>}
+      {problem !== null && <p className="message err adblock-problem" role="alert">{problem}</p>}
+      {problem !== null && (
+        <button type="button" className="btn btn-secondary adblock-retry" onClick={() => void window.brita.retryAdblock()}>
+          <RefreshCw className="i" aria-hidden />
+          Try again
+        </button>
+      )}
+    </>
+  )
+}
+
+function BrowserSection() {
+  const adBlock = useMusic((state) => state.prefs.adBlock)
+  const autoCollect = useMusic((state) => state.prefs.autoCollect)
+  const setPreference = useMusic((state) => state.setPreference)
+  return (
+    <>
+      <Group title="Pages">
+        <StartPageRow />
+        <ChoiceRow
+          id="setting-adblock"
+          name="Ads and trackers"
+          line="Done by uBlock Origin. Reload the page in the Browser to see a change. Some pages may not work with blocking on."
+          value={adBlock ? 'on' : 'off'}
+          options={ADBLOCK_OPTIONS}
+          onChange={(value) => setPreference('adBlock', value === 'on')}
+          extra={<AdblockStatus />}
+        />
+      </Group>
+      <Group title="Collecting">
+        <ChoiceRow
+          id="setting-auto-collect"
+          name="Auto collect"
+          line="Every YouTube video you open in the Browser goes into the link collector. Nothing is downloaded until you press Start. The list button in the Browser's address bar switches it too."
+          value={autoCollect ? 'on' : 'off'}
+          options={AUTO_COLLECT_OPTIONS}
+          onChange={(value) => setPreference('autoCollect', value === 'on')}
+        />
+      </Group>
+    </>
   )
 }
 
@@ -348,11 +376,15 @@ export function updateText(update: ReturnType<typeof useMusic.getState>['update'
   }
 }
 
-function UpdateSettings() {
+const AUTO_UPDATE_OPTIONS: Option[] = [
+  { value: 'off', label: 'Off, ask me first' },
+  { value: 'on', label: 'Download new versions by themselves' },
+]
+
+/** "Check for updates" with what the check found, the download's progress and the Update or Restart button. */
+function CheckRow() {
   const update = useMusic((state) => state.update)
   const checkForUpdates = useMusic((state) => state.checkForUpdates)
-  const autoUpdate = useMusic((state) => state.prefs.autoUpdate)
-  const setPreference = useMusic((state) => state.setPreference)
   const [version, setVersion] = useState<string | null>(null)
   useEffect(() => {
     window.brita.appVersion().then(setVersion).catch((error: unknown) => console.error('Could not read the version', error))
@@ -360,89 +392,230 @@ function UpdateSettings() {
   const working = update.kind === 'checking' || update.kind === 'downloading' || update.kind === 'ready'
   const text = update.kind === 'error' ? '' : updateText(update)
   const problem = update.kind === 'error' ? update.message : update.kind === 'available' ? update.problem : undefined
-  return (
-    <section className="panel" aria-labelledby="settings-update">
-      <h2 id="settings-update">Updates</h2>
-      <p className="muted">{version === null ? 'Kira Music' : `Kira Music ${version}`}. It looks for a new version when it starts.</p>
-      <ChoiceField
-        id="setting-auto-update"
-        label="Install updates automatically"
-        hint="A new version found at start is downloaded and installed before Kira Music opens. The cross on that screen skips it."
-        value={autoUpdate ? 'on' : 'off'}
-        options={AUTO_UPDATE_OPTIONS}
-        onChange={(value) => setPreference('autoUpdate', value === 'on')}
-      />
+  const status = (
+    <>
       {text !== '' && <p className="update-text" role="status">{text}</p>}
       {problem !== undefined && <p className="message err" role="alert">{problem}</p>}
       {update.kind === 'downloading' && <progress className="update-progress" max={100} value={update.percent} aria-label="Download progress" />}
-      <div className="folder-buttons">
+    </>
+  )
+  return (
+    <SettingRow
+      id="setting-check-updates"
+      name="Check for updates"
+      line={`You have Kira Music${version === null ? '' : ` ${version}`}. It also looks for a new version when it starts.`}
+      extra={status}
+    >
+      <div className="set-buttons">
         <UpdateActions small={false} />
-        <button type="button" className="btn btn-secondary" onClick={() => void checkForUpdates()} disabled={working}>
+        <button id="setting-check-updates" type="button" className="btn btn-secondary" onClick={() => void checkForUpdates()} disabled={working}>
           <RefreshCw className="i" aria-hidden />
           Check for updates
         </button>
       </div>
-    </section>
+    </SettingRow>
   )
 }
 
-const THEME_LABELS: Record<ThemeName, string> = { classic: 'Kira Classic', pro: 'Kira Pro' }
-const THEME_OPTIONS: Option[] = THEME_NAMES.map((name) => ({ value: name, label: THEME_LABELS[name] }))
-
-function AppearanceSettings() {
-  const theme = useMusic((state) => state.prefs.theme)
+function UpdatesSection() {
+  const autoUpdate = useMusic((state) => state.prefs.autoUpdate)
   const setPreference = useMusic((state) => state.setPreference)
-  const choose = (value: string): void => {
-    const name = THEME_NAMES.find((item) => item === value)
-    if (name !== undefined) setPreference('theme', name)
-  }
   return (
-    <section className="panel" aria-labelledby="settings-appearance">
-      <h2 id="settings-appearance">Appearance</h2>
-      <ChoiceField
-        id="setting-theme"
-        label="Theme"
-        hint="Changes every page and the mini player at once."
-        value={theme}
-        options={THEME_OPTIONS}
-        onChange={choose}
+    <Group title="New versions">
+      <ChoiceRow
+        id="setting-auto-update"
+        name="Install updates automatically"
+        line="A new version found at start is downloaded and installed before Kira Music opens. The cross on that screen skips it."
+        value={autoUpdate ? 'on' : 'off'}
+        options={AUTO_UPDATE_OPTIONS}
+        onChange={(value) => setPreference('autoUpdate', value === 'on')}
       />
-    </section>
+      <CheckRow />
+    </Group>
   )
 }
 
-function DataSettings() {
+function AboutSection() {
+  const [version, setVersion] = useState<string | null>(null)
   const [folder, setFolder] = useState<string | null>(null)
   useEffect(() => {
+    window.brita.appVersion().then(setVersion).catch((error: unknown) => console.error('Could not read the version', error))
     window.brita.dataFolder().then(setFolder).catch((error: unknown) => console.error('Could not read the data folder', error))
   }, [])
   return (
-    <section className="panel" aria-labelledby="settings-data">
-      <h2 id="settings-data">Your data</h2>
-      <p className="muted">Kira Music keeps its own notes here: the list of your songs, these settings and the window position. Your music files are never copied or changed.</p>
-      {folder !== null && <p className="data-path">{folder}</p>}
-    </section>
+    <>
+      <Group title="Kira Music">
+        <SettingRow id="setting-version" name="Version" line="The version of Kira Music on this PC.">
+          <output id="setting-version" className="set-value">{version ?? ''}</output>
+        </SettingRow>
+      </Group>
+      <Group id="setting-data-folder" title="Your data">
+        <div className="set-block">
+          <p className="set-line">Kira Music keeps its own notes here: the list of your songs, these settings and the window position. Your music files are never copied or changed.</p>
+          {folder !== null && <p className="data-path">{folder}</p>}
+        </div>
+      </Group>
+    </>
   )
 }
 
+const SECTION_ICONS: Record<SectionId, LucideIcon> = {
+  general: SlidersHorizontal, library: FolderOpen, player: Play, downloads: Download, browser: Globe, updates: RefreshCw, about: Info,
+}
+
+function SectionBody({ id }: { id: SectionId }) {
+  switch (id) {
+    case 'general': return <GeneralSection />
+    case 'library': return <LibrarySection />
+    case 'player': return <PlayerSection />
+    case 'downloads': return <DownloadsSection />
+    case 'browser': return <BrowserSection />
+    case 'updates': return <UpdatesSection />
+    case 'about': return <AboutSection />
+  }
+}
+
+/** "Restore defaults" of a section: asks once, then sets only that section's choices back. */
+function RestoreButton({ id }: { id: SectionId }) {
+  const restoreDefaults = useMusic((state) => state.restoreDefaults)
+  const [asking, setAsking] = useState(false)
+  useEffect(() => setAsking(false), [id])
+  const keys = sectionById(id).restores
+  if (keys.length === 0) return null
+  if (!asking) {
+    return (
+      <button type="button" className="btn btn-secondary set-restore" onClick={() => setAsking(true)}>
+        <RotateCcw className="i" aria-hidden />
+        Restore defaults
+      </button>
+    )
+  }
+  return (
+    <div className="set-restore-ask" role="group" aria-label="Restore defaults">
+      <p className="set-line">Set the choices of {sectionById(id).title} back to how Kira Music came?</p>
+      <div className="folder-buttons">
+        <button type="button" className="btn btn-primary btn-small" onClick={() => { setAsking(false); restoreDefaults(keys) }}>Restore</button>
+        <button type="button" className="btn btn-secondary btn-small" onClick={() => setAsking(false)}>Keep</button>
+      </div>
+    </div>
+  )
+}
+
+/** Shows a found setting: scrolls to it, focuses its control and marks it for a moment. */
+function revealSetting(id: string): void {
+  const target = document.getElementById(id)
+  if (target === null) return
+  const row = target.closest('.set-row, .set-group') ?? target
+  row.scrollIntoView({ block: 'center' })
+  const focusable = target.matches('select, input, button') ? target : target.querySelector<HTMLElement>('select, input, button')
+  if (focusable instanceof HTMLElement) focusable.focus({ preventScroll: true })
+  row.classList.add('found')
+  window.setTimeout(() => row.classList.remove('found'), 1600)
+}
+
+function SearchResults({ results, onPick }: { results: SettingEntry[]; onPick: (entry: SettingEntry) => void }) {
+  if (results.length === 0) return <p className="set-none" role="status">Nothing found</p>
+  return (
+    <ul className="set-results" aria-label="Found settings">
+      {results.map((entry) => (
+        <li key={entry.id}>
+          <button type="button" className="set-result" onClick={() => onPick(entry)}>
+            <span className="set-result-name">{entry.name}</span>
+            <span className="set-result-section">{sectionById(entry.section).title}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function SectionList({ shown, onShow }: { shown: SectionId; onShow: (id: SectionId) => void }) {
+  return (
+    <nav className="set-nav" aria-label="Settings sections">
+      {SECTIONS.map((section) => {
+        const Icon = SECTION_ICONS[section.id]
+        return (
+          <button
+            key={section.id}
+            type="button"
+            className={`set-nav-item${section.id === 'about' ? ' last' : ''}${section.id === shown ? ' on' : ''}`}
+            aria-current={section.id === shown ? 'page' : undefined}
+            onClick={() => onShow(section.id)}
+          >
+            <Icon className="i" aria-hidden />
+            {section.title}
+          </button>
+        )
+      })}
+    </nav>
+  )
+}
+
+/** "/" jumps to the settings search, unless the person is typing. */
+function useSlashKey(box: RefObject<HTMLInputElement | null>): void {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.ctrlKey || event.altKey) return
+      const target = event.target
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return
+      event.preventDefault()
+      box.current?.focus()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [box])
+}
+
+/** The section shown last stays chosen while the app runs. */
+let lastSection: SectionId = 'general'
+
 export function SettingsPage() {
+  const [shown, setShown] = useState<SectionId>(lastSection)
+  const [query, setQuery] = useState('')
+  const box = useRef<HTMLInputElement>(null)
+  useSlashKey(box)
+  const show = (id: SectionId): void => {
+    lastSection = id
+    setShown(id)
+  }
+  const pick = (entry: SettingEntry): void => {
+    show(entry.section)
+    setQuery('')
+    window.setTimeout(() => revealSetting(entry.id), 0)
+  }
+  const section = sectionById(shown)
+  const searching = query.trim() !== ''
+
   return (
     <div className="settings">
-      <header className="view-head">
-        <span className="head-cover"><SettingsIcon className="i" aria-hidden /></span>
-        <div className="head-text">
-          <h1>Settings</h1>
-          <p className="muted">Changes are saved at once.</p>
+      <aside className="set-side">
+        <h1 className="set-title">Settings</h1>
+        <div className="search-box set-search">
+          <Search className="i" aria-hidden />
+          <input
+            ref={box}
+            type="search"
+            value={query}
+            placeholder="Search settings"
+            aria-label="Search settings"
+            spellCheck={false}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Escape') setQuery('') }}
+          />
+          <kbd className="key-hint" aria-hidden>/</kbd>
         </div>
-      </header>
-      <div className="settings-body">
-        <AppearanceSettings />
-        <PlaybackSettings />
-        <FolderSettings />
-        <VideoFolderSettings />
-        <BrowserSettings />
-        <UpdateSettings />
-        <DataSettings />
+        {searching ? <SearchResults results={searchSettings(query)} onPick={pick} /> : <SectionList shown={shown} onShow={show} />}
+        <p className="set-saved"><CircleCheck className="i" aria-hidden />Changes are saved automatically</p>
+      </aside>
+      <div className="set-main" aria-labelledby="settings-section">
+        <header className="set-head">
+          <div className="set-head-text">
+            <h2 id="settings-section">{section.title}</h2>
+            <p className="muted">{section.line}</p>
+          </div>
+          <RestoreButton id={shown} />
+        </header>
+        <SectionBody id={shown} />
       </div>
     </div>
   )

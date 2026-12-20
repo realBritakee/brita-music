@@ -18,3 +18,18 @@
 
 /* The sidebar has the page's own near-black, so a line divides it from the content. */
 :root[data-theme='pro'] .side { border-right: 1px solid var(--border); }
+
+/* Settings (Step 6h-2): name and line on the left, the control on the right, vertically centred. */
+:root[data-theme='pro'] .set-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "name control" "line control" "extra extra";
+  column-gap: 24px;
+  row-gap: 2px;
+  align-items: center;
+}
+:root[data-theme='pro'] .set-name { font-size: 14px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--text); }
+:root[data-theme='pro'] .set-extra { margin-top: 8px; }
+:root[data-theme='pro'] .set-control select, :root[data-theme='pro'] .set-control input { width: 260px; font-size: 13px; font-weight: 700; border-color: var(--border); }
+:root[data-theme='pro'] .set-group-title { font-size: 15px; letter-spacing: 0; text-transform: none; color: var(--text); }
+:root[data-theme='pro'] .set-head h2 { font-size: 28px; }
+:root[data-theme='pro'] .set-search input { border-color: var(--border); }

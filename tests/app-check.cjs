@@ -832,7 +832,7 @@ async function checkSavedPages(page, window) {
     report(await waitFor(page, `document.querySelector('.history') === null && ${addressIs(`${root}/`)}`, 5000), 'a click on an entry opens the page and closes the list')
     report(await until(() => tabViews(window).filter((view) => view.getVisible()).length === 1, 3000), 'the web page is back')
 
-    await openSettings(page)
+    await openSettings(page, 'Browser')
     await setStartPage(page, 'two words')
     report(await waitFor(page, `${formError} === 'That is not a web address.'`, 3000), 'words are refused as a start page', await page(formError))
     await setStartPage(page, `${root}/start`)
@@ -876,7 +876,7 @@ async function checkSavedPagesAfterRestart(page, window) {
     await page(`document.querySelector('.tab-close').click()`)
     await page(press('Remove bookmark Test site /'))
     report(await savedBecomes(browserFile, (data) => data.pinned.length === 0 && data.bookmarks.length === 0), 'unpinning and removing are saved')
-    await openSettings(page)
+    await openSettings(page, 'Browser')
     await setStartPage(page, '')
     report(await waitForSavedSettings({ homePage: '' }), 'an empty field goes back to the standard start page')
     await closeSettings(page)
@@ -954,7 +954,7 @@ async function checkAdblock(page, window) {
     const heard = (name) => told.some(([event, tab, url]) => event === name && tab === contents.id && url === ads.url)
     report(heard('onBeforeNavigate') && heard('onCommitted'), 'the blocker is told where the tab goes', JSON.stringify(told.slice(-4)))
 
-    await openSettings(page)
+    await openSettings(page, 'Browser')
     report(await waitFor(page, `/^uBlock Origin [0-9.]+ is on\\.$/.test(document.querySelector('.adblock-text')?.textContent ?? '')`, 3000), 'the settings page says it is on')
     await page(chooseAdblock('off'))
     report(await waitFor(page, `${adblockState}.then((state) => !state.blocking)`, 3000), 'choosing "Do not block" stops the blocker')
@@ -1242,7 +1242,7 @@ async function checkDownloadsPage(mainPage) {
     report(await until(() => loggedStarts().filter((args) => args[args.length - 1].includes('bbbbbbbbbb')).length === 4, 10000), 'the waiting one starts in its place')
 
     await page(`${transfersLink}.click()`)
-    await page(`${gear}.click()`)
+    await openSettings(page, 'Downloads')
     await waitFor(page, `document.querySelector('#setting-at-once') !== null`, 3000)
     report((await page(`document.querySelector('#setting-at-once').value`)) === '3', 'the setting "Downloads at the same time" starts at 3')
     await page(`${transfersLink}.click()`)
@@ -1342,7 +1342,7 @@ async function checkCollector(mainPage) {
     report((await count()) === 5, 'switched off, opening a video collects nothing')
     // Switching on takes the shown video, so a search page is shown before the Settings switch is tried.
     await showPage('https://www.youtube.com/results?search_query=z')
-    await page(`${gear}.click()`)
+    await openSettings(page, 'Browser')
     await waitFor(page, `document.querySelector('#setting-auto-collect') !== null`, 3000)
     report((await page(`document.querySelector('#setting-auto-collect').value`)) === 'off', 'Settings shows the same switch, off')
     await page(setChoice('setting-auto-collect', 'on'))
@@ -2732,7 +2732,7 @@ async function checkPlayingRow(page) {
 }
 
 // Only the music folders panel; the video folders panel (Step 3b) has its own list.
-const folderNames = `[...document.querySelectorAll('[aria-labelledby="settings-folders"] .folder-name')].map((name) => name.textContent)`
+const folderNames = `[...document.querySelectorAll('#setting-music-folders .folder-name')].map((name) => name.textContent)`
 const sidebar = `[...document.querySelectorAll('.s-item')].map((item) => item.textContent)`
 
 // Step 8: the music folders live on the settings page, opened with the gear button in the sidebar.
@@ -2745,9 +2745,16 @@ const saveTheme = (theme) => `window.brita.loadSettings().then((settings) => win
 const gear = `[...document.querySelectorAll('.s-page')].find((item) => item.textContent === 'Settings')`
 const addFolderClick = `[...document.querySelectorAll('.settings .btn')].find((item) => item.textContent.includes('Add folder')).click()`
 
-async function openSettings(page) {
+// Step 6h-2: the settings page shows one section at a time; a check opens the section it needs from the section list.
+const sectionShown = `(document.getElementById('settings-section')?.textContent ?? '')`
+const sectionButton = (title) => `[...document.querySelectorAll('.set-nav-item')].find((item) => item.textContent === ${JSON.stringify(title)})`
+
+async function openSettings(page, section = null) {
   if (!(await page(onSettings))) await page(`${gear}.click()`)
   await waitFor(page, onSettings, 3000)
+  if (section === null) return
+  await page(`${sectionButton(section)}.click()`)
+  await waitFor(page, `${sectionShown} === ${JSON.stringify(section)}`, 3000)
 }
 
 async function closeSettings(page) {
@@ -2764,7 +2771,7 @@ function makeSecondFolder() {
 async function checkRemoveFolder(page, window) {
   makeSecondFolder()
   chosen = second
-  await openSettings(page)
+  await openSettings(page, 'Library')
   await page(addFolderClick)
   report(await waitFor(page, `${sidebar}.includes('Second Playlist')`), 'a second music folder can be added next to the first, from the settings page')
   report(JSON.stringify(await page(folderNames)) === JSON.stringify(['Musik', 'Second']), 'the settings page lists both music folders', (await page(folderNames)).join(', '))
@@ -2774,7 +2781,7 @@ async function checkRemoveFolder(page, window) {
   report(!(await page(onSettings)), 'picking a playlist leaves the settings page')
   await playAndWait(page, 's1')
 
-  await openSettings(page)
+  await openSettings(page, 'Library')
   await page(press('Remove folder Second'))
   const asked = await page(`document.querySelector('.folder-ask')?.textContent ?? ''`)
   report(asked.includes('Your files stay'), 'removing asks first and says the files stay', asked)
@@ -2960,7 +2967,7 @@ async function checkVideoFolders(page) {
   const broken = await waitFor(page, `(document.querySelector('.now-error')?.textContent ?? '').startsWith('This video cannot be played.')`, 5000)
   report(broken, 'a video that cannot play says so in plain words', await page(`document.querySelector('.now-error')?.textContent ?? ''`))
 
-  await openSettings(page)
+  await openSettings(page, 'Library')
   const named = await page(`[...document.querySelectorAll('.folder-name')].map((item) => item.textContent)`)
   report(named.includes('Clips'), 'the settings page lists the video folder', named.join(', '))
   await page(press('Remove folder Clips'))
@@ -3063,7 +3070,7 @@ async function checkLiveFolders(page, window) {
 async function checkMissingFolder(page) {
   makeSecondFolder()
   chosen = second
-  await openSettings(page)
+  await openSettings(page, 'Library')
   await page(addFolderClick)
   await waitFor(page, `${sidebar}.includes('Second Playlist')`)
   await closeSettings(page)
@@ -3072,7 +3079,7 @@ async function checkMissingFolder(page) {
   fs.renameSync(second, away)
   let seen = await timed(page, `${warning}.includes('cannot be found') && ${warning}.includes('Second')`)
   report(seen.ok, 'a music folder that vanishes (like an unplugged drive) gives a clear message', `${seen.ms} ms: ${await page(warning)}`)
-  await openSettings(page)
+  await openSettings(page, 'Library')
   const badge = await page(`document.querySelector('.folder .badge.warn')?.textContent ?? ''`)
   report(badge === 'Not found' && (await page(folderNames)).includes('Second'), 'the folder stays in the list, marked "Not found"', badge)
   await closeSettings(page)
@@ -3155,7 +3162,7 @@ async function checkNewPlaylist(page) {
 }
 
 async function removeSecondFolder(page) {
-  await openSettings(page)
+  await openSettings(page, 'Library')
   await page(press('Remove folder Second'))
   await page(`[...document.querySelectorAll('.folder-buttons .btn')].find((item) => item.textContent === 'Remove').click()`)
   await waitFor(page, `!${sidebar}.includes('Second Playlist') && ${folderNames}.length === 1`, 8000)
@@ -3252,7 +3259,7 @@ async function checkDragAndDrop(page, window) {
   report((await page(noticeText)).includes('Music folder added'), 'the person is told the folder was added', await page(noticeText))
   await dropOn(window, await page(mainPoint), [added])
   report(await wait(`${noticeText}.includes('already a music folder')`), 'dropping the same folder again gives a clear message', await page(noticeText))
-  await openSettings(page)
+  await openSettings(page, 'Library')
   report(JSON.stringify(await page(folderNames)) === JSON.stringify(['Musik', 'NewMusic']), 'the settings page lists the dropped folder once', (await page(folderNames)).join(', '))
   await page(press('Remove folder NewMusic'))
   await page(`[...document.querySelectorAll('.folder-buttons .btn')].find((item) => item.textContent === 'Remove').click()`)
@@ -3280,30 +3287,52 @@ async function checkSettingsPage(page, window) {
   await sleep(100)
   await openSettings(page)
 
-  const shape = await page(`(() => {
-    const above = (id) => {
-      const label = document.querySelector('label[for=' + id + ']')
-      const input = document.getElementById(id)
-      return label !== null && input !== null && label.getBoundingClientRect().bottom <= input.getBoundingClientRect().top + 1
-    }
-    return {
-      title: document.querySelector('.settings h1')?.textContent,
-      selects: document.querySelectorAll('.settings select').length,
-      above: ['setting-theme', 'setting-start', 'setting-restart', 'setting-shuffle', 'setting-repeat', 'setting-close', 'setting-adblock', 'setting-home-page'].every(above),
-      gearOn: [...document.querySelectorAll('.s-page')].find((item) => item.textContent === 'Settings')?.classList.contains('on') === true,
-      listsOn: document.querySelectorAll('.s-item.on').length,
-      dataPath: document.querySelector('.data-path')?.textContent ?? '',
-      values: ${choiceValues},
-      addButton: [...document.querySelectorAll('.settings .btn')].some((item) => item.textContent.includes('Add folder')),
-    }
-  })()`)
-  report(shape.title === 'Settings' && shape.selects === 10 && shape.above, 'the gear opens a settings page with ten choices, each with its label above it', JSON.stringify(shape))
-  report(shape.gearOn && shape.listsOn === 0, 'the gear is lit and no playlist is selected while the settings are open')
-  report(same(shape.values, ['paused', '3', 'remember', 'remember']), 'the choices start with the same behaviour as before: wait paused, restart after 3 seconds, shuffle and repeat like last time', shape.values.join(', '))
-  report(same(await page(folderNames), ['Musik']) && shape.addButton, 'the page lists the music folders and offers "Add folder"')
-  report(shape.dataPath === path.join(base, 'userData'), 'the page names the folder where the app keeps its own data', shape.dataPath)
+  const top = await page(`({
+    title: document.querySelector('.settings h1')?.textContent,
+    sections: [...document.querySelectorAll('.set-nav-item')].map((item) => item.textContent),
+    gearOn: [...document.querySelectorAll('.s-page')].find((item) => item.textContent === 'Settings')?.classList.contains('on') === true,
+    listsOn: document.querySelectorAll('.s-item.on').length,
+    saved: document.querySelector('.set-saved')?.textContent ?? '',
+  })`)
+  report(top.title === 'Settings' && same(top.sections, ['General', 'Library', 'Player', 'Downloads', 'Browser', 'Updates', 'About']), 'the gear opens Settings with the sections General, Library, Player, Downloads, Browser, Updates, About', JSON.stringify(top))
+  report(top.saved === 'Changes are saved automatically', 'the section list says changes are saved automatically', top.saved)
+  report(top.gearOn && top.listsOn === 0, 'the gear is lit and no playlist is selected while the settings are open')
+
+  // Every choice of 0.4.25 is in its section, in Kira Classic with its name above it.
+  const expected = { General: ['setting-theme', 'setting-close'], Player: ['setting-start', 'setting-shuffle', 'setting-repeat', 'setting-restart'], Downloads: ['setting-at-once'], Browser: ['setting-home-page', 'setting-adblock', 'setting-auto-collect'], Updates: ['setting-auto-update'] }
+  const found = {}
+  for (const section of Object.keys(expected)) {
+    await openSettings(page, section)
+    found[section] = await page(`(() => {
+      const above = (field) => {
+        const label = document.querySelector('label[for=' + field.id + ']')
+        return label !== null && label.getBoundingClientRect().bottom <= field.getBoundingClientRect().top + 1
+      }
+      const fields = [...document.querySelectorAll('.set-main select, .set-main input')]
+      return { ids: fields.map((field) => field.id), above: fields.every(above), cards: document.querySelectorAll('.set-main .set-card').length }
+    })()`)
+  }
+  const placed = Object.keys(expected).every((section) => same(found[section].ids, expected[section]) && found[section].above && found[section].cards > 0)
+  report(placed, 'each section shows its own choices in cards, each with its name above it (Kira Classic)', JSON.stringify(found))
+
+  await openSettings(page, 'Player')
+  report(same(await page(choiceValues), ['paused', '3', 'remember', 'remember']), 'the choices start with the same behaviour as before: wait paused, restart after 3 seconds, shuffle and repeat like last time', (await page(choiceValues)).join(', '))
+  await openSettings(page, 'Library')
+  const addButton = await page(`[...document.querySelectorAll('.settings .btn')].some((item) => item.textContent.includes('Add folder'))`)
+  report(same(await page(folderNames), ['Musik']) && addButton, 'Library lists the music folders and offers "Add folder"')
+  await openSettings(page, 'About')
+  const dataPath = await page(`document.querySelector('.data-path')?.textContent ?? ''`)
+  report(dataPath === path.join(base, 'userData'), 'About names the folder where the app keeps its own data', dataPath)
+  report(/^\d+\.\d+\.\d+/.test(await page(`document.getElementById('setting-version')?.textContent ?? ''`)), 'About shows the version')
+  await closeSettings(page)
+  await openSettings(page)
+  report((await page(sectionShown)) === 'About', 'the section shown last is shown again when Settings opens')
+
+  await checkSettingsSearch(page)
+  await checkRestoreDefaults(page)
 
   // On this page the space bar presses the focused button instead of pausing the music.
+  await openSettings(page, 'Library')
   window.webContents.focus()
   await page(`${button('Remove folder Musik')}.focus()`)
   const before = await page(playLabel)
@@ -3316,6 +3345,7 @@ async function checkSettingsPage(page, window) {
   await page(`[...document.querySelectorAll('.folder-buttons .btn')].find((item) => item.textContent === 'Keep').click()`)
 
   // "Restart after" changes what the previous button does.
+  await openSettings(page, 'Player')
   await choose(page, 'setting-restart', '0')
   await closeSettings(page)
   await playAndWait(page, 'tone-flac')
@@ -3326,7 +3356,7 @@ async function checkSettingsPage(page, window) {
   await sleep(500)
   report((await page(nowTitle)) !== 'tone-flac', 'with "Never" the previous button goes back a song even late in a song', await page(nowTitle))
 
-  await openSettings(page)
+  await openSettings(page, 'Player')
   await choose(page, 'setting-restart', '10')
   await closeSettings(page)
   await playAndWait(page, 'tone-flac')
@@ -3344,7 +3374,7 @@ async function checkSettingsPage(page, window) {
   report((await page(nowTitle)) !== 'tone-flac', 'with 10 seconds it goes back a song when the song played only 6 seconds', await page(nowTitle))
 
   // The choices for the next start.
-  await openSettings(page)
+  await openSettings(page, 'Player')
   await choose(page, 'setting-restart', '0')
   await choose(page, 'setting-start', 'playing')
   await choose(page, 'setting-shuffle', 'off')
@@ -3353,6 +3383,47 @@ async function checkSettingsPage(page, window) {
   await closeSettings(page)
   await page(clickNav('The White Buffalo'))
   await sleep(100)
+}
+
+// Step 6h-2: the search lists matching settings; a click opens the section and focuses the control.
+const settingsSearch = (text) => setNative('.set-search input', 'HTMLInputElement', text)
+const searchResults = `[...document.querySelectorAll('.set-result-name')].map((item) => item.textContent)`
+
+async function checkSettingsSearch(page) {
+  await openSettings(page, 'General')
+  await page(settingsSearch('ads'))
+  report(await waitFor(page, `JSON.stringify(${searchResults}) === ${JSON.stringify(JSON.stringify(['Ads and trackers']))}`, 3000), 'searching "ads" lists only "Ads and trackers"', JSON.stringify(await page(searchResults)))
+  report((await page(`document.querySelector('.set-nav') === null`)), 'while searching, the results take the place of the section list')
+  await page(`document.querySelector('.set-result').click()`)
+  const opened = await waitFor(page, `${sectionShown} === 'Browser' && document.activeElement?.id === 'setting-adblock'`, 3000)
+  report(opened && (await page(`document.querySelector('.set-search input').value`)) === '', 'a click on it opens Browser with that list focused, and the search is cleared', `${await page(sectionShown)}, ${await page(`document.activeElement?.id`)}`)
+  await page(settingsSearch('zzzz'))
+  report(await waitFor(page, `document.querySelector('.set-none')?.textContent === 'Nothing found'`, 3000), 'a search that finds nothing says "Nothing found"')
+  await page(settingsSearch(''))
+  report(await waitFor(page, `document.querySelectorAll('.set-nav-item').length === 7`, 3000), 'an empty search shows the sections again')
+}
+
+// Step 6h-2: "Restore defaults" asks first, then sets back only the choices of its own section.
+async function checkRestoreDefaults(page) {
+  await openSettings(page, 'Downloads')
+  await choose(page, 'setting-at-once', '1')
+  await openSettings(page, 'Player')
+  await choose(page, 'setting-restart', '0')
+  await choose(page, 'setting-start', 'playing')
+  await waitForSavedSettings({ restartAfter: 0, startPlaying: true, downloadsAtOnce: 1 })
+  await page(`document.querySelector('.set-restore').click()`)
+  const ask = await page(`document.querySelector('.set-restore-ask')?.textContent ?? ''`)
+  report(ask.includes('Player') && (await page(choiceValues))[1] === '0', '"Restore defaults" asks first and changes nothing yet', ask)
+  await page(`[...document.querySelectorAll('.set-restore-ask .btn')].find((item) => item.textContent === 'Keep').click()`)
+  report((await page(`document.querySelector('.set-restore') !== null`)) && (await page(choiceValues))[1] === '0', '"Keep" leaves the choices as they are')
+  await page(`document.querySelector('.set-restore').click()`)
+  await page(`[...document.querySelectorAll('.set-restore-ask .btn')].find((item) => item.textContent === 'Restore').click()`)
+  const values = await page(choiceValues)
+  const saved = await waitForSavedSettings({ restartAfter: 3, startPlaying: false, shuffleAtStart: 'remember', repeatAtStart: 'remember', downloadsAtOnce: 1 })
+  report(same(values, ['paused', '3', 'remember', 'remember']) && saved, '"Restore" sets Player\'s four choices back and saves them; the Downloads choice stays', values.join(', '))
+  await openSettings(page, 'Downloads')
+  await choose(page, 'setting-at-once', '3')
+  await waitForSavedSettings({ downloadsAtOnce: 3 })
 }
 
 // ---------- Step 16: taskbar thumbnail buttons ----------
@@ -3555,7 +3626,7 @@ const CLASSIC_BG = 'rgb(22, 23, 26)'
 const PRO_BG = 'rgb(15, 16, 18)'
 
 async function checkThemes(page) {
-  await openSettings(page)
+  await openSettings(page, 'General')
   const start = await page(pageLook)
   report((await page(`document.getElementById('setting-theme')?.value`)) === 'classic' && start.theme === 'classic' && start.bg === CLASSIC_BG && start.radius === '8px', 'Settings offers "Theme", Kira Classic at first, and the page shows Classic colours', JSON.stringify(start))
   const names = await page(`[...document.querySelectorAll('#setting-theme option')].map((option) => option.textContent)`)
@@ -3563,6 +3634,12 @@ async function checkThemes(page) {
   await page(setChoice('setting-theme', 'pro'))
   const pro = await page(pageLook)
   report(pro.theme === 'pro' && pro.bg === PRO_BG && pro.radius === '10px', 'choosing Kira Pro changes the page at once (background, corners)', JSON.stringify(pro))
+  const beside = await page(`(() => {
+    const name = document.querySelector('label[for=setting-theme]').getBoundingClientRect()
+    const list = document.getElementById('setting-theme').getBoundingClientRect()
+    return { ok: list.left >= name.right - 1 && list.top < name.bottom, name: [name.left, name.right, name.top, name.bottom], list: [list.left, list.top] }
+  })()`)
+  report(beside.ok, 'in Kira Pro a setting\'s list sits on the right of its name', JSON.stringify(beside))
   report(await waitForSavedSettings({ theme: 'pro' }), 'the theme is saved')
   await closeSettings(page)
   const library = await page(pageLook)
@@ -3571,7 +3648,7 @@ async function checkThemes(page) {
   const mini = await openMiniFromBar(page)
   report(mini !== null && (await waitFor(miniPage, `${themeOf} === 'pro'`, 3000)), 'the mini player opens in Kira Pro', mini === null ? 'did not open' : await miniPage(themeOf))
   if (mini === null) return
-  await openSettings(page)
+  await openSettings(page, 'General')
   await page(setChoice('setting-theme', 'classic'))
   const miniBack = await waitFor(miniPage, `${themeOf} === 'classic'`, 3000)
   report(miniBack && (await miniPage(`getComputedStyle(document.documentElement).getPropertyValue('--raised').trim()`)) === '#1d1e22', 'an open mini player follows the switch back to Kira Classic', await miniPage(themeOf))
@@ -3585,7 +3662,7 @@ async function checkThemes(page) {
 async function checkThemeAfterRestart(page) {
   const look = await page(pageLook)
   report(look.theme === 'pro' && look.bg === PRO_BG, 'after a restart the app opens in the saved theme (Kira Pro)', JSON.stringify(look))
-  await openSettings(page)
+  await openSettings(page, 'General')
   report((await page(`document.getElementById('setting-theme').value`)) === 'pro', 'Settings shows Kira Pro')
   await closeSettings(page)
   const mini = await openMiniFromBar(page)
@@ -3626,7 +3703,7 @@ async function checkTray(page, window) {
   window.show = () => window.showInactive()
   window.focus = () => {}
 
-  await openSettings(page)
+  await openSettings(page, 'General')
   const before = await page(`(() => { const s = document.getElementById('setting-close'); return { value: s?.value, options: [...(s?.options ?? [])].map((o) => o.textContent) } })()`)
   report(before.value === 'quit' && same(before.options, ['Quit Kira Music', 'Keep playing in the tray']), 'the settings page offers "When I close the window": quit (the default) or keep playing in the tray', JSON.stringify(before))
   report(trays.length === 0 && !fakeClose(window), 'by default there is no tray icon and the close button is left alone (the program quits)')
@@ -3701,7 +3778,7 @@ async function checkTray(page, window) {
   report(await startSecondCopy(window), 'starting the program a second time opens the hidden window and the second copy quits')
 
   // Back to quitting.
-  await openSettings(page)
+  await openSettings(page, 'General')
   const count = trays.length
   await choose(page, 'setting-close', 'quit')
   report(await until(() => trays[count - 1].isDestroyed()), 'choosing "Quit Kira Music" removes the tray icon')
@@ -3837,14 +3914,14 @@ async function checkRememberedSettings(page, window) {
   await sleep(300)
   const next = await page(nowTitle)
   report(next !== 'tone-flac' && list.includes(next) && !next.includes('loose'), 'next after a restart continues in the playlist of the remembered song', next)
-  await openSettings(page)
+  await openSettings(page, 'Library')
   report(!(await page(sidebar)).includes('Second Playlist') && JSON.stringify(await page(folderNames)) === JSON.stringify(['Musik']), 'the folder removed in the first run stays gone')
   await closeSettings(page)
 }
 
 // Step 8: the choices from the first start are on the settings page again, and they still change what the player does.
 async function checkRememberedChoices(page) {
-  await openSettings(page)
+  await openSettings(page, 'Player')
   const values = await page(`['setting-start', 'setting-restart', 'setting-shuffle', 'setting-repeat'].map((id) => document.getElementById(id).value)`)
   report(same(values, ['playing', '0', 'off', 'remember']), 'after a restart the settings page shows the saved choices', values.join(', '))
   await closeSettings(page)
@@ -3874,7 +3951,7 @@ async function checkWindowRestored() {
 
 async function removeEveryFolder(page) {
   const started = Date.now()
-  await openSettings(page)
+  await openSettings(page, 'Library')
   for (const name of ['Big', 'Musik']) {
     await page(press(`Remove folder ${name}`))
     await page(`[...document.querySelectorAll('.folder-buttons .btn')].find((item) => item.textContent === 'Remove').click()`)
@@ -3911,7 +3988,7 @@ async function checkBigFolder(page, choose) {
   makeBigFolder()
   choose(big)
   const started = Date.now()
-  await openSettings(page)
+  await openSettings(page, 'Library')
   await page(addFolderClick)
   const shown = await waitFor(page, `document.querySelectorAll('.s-item').length > 200`, 60000)
   await page(clickNav('All songs'))

@@ -107,8 +107,21 @@ async function run(window) {
   for (const [label, name] of [['Videos', '3c-videos'], ['Collector', '4b-collector'], ['Downloads', '5-downloads'], ['Settings', '6-settings'], ['Browser', '4-browser']]) {
     if (!(await page(clickButton(label)))) console.log(`MISS  no button "${label}"`)
     await shoot(window, name)
+    if (label === 'Settings') await shootSettingsSections(window, page)
   }
   await shootMini(page)
+}
+
+/** Step 6h-2: one shot of every section of the settings page, and one of a search. */
+async function shootSettingsSections(window, page) {
+  const titles = await page(`[...document.querySelectorAll('.set-nav-item')].map((item) => item.textContent)`)
+  for (const title of titles) {
+    await page(`[...document.querySelectorAll('.set-nav-item')].find((item) => item.textContent === ${JSON.stringify(title)}).click()`)
+    await shoot(window, `6-settings-${title.toLowerCase()}`)
+  }
+  await page(`(() => { const box = document.querySelector('.set-search input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, 'ads'); box.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+  await shoot(window, '6-settings-search')
+  await page(`(() => { const box = document.querySelector('.set-search input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, ''); box.dispatchEvent(new Event('input', { bubbles: true })) })()`)
 }
 
 /** Opens the mini player and photographs its own window. */

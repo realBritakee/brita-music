@@ -115,15 +115,18 @@ const bannerText = `(document.querySelector('.update-bar-text span')?.textConten
 const hasBanner = `document.querySelector('.update-bar') !== null`
 const barButtons = `[...document.querySelectorAll('.update-bar .btn')].map((item) => item.textContent.trim())`
 const settingsButtons = `[...document.querySelectorAll('.settings .btn')].map((item) => item.textContent.trim())`
-const updateLine = `(document.querySelector('[aria-labelledby="settings-update"] .update-text')?.textContent ?? '')`
+const updateLine = `(document.querySelector('[data-setting="setting-check-updates"] .update-text')?.textContent ?? '')`
 const clickIn = (area, label) => `[...document.querySelectorAll('${area} .btn')].find((item) => item.textContent.trim() === ${JSON.stringify(label)}).click()`
 const onSettings = `document.querySelector('.settings') !== null`
 // Settings sits in the sidebar foot since 0.4.16 (the same selector as the app check's).
 const gear = `[...document.querySelectorAll('.s-page')].find((item) => item.textContent === 'Settings')`
 
+// Step 6h-2: the update controls are in the section "Updates" of the settings page.
 async function openSettings(page) {
   if (!(await page(onSettings))) await page(`${gear}.click()`)
   await waitFor(page, onSettings, 3000)
+  await page(`[...document.querySelectorAll('.set-nav-item')].find((item) => item.textContent === 'Updates').click()`)
+  await waitFor(page, `document.getElementById('settings-section')?.textContent === 'Updates'`, 3000)
 }
 async function closeSettings(page) {
   if (await page(onSettings)) await page(`${gear}.click()`)
@@ -136,7 +139,7 @@ async function closeSettings(page) {
 async function shoot(name) {
   const folder = process.env.BRITA_SCREENSHOT
   if (!folder) return
-  await mainWindow.webContents.executeJavaScript(`document.getElementById('settings-update')?.scrollIntoView({ block: 'center' })`)
+  await mainWindow.webContents.executeJavaScript(`document.getElementById('settings-section')?.scrollIntoView({ block: 'center' })`)
   await sleep(200)
   fs.mkdirSync(folder, { recursive: true })
   fs.writeFileSync(path.join(folder, `${name}.png`), (await mainWindow.webContents.capturePage()).toPNG())
@@ -161,12 +164,12 @@ async function checkNewer(page) {
   await openSettings(page)
   const shown = await page(`({
     panel: [...document.querySelectorAll('.settings h2')].map((item) => item.textContent),
-    version: [...document.querySelectorAll('.settings .panel')].find((panel) => panel.querySelector('h2')?.textContent === 'Updates')?.querySelector('.muted')?.textContent ?? '',
+    version: document.querySelector('[data-setting="setting-check-updates"] .set-line')?.textContent ?? '',
     line: ${updateLine},
     buttons: ${settingsButtons},
   })`)
-  const expectedVersion = `Kira Music ${app.getVersion()}.`
-  report(shown.panel.includes('Updates') && shown.version.startsWith(expectedVersion), 'the settings page has an Updates panel with the current version', shown.version.slice(0, 60))
+  const expectedVersion = `You have Kira Music ${app.getVersion()}.`
+  report(shown.panel.includes('Updates') && shown.version.startsWith(expectedVersion), 'the settings page has an Updates section with the current version', shown.version.slice(0, 60))
   report(shown.line === 'Version 99.0.0 is available. Download and restart?' && shown.buttons.includes('Update') && shown.buttons.includes('Check for updates'), 'after "Later" the settings page still offers Update and Check for updates', `${shown.line} | ${shown.buttons.join(', ')}`)
 
   await shoot('update-settings-available')
@@ -208,17 +211,17 @@ async function checkSame(page) {
   await page(clickIn('.settings', 'Check for updates'))
   const answered = await waitFor(page, `${updateLine} === 'You have the latest version.'`, 8000)
   report(answered, 'asking says "You have the latest version."', await page(updateLine))
-  report(!(await page(hasBanner)) && (await page(`document.querySelector('[aria-labelledby="settings-update"] .message.err') === null`)), 'no banner and no error')
+  report(!(await page(hasBanner)) && (await page(`document.querySelector('[data-setting="setting-check-updates"] .message.err') === null`)), 'no banner and no error')
 }
 
 async function checkOffline(page) {
   await sleep(4000)
   report(!(await page(hasBanner)), 'no banner when the server cannot be reached')
   await openSettings(page)
-  report((await page(updateLine)) === '' && (await page(`document.querySelector('[aria-labelledby="settings-update"] .message.err') === null`)), 'no error is shown at start when there is no connection')
+  report((await page(updateLine)) === '' && (await page(`document.querySelector('[data-setting="setting-check-updates"] .message.err') === null`)), 'no error is shown at start when there is no connection')
   await page(clickIn('.settings', 'Check for updates'))
-  const answered = await waitFor(page, `document.querySelector('[aria-labelledby="settings-update"] .message.err') !== null`, 15000)
-  const message = await page(`document.querySelector('[aria-labelledby="settings-update"] .message.err')?.textContent ?? ''`)
+  const answered = await waitFor(page, `document.querySelector('[data-setting="setting-check-updates"] .message.err') !== null`, 15000)
+  const message = await page(`document.querySelector('[data-setting="setting-check-updates"] .message.err')?.textContent ?? ''`)
   report(answered && message === 'Kira Music could not look for updates. Check your internet connection and try again.', 'asking shows a plain message', message)
   report(!/ECONN|ENOTFOUND|net::|Error/.test(message), 'the message holds no technical text')
   const enabled = await page(`[...document.querySelectorAll('.settings .btn')].find((item) => item.textContent.trim() === 'Check for updates').disabled === false`)
