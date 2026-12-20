@@ -10,19 +10,21 @@ const PICTURE_WIDTH = 160
 const TAB_CLOSED = 'target closed'
 /** Targets with a page of their own; workers cannot ask for a copy protection key. */
 const PAGE_TARGETS = new Set(['page', 'iframe'])
-/** The function the debugger lays into every page; a call to it arrives as `Runtime.bindingCalled`. */
-const KEY_BINDING = '__kiraKeySystem'
+/** The start of the console line the hook writes; the rest is the key system's name. */
+const KEY_MARK = 'kira-key-system:'
 
 /**
- * Runs in each page before its own scripts: when the page asks for a copy protection key system (EME), the name
- * of the key system is told to the app. The page's request itself goes on unchanged.
+ * Runs in each page and frame before its own scripts: when it asks for a key system (EME), the name of the key
+ * system goes out as a console line, which the app hears from every frame. The request itself goes on unchanged.
+ * A debugger binding was tried first: it reached the page but never a frame of another site (2026-12-20).
  */
 const KEY_HOOK = `(() => {
   const ask = globalThis.Navigator && Navigator.prototype.requestMediaKeySystemAccess
   if (typeof ask !== 'function') return
+  // Taken now: a page that silences its console later does not silence this.
+  const tell = console.debug.bind(console)
   Navigator.prototype.requestMediaKeySystemAccess = function (keySystem, configs) {
-    const tell = globalThis[${JSON.stringify(KEY_BINDING)}]
-    if (typeof tell === 'function') tell(String(keySystem))
+    tell(${JSON.stringify(KEY_MARK)} + String(keySystem))
     return ask.call(this, keySystem, configs)
   }
 })()`
@@ -72,14 +74,16 @@ function listen(contents: WebContents, sessionId?: string, targetType = 'page'):
   command(contents, 'Network.enable', { maxTotalBufferSize: 0, maxResourceBufferSize: 0 }, sessionId)
   command(contents, 'Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId)
   if (!PAGE_TARGETS.has(targetType)) return
-  command(contents, 'Runtime.addBinding', { name: KEY_BINDING }, sessionId)
+  // Without this a frame of another site never runs the hook (seen 2026-12-20).
+  command(contents, 'Page.enable', {}, sessionId)
   // A frame is not paused at its start, so it may already run: the hook then goes into it at once as well.
   command(contents, 'Page.addScriptToEvaluateOnNewDocument', { source: KEY_HOOK, runImmediately: true }, sessionId)
 }
 
-/** A page asked for a key system: a copy protection one marks the page that the tab shows now. */
-function noteKeySystem(contents: WebContents, tabId: number, list: MediaList, keySystem: unknown): void {
-  if (contents.isDestroyed() || typeof keySystem !== 'string' || !isProtectedKeySystem(keySystem)) return
+/** A console line of a page or frame: the hook's one, for a copy protection key system, marks the tab's page. */
+function noteConsole(contents: WebContents, tabId: number, list: MediaList, message: string): void {
+  if (!message.startsWith(KEY_MARK) || contents.isDestroyed()) return
+  if (!isProtectedKeySystem(message.slice(KEY_MARK.length))) return
   list.markProtected({ tabId, url: contents.getURL() })
 }
 
@@ -91,11 +95,11 @@ export function watchMedia(contents: WebContents, tabId: number, list: MediaList
   contents.debugger.attach('1.3')
   contents.debugger.on('message', (_event, method, params) => {
     if (method === 'Target.attachedToTarget') listen(contents, params.sessionId, params.targetInfo?.type)
-    if (method === 'Runtime.bindingCalled' && params.name === KEY_BINDING) noteKeySystem(contents, tabId, list, params.payload)
     if (method !== 'Network.responseReceived') return
     const { url, status, headers } = params.response
     noteAnswer(contents, tabId, list, { url, statusCode: status, headers, resourceType: params.type })
   })
+  contents.on('console-message', (details) => noteConsole(contents, tabId, list, details.message))
   contents.debugger.on('detach', (_event, reason) => {
     // Every closed tab ends this way; any other reason means a tab is open and no longer watched.
     if (reason !== TAB_CLOSED) console.warn('Stopped watching a tab for media', reason)

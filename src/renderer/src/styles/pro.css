@@ -59,6 +59,9 @@
 :root[data-theme='pro'] .s-page { position: relative; }
 :root[data-theme='pro'] .s-item .i { width: 26px; height: 26px; padding: 5px; }
 :root[data-theme='pro'] .s-action .i { width: 26px; height: 26px; padding: 5px; }
+/* The foot rows (Downloads, Settings, Fold sidebar) take the same icon box, so their names line up with the lists. */
+:root[data-theme='pro'] .s-page .i,
+:root[data-theme='pro'] .s-fold .i { width: 26px; height: 26px; padding: 5px; }
 :root[data-theme='pro'] .s-group { margin: 24px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
 :root[data-theme='pro'] .side.folded .s-item,
 :root[data-theme='pro'] .side.folded .s-page,
