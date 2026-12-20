@@ -43,6 +43,7 @@ const api: BritaApi = {
   moveBrowser: (move) => ipcRenderer.send('browser:move', move),
   tabBrowser: (action) => ipcRenderer.send('browser:tab', action),
   bookmarkBrowser: (action) => ipcRenderer.send('browser:bookmark', action),
+  onBookmarkEdit: (listener) => listen('browser:bookmark-edit', listener),
   browserHistory: () => ipcRenderer.invoke('browser:history'),
   clearBrowserHistory: () => ipcRenderer.invoke('browser:history-clear'),
   goBrowser: (text) => ipcRenderer.invoke('browser:go', text),

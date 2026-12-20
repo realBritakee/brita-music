@@ -1,6 +1,6 @@
 // The rows around the browser view: tabs, bookmarks and the history list.
-import { Pin, Plus, Trash2, X } from 'lucide-react'
-import { useEffect, useState, type MouseEvent } from 'react'
+import { Pencil, Pin, Plus, Trash2, X } from 'lucide-react'
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import type { BrowserState, SavedPage, Visit } from '../../shared/types'
 
 /**
@@ -40,19 +40,74 @@ export function TabBar({ state, onPick }: { state: BrowserState; onPick(): void 
   )
 }
 
-/** The bookmarks under the address bar. It is not there while there are none. */
+/** A bookmark's name as a field. Enter or leaving the field keeps the new name; Escape keeps the old one. */
+function BookmarkName({ page, onDone }: { page: SavedPage; onDone(): void }) {
+  const [name, setName] = useState(page.title)
+  const finished = useRef(false)
+
+  const finish = (keep: boolean) => {
+    if (finished.current) return
+    finished.current = true
+    if (keep) window.brita.bookmarkBrowser({ type: 'rename', url: page.url, title: name })
+    onDone()
+  }
+
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key !== 'Enter' && event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    finish(event.key === 'Enter')
+  }
+
+  return (
+    <input
+      className="bm-name"
+      aria-label={`New name for bookmark ${page.title}`}
+      title={page.url}
+      value={name}
+      maxLength={200}
+      autoFocus
+      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => setName(event.target.value)}
+      onKeyDown={onKey}
+      onBlur={() => finish(true)}
+    />
+  )
+}
+
+/**
+ * The bookmarks under the address bar. It is not there while there are none.
+ * A right-click opens the menu with "Rename" and "Remove bookmark"; the pencil renames too.
+ */
 export function BookmarkBar({ bookmarks, onOpen }: { bookmarks: SavedPage[]; onOpen(url: string): void }) {
+  const [editing, setEditing] = useState<string | null>(null)
+  useEffect(() => window.brita.onBookmarkEdit(setEditing), [])
+
+  const menu = (url: string) => (event: MouseEvent) => {
+    event.preventDefault()
+    window.brita.bookmarkBrowser({ type: 'menu', url })
+  }
+
   if (bookmarks.length === 0) return null
   return (
     <div className="bm-bar" role="group" aria-label="Bookmarks">
       {bookmarks.map((page) => (
-        <div key={page.url} className="bm">
-          <button type="button" className="bm-open" title={`${page.title}\n${page.url}`} onClick={() => onOpen(page.url)}>
-            {page.title}
-          </button>
-          <button type="button" className="bm-remove" aria-label={`Remove bookmark ${page.title}`} title="Remove bookmark" onClick={() => window.brita.bookmarkBrowser({ type: 'remove', url: page.url })}>
-            <X className="i" aria-hidden />
-          </button>
+        <div key={page.url} className={`bm${editing === page.url ? ' editing' : ''}`} onContextMenu={editing === page.url ? undefined : menu(page.url)}>
+          {editing === page.url ? (
+            <BookmarkName page={page} onDone={() => setEditing(null)} />
+          ) : (
+            <>
+              <button type="button" className="bm-open" title={`${page.title}\n${page.url}\n(right-click to rename)`} onClick={() => onOpen(page.url)}>
+                {page.title}
+              </button>
+              <button type="button" className="bm-edit" aria-label={`Rename bookmark ${page.title}`} title="Rename bookmark" onClick={() => setEditing(page.url)}>
+                <Pencil className="i" aria-hidden />
+              </button>
+              <button type="button" className="bm-remove" aria-label={`Remove bookmark ${page.title}`} title="Remove bookmark" onClick={() => window.brita.bookmarkBrowser({ type: 'remove', url: page.url })}>
+                <X className="i" aria-hidden />
+              </button>
+            </>
+          )}
         </div>
       ))}
     </div>

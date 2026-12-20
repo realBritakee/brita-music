@@ -59,6 +59,14 @@ export function removeBookmark(list: SavedPage[], url: string): SavedPage[] {
   return list.filter((page) => page.url !== url)
 }
 
+/** Gives a bookmark the person's own name; the address stays. An empty name, or no change, returns the same list. */
+export function renameBookmark(list: SavedPage[], url: string, name: string): SavedPage[] {
+  const title = name.trim().slice(0, MAX_TITLE)
+  const at = list.findIndex((page) => page.url === url)
+  if (at === -1 || title === '' || list[at].title === title) return list
+  return list.map((page, index) => (index === at ? { ...page, title } : page))
+}
+
 /** Puts the page at the top of the history; each address is listed once. */
 export function addVisit(list: Visit[], url: string, title: string, at: number): Visit[] {
   if (!usableAddress(url)) return list
@@ -78,8 +86,10 @@ export function retitleVisit(list: Visit[], url: string, title: string): Visit[]
 /** Reads a bookmark request from the screen's message; null when it is not usable. */
 export function sanitizeBookmarkAction(value: unknown): BookmarkAction | null {
   if (typeof value !== 'object' || value === null) return null
-  const { type, url } = value as Record<string, unknown>
+  const { type, url, title } = value as Record<string, unknown>
   if (type === 'toggle') return { type }
-  if (type === 'remove' && typeof url === 'string') return { type, url }
+  if (typeof url !== 'string') return null
+  if (type === 'remove' || type === 'menu') return { type, url }
+  if (type === 'rename' && typeof title === 'string') return { type, url, title }
   return null
 }

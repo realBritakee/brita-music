@@ -1,13 +1,15 @@
 // Holds the bookmarks, pinned tabs and history of the Browser page and keeps them in the app's data folder.
 import type { SavedPage, Visit } from '../shared/types.ts'
 import { loadBrowserPages, loadVisits, saveBrowserPages, saveVisits } from './persist.ts'
-import { addVisit, removeBookmark, retitleVisit, toggleBookmark } from './savedPagesModel.ts'
+import { addVisit, removeBookmark, renameBookmark, retitleVisit, toggleBookmark } from './savedPagesModel.ts'
 
 export interface SavedPages {
   bookmarks(): SavedPage[]
   /** Adds or removes the bookmark of this page. */
   toggle(url: string, title: string): void
   remove(url: string): void
+  /** Gives the bookmark of this address a new name. */
+  rename(url: string, title: string): void
   /** The pinned tabs, left to right, as they were saved last. */
   pinned(): SavedPage[]
   setPinned(list: SavedPage[]): void
@@ -61,6 +63,7 @@ export async function openSavedPages(pagesFile: string, visitsFile: string, now:
     bookmarks: () => bookmarks,
     toggle: (url, title) => setBookmarks(toggleBookmark(bookmarks, url, title)),
     remove: (url) => setBookmarks(removeBookmark(bookmarks, url)),
+    rename: (url, title) => setBookmarks(renameBookmark(bookmarks, url, title)),
     pinned: () => pinned,
     setPinned(list) {
       pinned = list

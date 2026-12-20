@@ -218,8 +218,11 @@ export interface MediaPageCard {
   protected?: true
 }
 
-/** `toggle` is the star: it adds or removes the bookmark of the shown page. */
-export type BookmarkAction = { type: 'toggle' } | { type: 'remove'; url: string }
+/** `toggle` is the star: it adds or removes the bookmark of the shown page. `menu` opens a bookmark's right-click menu. */
+export type BookmarkAction =
+  | { type: 'toggle' }
+  | { type: 'remove' | 'menu'; url: string }
+  | { type: 'rename'; url: string; title: string }
 
 /** What the Browser page's view shows right now. `url` is empty before the view has started. */
 export interface BrowserState {
@@ -445,8 +448,10 @@ export interface BritaApi {
   moveBrowser(move: BrowserMove): void
   /** Opens, shows, closes, pins or unpins a tab of the Browser page. */
   tabBrowser(action: BrowserTabAction): void
-  /** Adds or removes a bookmark. The new list arrives through onBrowser. */
+  /** Adds, removes or renames a bookmark, or opens its right-click menu. The new list arrives through onBrowser. */
   bookmarkBrowser(action: BookmarkAction): void
+  /** "Rename" in a bookmark's right-click menu: the bar opens the name field of this bookmark's address. */
+  onBookmarkEdit(listener: (url: string) => void): () => void
   /** The pages visited in the Browser page, newest first. */
   browserHistory(): Promise<Visit[]>
   clearBrowserHistory(): Promise<void>

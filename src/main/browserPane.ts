@@ -265,9 +265,20 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     else setPinned(action.id, action.type === 'pin')
   }
 
+  /** "Rename" asks the screen to open the bookmark's name field; the new name comes back as a `rename` action. */
+  function showBookmarkMenu(url: string): void {
+    if (!options.pages.bookmarks().some((page) => page.url === url)) return
+    Menu.buildFromTemplate([
+      { label: 'Rename', click: () => { if (!window.isDestroyed()) window.webContents.send('browser:bookmark-edit', url) } },
+      { label: 'Remove bookmark', click: () => runBookmarkAction({ type: 'remove', url }) },
+    ]).popup({ window })
+  }
+
   function runBookmarkAction(action: BookmarkAction): void {
+    if (action.type === 'menu') return showBookmarkMenu(action.url)
     const contents = shown()?.view.webContents
     if (action.type === 'remove') options.pages.remove(action.url)
+    else if (action.type === 'rename') options.pages.rename(action.url, action.title)
     else if (contents !== undefined) options.pages.toggle(contents.getURL(), contents.getTitle())
     publish()
   }

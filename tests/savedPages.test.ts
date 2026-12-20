@@ -6,7 +6,7 @@ import test from 'node:test'
 import { sanitizeTabAction } from '../src/main/browserModel.ts'
 import { sanitizeSettings } from '../src/main/persist.ts'
 import { openSavedPages } from '../src/main/savedPages.ts'
-import { addVisit, MAX_BOOKMARKS, MAX_PINNED, MAX_VISITS, retitleVisit, sanitizeBookmarkAction, sanitizePages, sanitizeVisits, toggleBookmark } from '../src/main/savedPagesModel.ts'
+import { addVisit, MAX_BOOKMARKS, MAX_PINNED, MAX_VISITS, renameBookmark, retitleVisit, sanitizeBookmarkAction, sanitizePages, sanitizeVisits, toggleBookmark } from '../src/main/savedPagesModel.ts'
 import { startPageFrom } from '../src/shared/address.ts'
 
 const A = 'https://example.com/a'
@@ -24,6 +24,15 @@ test('only web pages become bookmarks, and the list has an end', () => {
   assert.deepEqual(toggleBookmark([], '', ''), [])
   const full = Array.from({ length: MAX_BOOKMARKS }, (_, i) => ({ url: `https://example.com/${i}`, title: String(i) }))
   assert.equal(toggleBookmark(full, A, 'A'), full)
+})
+
+test('a bookmark takes a new name and keeps its address', () => {
+  const list = [{ url: A, title: 'Page A' }, { url: B, title: 'Page B' }]
+  assert.deepEqual(renameBookmark(list, B, '  Music videos  '), [{ url: A, title: 'Page A' }, { url: B, title: 'Music videos' }])
+  assert.equal(renameBookmark(list, B, '   '), list, 'an empty name keeps the old one')
+  assert.equal(renameBookmark(list, B, 'Page B'), list, 'the same name changes nothing')
+  assert.equal(renameBookmark(list, 'https://example.com/c', 'C'), list, 'an unknown page changes nothing')
+  assert.equal(renameBookmark(list, A, 'x'.repeat(500))[0].title.length, 200)
 })
 
 test('the history lists each address once, newest first', () => {
@@ -55,6 +64,10 @@ test('only well-formed bookmark and pin requests are accepted', () => {
   assert.deepEqual(sanitizeBookmarkAction({ type: 'remove', url: A }), { type: 'remove', url: A })
   assert.equal(sanitizeBookmarkAction({ type: 'remove' }), null)
   assert.equal(sanitizeBookmarkAction(null), null)
+  assert.deepEqual(sanitizeBookmarkAction({ type: 'menu', url: A }), { type: 'menu', url: A })
+  assert.deepEqual(sanitizeBookmarkAction({ type: 'rename', url: A, title: 'Mine' }), { type: 'rename', url: A, title: 'Mine' })
+  assert.equal(sanitizeBookmarkAction({ type: 'rename', url: A }), null)
+  assert.equal(sanitizeBookmarkAction({ type: 'rename', url: 5, title: 'Mine' }), null)
   for (const type of ['pin', 'unpin', 'menu']) assert.deepEqual(sanitizeTabAction({ type, id: 3 }), { type, id: 3 })
   assert.equal(sanitizeTabAction({ type: 'pin' }), null)
 })
@@ -79,10 +92,11 @@ test('bookmarks, pinned tabs and history are still there after opening the files
     first.setPinned([{ url: B, title: 'Page B' }])
     first.visit(A, '')
     first.retitle(A, 'Page A')
+    first.rename(A, 'My page')
     await first.saved()
 
     const second = await openSavedPages(...files)
-    assert.deepEqual(second.bookmarks(), [{ url: A, title: 'Page A' }])
+    assert.deepEqual(second.bookmarks(), [{ url: A, title: 'My page' }])
     assert.deepEqual(second.pinned(), [{ url: B, title: 'Page B' }])
     assert.deepEqual(second.history(), [{ url: A, title: 'Page A', at: 100 }])
 
