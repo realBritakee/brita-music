@@ -4,6 +4,8 @@ import { mediaKey, safeFileName, type FoundMedia } from './mediaModel.ts'
 
 /** A page that loads endless files must not fill the memory. */
 const MAX_ENTRIES = 300
+/** Protected pages remembered; past this the oldest is forgotten (its tab then lists files again until it asks again). */
+const MAX_PROTECTED = 100
 
 export interface MediaPage {
   tabId: number
@@ -26,6 +28,12 @@ export interface MediaList {
   /** A page told its title after its files were found. */
   retitle(tabId: number, pageUrl: string, title: string): void
   rename(id: number, name: string): void
+  /**
+   * The page asked for a copy protection key: its files are encrypted. Its listed files are taken out, and it lists
+   * nothing more. Kept when the person clears the list, since the page is still protected.
+   */
+  markProtected(page: Pick<MediaPage, 'tabId' | 'url'>): void
+  isProtected(tabId: number, pageUrl: string): boolean
   setThumbnail(id: number, thumbnail: string): void
   /** The picture of the newest file found in this tab that has one, or null. */
   pictureOf(tabId: number): string | null
@@ -41,6 +49,8 @@ export function createMediaList(onChange: () => void): MediaList {
   let entries: MediaEntry[] = []
   let titles = new Map<number, string>()
   let nextId = 1
+  const protectedPages = new Set<string>()
+  const pageKey = (tabId: number, pageUrl: string): string => `${tabId} ${pageUrl}`
 
   /** The wanted name, or with a number behind it when another entry has it already. */
   function freeName(wanted: string, ext: string, except: number): string {
@@ -67,6 +77,7 @@ export function createMediaList(onChange: () => void): MediaList {
       listed.url = found.url
       return null
     }
+    if (protectedPages.has(pageKey(page.tabId, page.url))) return null
     if (entries.length >= MAX_ENTRIES || (found.stream !== undefined && hasStream(page))) return null
     const id = nextId++
     titles.set(page.tabId, page.title)
@@ -88,6 +99,15 @@ export function createMediaList(onChange: () => void): MediaList {
     return id
   }
 
+  function markProtected({ tabId, url }: Pick<MediaPage, 'tabId' | 'url'>): void {
+    const key = pageKey(tabId, url)
+    if (protectedPages.has(key)) return
+    if (protectedPages.size >= MAX_PROTECTED) protectedPages.delete(protectedPages.values().next().value as string)
+    protectedPages.add(key)
+    entries = entries.filter((entry) => entry.tabId !== tabId || entry.pageUrl !== url)
+    onChange()
+  }
+
   return {
     add,
     retitle(tabId, pageUrl, title) {
@@ -107,6 +127,8 @@ export function createMediaList(onChange: () => void): MediaList {
       entry.fixedName = true
       onChange()
     },
+    markProtected,
+    isProtected: (tabId, pageUrl) => protectedPages.has(pageKey(tabId, pageUrl)),
     setThumbnail(id, thumbnail) {
       const entry = find(id)
       if (entry === undefined) return

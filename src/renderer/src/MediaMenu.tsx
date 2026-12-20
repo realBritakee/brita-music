@@ -1,5 +1,5 @@
 // The floating download menu of the Browser page. It is its own small page and never loads the music code.
-import { Check, Copy, FileAudio, FileVideo, Globe, ListPlus, Pencil, SearchX, Trash2, X } from 'lucide-react'
+import { Check, Copy, FileAudio, FileVideo, Globe, ListPlus, Lock, Pencil, SearchX, Trash2, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import type { CollectorEntry, DownloadItem, MediaGroup, MediaItem, MediaPageCard } from '../../shared/types'
 import { foundTypeName } from '../../shared/formats'
@@ -108,6 +108,17 @@ function EmptyState() {
   )
 }
 
+/** The shown page asked for a copy protection key: nothing of it is listed or saved. */
+function ProtectedState() {
+  return (
+    <div className="media-empty media-protected" role="status">
+      <Lock className="i" aria-hidden />
+      <strong>Protected, cannot be saved</strong>
+      <p>This page locks its video or music with copy protection (DRM). A saved file would not play, so nothing of it is listed.</p>
+    </div>
+  )
+}
+
 export function MediaMenu() {
   const groups = useMainState(NO_GROUPS, readMedia, followMedia, 'the found media')
   const downloads = useMainState(NO_DOWNLOADS, readDownloads, followDownloads, 'the downloads')
@@ -127,7 +138,8 @@ export function MediaMenu() {
         <HelperStrip helper={helper} />
         <FfmpegStrip helper={helper} ffmpeg={ffmpeg} />
         <SongStrip helper={helper} ffmpeg={ffmpeg} onCollect={() => window.brita.mediaAction({ type: 'collect-page' })} />
-        {empty && <EmptyState />}
+        {card.protected === true && <ProtectedState />}
+        {empty && card.protected !== true && <EmptyState />}
         {groups.map((group) => (
           <section key={group.tabId} className="media-group" aria-label={group.title}>
             <h2 title={group.title}>{group.title}</h2>

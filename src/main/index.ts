@@ -604,6 +604,7 @@ app.whenReady().then(async () => {
   const pageCard = createPageCard({
     shown: shownPage,
     tabPicture: (tabId) => media.pictureOf(tabId),
+    isProtected: (tabId, pageUrl) => media.isProtected(tabId, pageUrl),
     fetchPicture,
     report: (card) => mediaMenu?.contents()?.send('media:page', card),
   })

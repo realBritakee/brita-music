@@ -129,6 +129,18 @@ export function mediaFrom(answer: MediaAnswer): FoundMedia | null {
   return { url: url.href, kind: known[0], ext: known[1], size, serverName: serverName(answer.headers) }
 }
 
+/** The one key system that locks nothing: a page may use it for tests, and its media can still be saved. */
+const OPEN_KEY_SYSTEM = 'org.w3.clearkey'
+
+/**
+ * True when a page asked for a copy protection key system (Widevine, PlayReady, FairPlay...): its media are
+ * encrypted, and a saved file would not play.
+ */
+export function isProtectedKeySystem(keySystem: string): boolean {
+  const name = keySystem.trim().toLowerCase()
+  return name !== '' && name !== OPEN_KEY_SYSTEM
+}
+
 /** Two answers with the same key are the same file, even when the address carries a new access token. */
 export function mediaKey(found: Pick<FoundMedia, 'url' | 'size'>): string {
   if (found.size === null) return found.url

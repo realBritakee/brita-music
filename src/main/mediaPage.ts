@@ -14,6 +14,8 @@ export interface PageCardDeps {
   shown(): ShownPage | null
   /** The picture of a file found in this tab, or null. */
   tabPicture(tabId: number): string | null
+  /** True when this page of this tab asked for a copy protection key. */
+  isProtected(tabId: number, pageUrl: string): boolean
   /** Fetches a picture and gives it back as a data address, or null. */
   fetchPicture(address: string): Promise<string | null>
   report(card: MediaPageCard): void
@@ -47,6 +49,11 @@ export function createPageCard(deps: PageCardDeps): PageCard {
   function card(): MediaPageCard {
     const page = deps.shown()
     if (page === null) return { title: 'Browser', picture: null }
+    const shown = pageCard(page)
+    return deps.isProtected(page.tabId, page.url) ? { ...shown, protected: true } : shown
+  }
+
+  function pageCard(page: ShownPage): MediaPageCard {
     const video = videoLink(page.url)
     const title = video === null ? page.title.trim() || 'Browser' : nameFromPageTitle(page.title)
     const found = deps.tabPicture(page.tabId)

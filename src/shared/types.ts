@@ -214,6 +214,8 @@ export type MediaAction =
 export interface MediaPageCard {
   title: string
   picture: string | null
+  /** Set when the page asked for a copy protection (DRM) key: its media cannot be saved. */
+  protected?: true
 }
 
 /** `toggle` is the star: it adds or removes the bookmark of the shown page. */

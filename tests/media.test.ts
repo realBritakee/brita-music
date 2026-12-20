@@ -12,7 +12,7 @@ import { sanitizeMediaAction } from '../src/main/mediaActions.ts'
 import { createMediaList } from '../src/main/mediaList.ts'
 import { createPageCard, type ShownPage } from '../src/main/mediaPage.ts'
 import type { MediaPageCard } from '../src/shared/types.ts'
-import { mediaFrom, mediaKey, MIN_MEDIA_BYTES, safeFileName, type FoundMedia } from '../src/main/mediaModel.ts'
+import { isProtectedKeySystem, mediaFrom, mediaKey, MIN_MEDIA_BYTES, safeFileName, type FoundMedia } from '../src/main/mediaModel.ts'
 
 const BIG = String(MIN_MEDIA_BYTES * 4)
 
@@ -125,6 +125,44 @@ test('a late page title names the file, unless the person renamed it', () => {
   assert.equal(mediaKey({ url: 'https://a.example/a?x=1', size: null }), 'https://a.example/a?x=1')
 })
 
+test('copy protection key systems are told apart from the open one', () => {
+  assert.equal(isProtectedKeySystem('com.widevine.alpha'), true)
+  assert.equal(isProtectedKeySystem('com.microsoft.playready.recommendation'), true)
+  assert.equal(isProtectedKeySystem('com.apple.fps.1_0'), true)
+  assert.equal(isProtectedKeySystem(' org.w3.ClearKey '), false, 'Clear Key locks nothing')
+  assert.equal(isProtectedKeySystem(''), false)
+})
+
+test('a protected page loses its found files and lists nothing more; other pages go on', () => {
+  let changes = 0
+  const list = createMediaList(() => { changes++ })
+  const page = { tabId: 1, url: 'https://films.example/watch/1', title: 'Film' }
+  const other = { tabId: 1, url: 'https://films.example/trailers', title: 'Trailers' }
+  list.add({ url: 'https://cdn.example/film.mpd', kind: 'video', ext: 'mp4', size: null, serverName: null, stream: 'dash' }, page)
+  list.add(found('https://cdn.example/trailer.mp4'), other)
+  assert.equal(list.isProtected(1, page.url), false)
+  list.markProtected(page)
+  list.markProtected(page)
+  assert.equal(changes, 3, 'marking twice changes the list once')
+  assert.equal(list.isProtected(1, page.url), true)
+  assert.equal(list.isProtected(2, page.url), false, 'another tab is not marked')
+  assert.deepEqual(list.all().map((entry) => entry.pageUrl), [other.url])
+  assert.equal(list.add(found('https://cdn.example/film-part.mp4'), page), null)
+  list.clear()
+  assert.equal(list.isProtected(1, page.url), true, 'clearing the list keeps the mark')
+})
+
+test('the menu head says when the shown page is protected', () => {
+  const card = createPageCard({
+    shown: () => ({ tabId: 3, url: 'https://films.example/watch/1', title: 'Film' }),
+    tabPicture: () => null,
+    isProtected: (tabId, url) => tabId === 3 && url === 'https://films.example/watch/1',
+    fetchPicture: async () => null,
+    report: () => undefined,
+  })
+  assert.deepEqual(card.card(), { title: 'Film', picture: null, protected: true })
+})
+
 test('the menu head names the shown page and shows its picture, a YouTube video its own picture fetched once', async () => {
   let page: ShownPage | null = null
   let tabPicture: string | null = null
@@ -133,6 +171,7 @@ test('the menu head names the shown page and shows its picture, a YouTube video 
   const card = createPageCard({
     shown: () => page,
     tabPicture: () => tabPicture,
+    isProtected: () => false,
     fetchPicture: async (address) => {
       fetched.push(address)
       return 'data:image/jpeg;base64,YT'
