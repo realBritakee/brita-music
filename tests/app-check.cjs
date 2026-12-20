@@ -1699,7 +1699,9 @@ async function checkDownloaderAfterRestart(mainPage) {
   try {
     await page(`${browserLink}.click()`)
     report(await waitFor(page, `window.brita.downloaderState().then((state) => state.kind === 'ready')`, 20000), 'after a restart the downloader is found by itself and stays ready after its own update')
-    report((await page(`document.querySelector('.dl-helper:not(.dl-song):not(.dl-ffmpeg)') === null`)) && site.hits.length === 0, 'after a restart nothing was fetched and there is no helper strip', site.hits.join(' '))
+    // The page hears "ready" a moment after the main process has it (2026-12-21: read too early once).
+    const noStrip = await waitFor(page, `document.querySelector('.dl-helper:not(.dl-song):not(.dl-ffmpeg)') === null`, 5000)
+    report(noStrip && site.hits.length === 0, 'after a restart nothing was fetched and there is no helper strip', site.hits.join(' '))
   } finally {
     await page(clickNav('All songs'))
   }
