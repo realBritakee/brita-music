@@ -1,52 +1,52 @@
-import { BrowserWindow, screen } from 'electron'
+import { app, BrowserWindow, screen } from 'electron'
 
-/** Inner size of the update window: room for the version line, the bar and two buttons. */
-const SIZE = { width: 420, height: 196 }
+/** Size of the start screen: room for the logo, one line and the bar. */
+const SIZE = { width: 560, height: 340 }
 
-export interface UpdateWindowOptions {
+/** The title the window carries (the taskbar shows it; the update check finds the window by it). */
+export const START_SCREEN_TITLE = 'Updating Kira Music'
+
+export interface StartScreenOptions {
   preload: string
-  /** Loads the update window's page. */
+  /** Loads the start screen's page. */
   load(window: BrowserWindow): void
-  /** The main window, so the update window opens in its middle (or on the main screen when it is hidden). */
-  anchor(): BrowserWindow | null
-  /** Closing the window (its own Cancel or the title bar's X) stops a running download. */
-  onClose(): void
+  /** The person closed the screen (the page's cross or Alt+F4). The screen stays until `close`. */
+  onCross(): void
 }
 
-export interface UpdateWindow {
-  /** Opens the window, or brings it forward if it is open. */
+export interface StartScreen {
   open(): void
+  /** Closes the screen without counting as the person's cross. */
   close(): void
-  isOpen(): boolean
 }
 
-function centreIn(anchor: BrowserWindow | null): { x: number; y: number } {
-  const shown = anchor !== null && !anchor.isDestroyed() && anchor.isVisible() && !anchor.isMinimized()
-  const area = shown ? anchor.getBounds() : screen.getPrimaryDisplay().workArea
+function centred(): { x: number; y: number } {
+  const area = screen.getPrimaryDisplay().workArea
   return {
     x: Math.round(area.x + (area.width - SIZE.width) / 2),
     y: Math.round(area.y + (area.height - SIZE.height) / 2),
   }
 }
 
-/** The small "Updating Kira Music" window of an automatic update. It shows what the update check reports. */
-export function createUpdateWindow(options: UpdateWindowOptions): UpdateWindow {
+/** The black start screen of an automatic update (Step 6g-2). It shows what the update check reports. */
+export function createStartScreen(options: StartScreenOptions): StartScreen {
   let window: BrowserWindow | null = null
-  const isOpen = () => window !== null && !window.isDestroyed()
+  let quitting = false
+  app.once('before-quit', () => { quitting = true })
 
   const create = (): BrowserWindow => {
     const created = new BrowserWindow({
       ...SIZE,
-      ...centreIn(options.anchor()),
+      ...centred(),
       useContentSize: true,
+      frame: false,
       resizable: false,
       maximizable: false,
       minimizable: true,
       fullscreenable: false,
       show: false,
-      backgroundColor: '#16171a',
-      title: 'Updating Kira Music',
-      autoHideMenuBar: true,
+      backgroundColor: '#000000',
+      title: START_SCREEN_TITLE,
       webPreferences: {
         preload: options.preload,
         contextIsolation: true,
@@ -58,7 +58,13 @@ export function createUpdateWindow(options: UpdateWindowOptions): UpdateWindow {
     created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     created.webContents.on('will-navigate', (event) => event.preventDefault())
     created.once('ready-to-show', () => { if (!created.isDestroyed()) created.show() })
-    created.on('close', () => options.onClose())
+    // The main window must open before this one goes, or the app would quit with no window left.
+    // While the app quits (the installer starts), the window closes as usual.
+    created.on('close', (event) => {
+      if (quitting) return
+      event.preventDefault()
+      options.onCross()
+    })
     created.on('closed', () => { if (window === created) window = null })
     options.load(created)
     return created
@@ -66,16 +72,12 @@ export function createUpdateWindow(options: UpdateWindowOptions): UpdateWindow {
 
   return {
     open() {
-      if (isOpen() && window !== null) {
-        window.show()
-        window.focus()
-        return
-      }
-      window = create()
+      if (window === null || window.isDestroyed()) window = create()
     },
     close() {
-      if (window !== null && !window.isDestroyed()) window.close()
+      // `destroy` skips the "close" event, so this is never taken for the person's cross.
+      if (window !== null && !window.isDestroyed()) window.destroy()
+      window = null
     },
-    isOpen,
   }
 }

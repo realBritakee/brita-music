@@ -1,10 +1,12 @@
 // Drives the real built app against a fake update server on this PC (nothing goes to GitHub).
-// Run one scenario per start:  electron tests/update-check.cjs newer | same | offline | auto | autocancel
+// Run one scenario per start:  electron tests/update-check.cjs newer | same | offline | startnone | start | startcross
 //   newer      the server offers version 99.0.0: banner, "Later", download with progress, restart offered
 //   same       the server offers the version that runs: no banner at start, "latest version" when asked
 //   offline    the server is switched off: no error at start, a plain message when asked
-//   auto       "Install updates automatically" is on: the update window downloads 99.0.0 by itself, then offers Restart
-//   autocancel the same, but Cancel during the download: the window closes, nothing is kept, the old version runs on
+//   With "Install updates automatically" on (Step 6g-2, the start screen before the main window):
+//   startnone  the server offers the version that runs: the screen shows briefly, then the app opens, no banner
+//   start      the server offers 99.0.0: the screen downloads it and installs it quietly; the old app never opens
+//   startcross the same, but the cross during the download: the app opens, nothing is kept or installed
 // The restart itself is stubbed: the "installer" is only a file of random bytes and must never run.
 
 const { app, BrowserWindow } = require('electron')
@@ -14,9 +16,10 @@ const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
 
-const scenario = process.argv.find((arg) => ['newer', 'same', 'offline', 'auto', 'autocancel'].includes(arg))
+const SCENARIOS = ['newer', 'same', 'offline', 'startnone', 'start', 'startcross']
+const scenario = process.argv.find((arg) => SCENARIOS.includes(arg))
 if (scenario === undefined) {
-  console.error('RESULT FAIL: name a scenario: newer, same, offline, auto or autocancel')
+  console.error(`RESULT FAIL: name a scenario: ${SCENARIOS.join(', ')}`)
   process.exit(1)
 }
 
@@ -222,24 +225,26 @@ async function checkOffline(page) {
   report(enabled, 'the button works again after a failed check')
 }
 
-// ---------- automatic updates (Step 6g) ----------
+// ---------- the start screen of automatic updates (Step 6g-2) ----------
 
-const UPDATE_TITLE = 'Updating Kira Music'
-const updateWindow = () => BrowserWindow.getAllWindows().find((item) => !item.isDestroyed() && item.getTitle() === UPDATE_TITLE)
+/** Every window the app opens, in order: with the setting on, the start screen comes first. */
+const opened = []
+app.on('browser-window-created', (_event, window) => opened.push(window))
+/** Every call of the (stubbed) installer, with its arguments. */
+const installs = []
 
-async function waitForUpdateWindow() {
-  const end = Date.now() + 15000
+async function waitForWindow(index, timeout = 15000) {
+  const end = Date.now() + timeout
   while (Date.now() < end) {
-    const found = updateWindow()
-    if (found !== undefined && !found.webContents.isLoading() && found.isVisible()) return found
+    const found = opened[index]
+    if (found !== undefined && !found.isDestroyed() && !found.webContents.isLoading() && found.isVisible()) return found
     await sleep(100)
   }
   return undefined
 }
 
-const windowButtons = `[...document.querySelectorAll('.updating .btn')].map((item) => item.textContent.trim())`
-const windowLine = `(document.querySelector('.updating-line')?.textContent ?? '')`
-const windowPercent = `(document.querySelector('.updating-progress')?.value ?? -1)`
+const screenLine = `(document.querySelector('.start-line')?.textContent ?? '')`
+const screenPercent = `Number(document.querySelector('.start-bar')?.getAttribute('aria-valuenow') ?? -1)`
 
 async function shootWindow(shown, name) {
   const folder = process.env.BRITA_SCREENSHOT
@@ -253,75 +258,79 @@ function keptInstaller() {
   return files.find((file) => file.endsWith(INSTALLER))
 }
 
-async function openAutoWindow() {
-  const shown = await waitForUpdateWindow()
-  report(shown !== undefined, 'at start the update window opens by itself')
+async function openStartScreen() {
+  const shown = await waitForWindow(0)
+  report(shown !== undefined && shown.getTitle() === 'Updating Kira Music', 'at start the start screen opens first', shown?.getTitle())
   if (shown === undefined) return undefined
   const look = (expression) => shown.webContents.executeJavaScript(expression)
-  report((await look(`document.querySelector('.updating h1')?.textContent`)) === UPDATE_TITLE, `the window says "${UPDATE_TITLE}"`)
-  const progress = await waitFor(look, `${windowPercent} > 0 && ${windowPercent} < 100`, 20000)
-  report(progress, 'the window shows the download between 0 and 100 percent', `${await look(windowPercent)} | ${await look(windowLine)}`)
-  report((await look(windowLine)) === 'Downloading version 99.0.0.', 'the window names the new version', await look(windowLine))
-  const buttons = await look(windowButtons)
-  report(buttons.length === 1 && buttons[0] === 'Cancel', 'during the download only Cancel is offered', buttons.join(', '))
-  await shootWindow(shown, 'update-window-downloading')
+  const parts = await look(`({ logo: document.querySelector('.start-logo') !== null, cross: document.querySelector('.start-close') !== null, bar: document.querySelector('.start-bar') !== null, background: getComputedStyle(document.body).backgroundColor })`)
+  report(parts.logo && parts.cross && parts.bar && parts.background === 'rgb(0, 0, 0)', 'the screen is black with the logo, the bar and a cross', JSON.stringify(parts))
   return { shown, look }
 }
 
-async function checkAuto() {
-  const opened = await openAutoWindow()
-  if (opened === undefined) return
-  const { look } = opened
-  const ready = await waitFor(look, `${windowLine} === 'Version 99.0.0 is ready. Restart to install it.'`, 30000)
-  report(ready, 'when the download is done the window offers the restart', await look(windowLine))
-  const buttons = await look(windowButtons)
-  report(buttons.join(', ') === 'Restart, Cancel', 'Restart appears beside Cancel', buttons.join(', '))
-  await shootWindow(opened.shown, 'update-window-ready')
-  const kept = keptInstaller()
-  report(kept !== undefined && fs.statSync(path.join(cacheDir, kept)).size === installer.length, 'the whole installer was downloaded')
-  const { autoUpdater } = require('electron-updater')
-  let calls = 0
-  autoUpdater.quitAndInstall = () => { calls++ }
-  await look(`[...document.querySelectorAll('.updating .btn')].find((item) => item.textContent.trim() === 'Restart').click()`)
-  await sleep(500)
-  report(calls === 1, 'Restart asks the updater to install and start the new version, once (stubbed, nothing runs)', `${calls} calls`)
+async function waitForDownload(screen) {
+  const progress = await waitFor(screen.look, `${screenPercent} > 0 && ${screenPercent} < 100`, 20000)
+  report(progress, 'the bar shows the download between 0 and 100 percent', `${await screen.look(screenPercent)} | ${await screen.look(screenLine)}`)
+  report((await screen.look(screenLine)) === 'Updating Kira Music...', 'the screen says "Updating Kira Music..."', await screen.look(screenLine))
+  await shootWindow(screen.shown, 'start-screen-updating')
 }
 
-async function checkAutoCancel(page) {
-  const opened = await openAutoWindow()
-  if (opened === undefined) return
-  const { shown, look } = opened
-  const { autoUpdater } = require('electron-updater')
-  let calls = 0
-  autoUpdater.quitAndInstall = () => { calls++ }
-  await look(`[...document.querySelectorAll('.updating .btn')].find((item) => item.textContent.trim() === 'Cancel').click()`)
-  const closed = await waitFor(async () => shown.isDestroyed(), true, 3000)
-  report(closed, 'Cancel closes the update window')
+async function checkStartNone() {
+  const screen = await openStartScreen()
+  if (screen === undefined) return
+  const shownAt = Date.now()
+  report((await screen.look(screenLine)) === 'Looking for updates...', 'while it looks, the screen says "Looking for updates..."', await screen.look(screenLine))
+  await shootWindow(screen.shown, 'start-screen-looking')
+  const main = await waitForWindow(1)
+  const waited = Date.now() - shownAt
+  report(main !== undefined, 'with nothing new the app opens by itself')
+  report(waited >= 500 && waited < 6000, 'the screen shows only briefly', `${waited} ms`)
+  report(screen.shown.isDestroyed(), 'the start screen is gone')
+  report(requested.includes('latest.yml') && !requested.includes(INSTALLER), 'it looked at the server and downloaded nothing', requested.join(', '))
+  if (main === undefined) return
+  const page = await mainPage(main)
+  await sleep(1500)
+  report(!(await page(hasBanner)), 'no banner in the app')
+}
+
+async function checkStart() {
+  const screen = await openStartScreen()
+  if (screen === undefined) return
+  await waitForDownload(screen)
+  const installed = await waitFor(async () => installs.length > 0, true, 30000)
+  report(installed && installs.length === 1, 'when the download is done it installs by itself, once (stubbed, nothing runs)', `${installs.length} calls`)
+  report(JSON.stringify(installs[0]) === '[true,true]', 'the install is quiet and starts the new version afterwards', JSON.stringify(installs[0]))
+  const kept = keptInstaller()
+  report(kept !== undefined && fs.statSync(path.join(cacheDir, kept)).size === installer.length, 'the whole installer was downloaded')
+  report(opened.length === 1, 'the old version never opened its main window', `${opened.length} windows`)
+  await screen.look(`document.querySelector('.start-close').click()`)
+  await sleep(1000)
+  report(opened.length === 1 && installs.length === 1, 'the cross after the install started changes nothing')
+}
+
+async function checkStartCross() {
+  const screen = await openStartScreen()
+  if (screen === undefined) return
+  await waitForDownload(screen)
+  await screen.look(`document.querySelector('.start-close').click()`)
+  const main = await waitForWindow(1, 5000)
+  report(main !== undefined, 'the cross opens the old version')
+  report(screen.shown.isDestroyed(), 'the start screen is gone')
   // The rest of the installer would arrive within about four seconds; it must not.
   await sleep(5000)
   report(keptInstaller() === undefined, 'the download stopped and no installer was kept')
-  report(calls === 0, 'nothing is installed')
-  report(!mainWindow.isDestroyed() && mainWindow.isVisible(), 'the old version keeps running')
-  const offered = await waitFor(page, `${bannerText} === 'Version 99.0.0 is available. Download and restart?'`, 3000)
+  report(installs.length === 0, 'nothing is installed')
+  if (main === undefined) return
+  const page = await mainPage(main)
+  report(!main.isDestroyed() && main.isVisible(), 'the old version keeps running')
+  const offered = await waitFor(page, `${bannerText} === 'Version 99.0.0 is available. Download and restart?'`, 5000)
   report(offered, 'the banner still offers the new version', await page(bannerText))
 }
 
 // ---------- start ----------
 
-async function main() {
-  const automatic = scenario === 'auto' || scenario === 'autocancel'
-  if (automatic) fs.writeFileSync(path.join(base, 'userData', 'settings.json'), JSON.stringify({ autoUpdate: true }))
-  if (scenario !== 'offline') {
-    const port = await startServer(() => (scenario === 'same' ? app.getVersion() : '99.0.0'))
-    process.env.BRITA_UPDATE_URL = `http://127.0.0.1:${port}/`
-  } else {
-    // A port nobody listens on: the connection is refused at once.
-    process.env.BRITA_UPDATE_URL = 'http://127.0.0.1:9/'
-  }
-  const created = new Promise((resolve) => app.once('browser-window-created', (_event, window) => resolve(window)))
-  require(path.join(__dirname, '../out/main/index.js'))
-  await app.whenReady()
-  const window = await created
+/** Moves the main window out of the way (to a second screen if there is one) and waits for its page. */
+async function mainPage(window) {
   mainWindow = window
   window.setIgnoreMouseEvents(true)
   const { screen } = require('electron')
@@ -333,15 +342,49 @@ async function main() {
     window.blur()
   }
   if (window.webContents.isLoading()) await new Promise((resolve) => window.webContents.once('did-finish-load', resolve))
-  const page = (expression) => window.webContents.executeJavaScript(expression)
+  return (expression) => window.webContents.executeJavaScript(expression)
+}
+
+async function runStartScreen() {
+  if (scenario === 'startnone') await checkStartNone()
+  else if (scenario === 'start') await checkStart()
+  else await checkStartCross()
+}
+
+async function main() {
+  const automatic = scenario.startsWith('start')
+  if (automatic) {
+    fs.writeFileSync(path.join(base, 'userData', 'settings.json'), JSON.stringify({ autoUpdate: true }))
+    const { autoUpdater } = require('electron-updater')
+    autoUpdater.quitAndInstall = (...args) => { installs.push(args) }
+  }
+  if (scenario !== 'offline') {
+    const port = await startServer(() => (scenario === 'same' || scenario === 'startnone' ? app.getVersion() : '99.0.0'))
+    process.env.BRITA_UPDATE_URL = `http://127.0.0.1:${port}/`
+  } else {
+    // A port nobody listens on: the connection is refused at once.
+    process.env.BRITA_UPDATE_URL = 'http://127.0.0.1:9/'
+  }
+  require(path.join(__dirname, '../out/main/index.js'))
+  await app.whenReady()
+  if (automatic) {
+    try {
+      await runStartScreen()
+    } catch (error) {
+      report(false, 'the check crashed', String(error && error.message ? error.message : error).split(/\r?\n/)[0])
+    }
+    return
+  }
+  const window = await waitForWindow(0)
+  report(window !== undefined, 'with the setting off the app opens at once')
+  if (window === undefined) return
+  const page = await mainPage(window)
 
   try {
     if (scenario === 'newer') {
       await checkNewer(page)
       await checkRestartButton(page)
     } else if (scenario === 'same') await checkSame(page)
-    else if (scenario === 'auto') await checkAuto()
-    else if (scenario === 'autocancel') await checkAutoCancel(page)
     else await checkOffline(page)
   } catch (error) {
     report(false, 'the check crashed', String(error && error.message ? error.message : error).split(/\r?\n/)[0])

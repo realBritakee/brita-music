@@ -367,7 +367,7 @@ function UpdateSettings() {
       <ChoiceField
         id="setting-auto-update"
         label="Install updates automatically"
-        hint="A new version found at start downloads by itself in a small window. It is installed only when you press Restart there."
+        hint="A new version found at start is downloaded and installed before Kira Music opens. The cross on that screen skips it."
         value={autoUpdate ? 'on' : 'off'}
         options={AUTO_UPDATE_OPTIONS}
         onChange={(value) => setPreference('autoUpdate', value === 'on')}

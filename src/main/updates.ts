@@ -15,7 +15,8 @@ export interface UpdaterLike {
   on(event: 'error', listener: (error: Error) => void): unknown
   checkForUpdates(): Promise<{ cancellationToken?: Cancellable } | null>
   downloadUpdate(token?: Cancellable): Promise<unknown>
-  quitAndInstall(): void
+  /** `isSilent` runs the installer without its own window; `isForceRunAfter` then starts the new version. */
+  quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void
 }
 
 export const CHECK_FAILED = 'Kira Music could not look for updates. Check your internet connection and try again.'
@@ -31,7 +32,8 @@ export interface Updates {
   download(): Promise<void>
   /** Stops a running download; the version stays on offer. Does nothing at any other time. */
   cancel(): void
-  install(): void
+  /** Installs a downloaded version. `quiet` installs without the installer's window and starts the new version. */
+  install(quiet?: boolean): void
 }
 
 /**
@@ -115,19 +117,74 @@ export function createUpdates(updater: UpdaterLike, report: (state: UpdateState)
       token.cancel()
       set({ kind: 'available', version: current.version })
     },
-    install() {
-      if (current.kind === 'ready') updater.quitAndInstall()
+    install(quiet = false) {
+      if (current.kind !== 'ready') return
+      if (quiet) updater.quitAndInstall(true, true)
+      else updater.quitAndInstall()
     },
   }
 }
 
+/** The start screen shows at least this long when there is nothing new, so it does not just flicker. */
+export const START_SCREEN_MIN_MS = 1000
+/** A look that takes longer than this (a slow or hanging connection) no longer holds the app back. */
+export const START_LOOK_LIMIT_MS = 10000
+
+export interface StartScreenDeps {
+  showScreen(): void
+  /** Closes the start screen without counting as the person's cross. */
+  closeScreen(): void
+  openApp(): void
+  wait(ms: number): Promise<void>
+  now(): number
+}
+
+export interface StartUpdate {
+  /** Shows the start screen, looks for a new version and downloads and installs it, or opens the app. */
+  run(): Promise<void>
+  /** The person's cross (or Alt+F4): stops the update and opens the app. Does nothing once the app is open. */
+  cross(): void
+}
+
 /**
- * The look at start. With "Install updates automatically" on, a version it finds is downloaded at once
- * and `show` opens the update window first; installing still waits for the person's "Restart".
+ * The update at start with "Install updates automatically" on (Step 6g-2): a start screen before the main window.
+ * A newer version is downloaded and installed, and the new version starts by itself; otherwise the app opens.
  */
-export async function firstLook(updates: Updates, automatic: () => boolean, show: () => void): Promise<void> {
-  await updates.checkQuietly()
-  if (!automatic() || updates.state().kind !== 'available') return
-  show()
-  await updates.download()
+export function createStartUpdate(updates: Updates, deps: StartScreenDeps): StartUpdate {
+  /** True once the app was opened or the installer was started; nothing else may happen after that. */
+  let done = false
+  const openApp = (): void => {
+    if (done) return
+    done = true
+    // The main window opens before the screen closes, so the app never has no window (which would quit it).
+    deps.openApp()
+    deps.closeScreen()
+  }
+
+  return {
+    async run() {
+      deps.showScreen()
+      const started = deps.now()
+      await Promise.race([updates.checkQuietly(), deps.wait(START_LOOK_LIMIT_MS)])
+      if (done) return
+      if (updates.state().kind !== 'available') {
+        await deps.wait(Math.max(0, START_SCREEN_MIN_MS - (deps.now() - started)))
+        openApp()
+        return
+      }
+      await updates.download()
+      if (done) return
+      if (updates.state().kind !== 'ready') {
+        openApp()
+        return
+      }
+      done = true
+      updates.install(true)
+    },
+    cross() {
+      if (done) return
+      updates.cancel()
+      openApp()
+    },
+  }
 }

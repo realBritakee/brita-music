@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
-import { CHECK_FAILED, createUpdates, DOWNLOAD_FAILED, firstLook, NOT_INSTALLED, type UpdaterLike } from '../src/main/updates.ts'
+import { CHECK_FAILED, createStartUpdate, createUpdates, DOWNLOAD_FAILED, NOT_INSTALLED, START_LOOK_LIMIT_MS, START_SCREEN_MIN_MS, type UpdaterLike } from '../src/main/updates.ts'
 import type { UpdateState } from '../src/shared/types.ts'
 
 /** Stands in for electron-updater's cancellation token. */
@@ -65,8 +65,12 @@ class FakeUpdater extends EventEmitter {
     return []
   }
 
-  quitAndInstall(): void {
+  /** The arguments of every install call: `[isSilent, isForceRunAfter]`. */
+  installArgs: unknown[][] = []
+
+  quitAndInstall(...args: unknown[]): void {
     this.installs++
+    this.installArgs.push(args)
   }
 }
 
@@ -235,25 +239,83 @@ test('a download after a cancel looks again for a fresh token and completes', as
   assert.deepEqual(updates.state(), { kind: 'ready', version: '0.3.0' })
 })
 
-test('the look at start downloads by itself and opens the window only with the setting on and a new version', async () => {
-  const off = setup()
-  off.updater.latest = '0.3.0'
-  let shown = 0
-  await firstLook(off.updates, () => false, () => shown++)
-  assert.equal(shown, 0)
-  assert.equal(off.updater.downloads, 0)
-  assert.deepEqual(off.updates.state(), { kind: 'available', version: '0.3.0' })
+test('install asks for a quiet install that starts the new version only when told to', async () => {
+  const { updater, updates } = setup()
+  updater.latest = '0.3.0'
+  await updates.checkQuietly()
+  await updates.download()
+  updates.install()
+  updates.install(true)
+  assert.deepEqual(updater.installArgs, [[], [true, true]])
+})
 
-  const nothing = setup()
-  await firstLook(nothing.updates, () => true, () => shown++)
-  assert.equal(shown, 0)
-  assert.equal(nothing.updater.downloads, 0)
+/** The start screen's surroundings: every step is written into `log`; waiting is instant and counted. */
+function startSetup() {
+  const base = setup()
+  const log: string[] = []
+  const waits: number[] = []
+  let clock = 0
+  const start = createStartUpdate(base.updates, {
+    showScreen: () => log.push('show'),
+    closeScreen: () => log.push('close'),
+    openApp: () => log.push('app'),
+    wait: async (ms) => { waits.push(ms) },
+    now: () => (clock += 100),
+  })
+  return { ...base, log, waits, start }
+}
 
-  const on = setup()
-  on.updater.latest = '0.3.0'
-  await firstLook(on.updates, () => true, () => shown++)
-  assert.equal(shown, 1)
-  assert.equal(on.updater.downloads, 1)
-  assert.deepEqual(on.updates.state(), { kind: 'ready', version: '0.3.0' })
-  assert.equal(on.updater.installs, 0, 'installing still waits for Restart')
+test('the start screen opens the app after a short moment when there is nothing new', async () => {
+  const { updater, log, waits, start } = startSetup()
+  await start.run()
+  assert.deepEqual(log, ['show', 'app', 'close'], 'the main window opens before the screen closes')
+  assert.equal(updater.downloads, 0)
+  assert.equal(waits.at(-1), START_SCREEN_MIN_MS - 100, 'the screen stays for the rest of its short moment')
+})
+
+test('the start screen downloads a new version and installs it quietly, without opening the old app', async () => {
+  const { updater, log, start } = startSetup()
+  updater.latest = '0.3.0'
+  await start.run()
+  assert.deepEqual(log, ['show'])
+  assert.equal(updater.downloads, 1)
+  assert.deepEqual(updater.installArgs, [[true, true]])
+  start.cross()
+  assert.deepEqual(log, ['show'], 'a cross after the installer started changes nothing')
+})
+
+test('the cross during the download stops it and opens the old app once, and nothing is installed', async () => {
+  const { updater, updates, log, start } = startSetup()
+  updater.latest = '0.3.0'
+  updater.holding = true
+  const running = start.run()
+  while (updates.state().kind !== 'downloading') await new Promise((resolve) => setImmediate(resolve))
+  start.cross()
+  start.cross()
+  assert.equal(updater.tokens.at(-1)?.cancelled, true)
+  updater.hold?.()
+  await running
+  assert.deepEqual(log, ['show', 'app', 'close'])
+  assert.equal(updater.installs, 0)
+  assert.deepEqual(updates.state(), { kind: 'available', version: '0.3.0' }, 'the banner can still offer it')
+})
+
+test('a failed look or download opens the app, and a look that hangs no longer holds it back', async () => {
+  const failedLook = startSetup()
+  failedLook.updater.checkError = new Error('offline')
+  await failedLook.start.run()
+  assert.deepEqual(failedLook.log, ['show', 'app', 'close'])
+
+  const failedDownload = startSetup()
+  failedDownload.updater.latest = '0.3.0'
+  failedDownload.updater.downloadError = new Error('broken')
+  await failedDownload.start.run()
+  assert.deepEqual(failedDownload.log, ['show', 'app', 'close'])
+  assert.equal(failedDownload.updater.installs, 0)
+
+  const hanging = startSetup()
+  hanging.updater.checkForUpdates = () => new Promise(() => undefined)
+  await hanging.start.run()
+  assert.deepEqual(hanging.log, ['show', 'app', 'close'])
+  assert.equal(hanging.waits[0], START_LOOK_LIMIT_MS)
 })

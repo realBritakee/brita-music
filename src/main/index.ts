@@ -47,7 +47,8 @@ import { createThumbar, type ThumbarController } from './thumbar.ts'
 import { createTrayController } from './tray.ts'
 import { sanitizeReport } from './trayMenu.ts'
 import { startUpdates } from './updateSetup.ts'
-import { createUpdateWindow } from './updateWindow.ts'
+import { createStartScreen } from './updateWindow.ts'
+import { createStartUpdate, type StartUpdate } from './updates.ts'
 import { createWatcher } from './watch.ts'
 import { DEFAULT_SIZE, loadWindowState, MIN_HEIGHT, MIN_WIDTH, saveWindowState, type WindowState } from './windowState.ts'
 import type { CreateResult, DropResult, Library, MediaKey, Progress } from '../shared/types.ts'
@@ -78,7 +79,7 @@ let songs: SongDownload | null = null
 let adblock: Blocker | null = null
 /** The start page chosen in the settings; '' means YouTube. */
 let homePage = ''
-/** "Install updates automatically": a version found at start downloads by itself in the update window. */
+/** "Install updates automatically": the start screen installs a newer version before the app opens. */
 let autoUpdate = false
 /** The floating download menu over the Browser page. */
 let mediaMenu: MediaMenu | null = null
@@ -562,18 +563,19 @@ app.whenReady().then(async () => {
   ipcMain.handle('history:load', () => loadHistory(historyFile()))
   ipcMain.on('history:save', (_event, data: unknown) => storeHistory(data))
   ipcMain.handle('app:data-folder', () => app.getPath('userData'))
-  const { updates, lookAtStart } = startUpdates((state) => {
+  const { updates, canLook, lookLater } = startUpdates((state) => {
     for (const open of BrowserWindow.getAllWindows()) open.webContents.send('update:state', state)
   })
-  const updateWindow = createUpdateWindow({
+  /** Set only while the start screen of an automatic update runs. */
+  let startUpdate: StartUpdate | null = null
+  const startScreen = createStartScreen({
     preload: path.join(__dirname, '../preload/index.js'),
     load(window) {
       const devUrl = process.env['ELECTRON_RENDERER_URL']
       if (devUrl) void window.loadURL(`${devUrl}/update.html`)
       else void window.loadFile(path.join(__dirname, '../renderer/update.html'))
     },
-    anchor: () => mainWindow,
-    onClose: () => updates.cancel(),
+    onCross: () => startUpdate?.cross(),
   })
   const fromMainWindow = (sender: WebContents): boolean => mainWindow !== null && sender === mainWindow.webContents
   /** The main window or the floating download menu: both are the app's own pages. */
@@ -845,8 +847,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('update:check', () => updates.check())
   ipcMain.handle('update:download', () => updates.download())
   ipcMain.handle('update:install', () => updates.install())
-  // The update window's Cancel: a running download stops; a finished one waits for the next start.
-  ipcMain.handle('update:cancel', () => updateWindow.close())
+  // The start screen's cross: the update stops and the app opens.
+  ipcMain.handle('update:cancel', () => startUpdate?.cross())
   const ublock = startUblock(ublockShim, (state) => {
     if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send('adblock:state', state)
   })
@@ -865,45 +867,65 @@ app.whenReady().then(async () => {
   } catch (error) {
     console.error('Could not read the settings at start', error)
   }
-  lookAtStart({ automatic: () => autoUpdate, show: () => updateWindow.open() })
-  const window = createWindow()
-  mainWindow = window
-  // Only the app check may change the start page (and only in a development run, never in the installed program).
-  const testHome = app.isPackaged ? undefined : process.env['BRITA_TEST_BROWSER_HOME']
-  browser = createBrowserPane(window, {
-    home: () => homePage || (testHome ?? HOME_URL),
-    pages: savedPages,
-    media,
-    onTab: ublock.watchTab,
-    onState: (state) => {
-      songs?.pageChanged()
-      autoCollect.pageShown(shownAddress())
-      pageCard.refresh()
-      if (!window.isDestroyed()) window.webContents.send('browser:state', state)
-    },
-    onPageClick: () => mediaMenu?.close(),
+  if (!autoUpdate || !canLook) {
+    openApp()
+    lookLater()
+    return
+  }
+  // "Install updates automatically": the start screen comes first and opens the app only when no update installs.
+  startUpdate = createStartUpdate(updates, {
+    showScreen: () => startScreen.open(),
+    closeScreen: () => startScreen.close(),
+    openApp,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    now: () => Date.now(),
   })
-  mediaMenu = createMediaMenu(window, {
-    preload: path.join(__dirname, '../preload/index.js'),
-    load(contents) {
-      const devUrl = process.env['ELECTRON_RENDERER_URL']
-      if (devUrl) void contents.loadURL(`${devUrl}/media.html`)
-      else void contents.loadFile(path.join(__dirname, '../renderer/media.html'))
-    },
-    onClose: () => undefined,
+  startUpdate.run().catch((error: unknown) => {
+    console.error('The update at start failed', error)
+    startUpdate?.cross()
   })
-  video = createVideoRemote(() => browser?.contents() ?? null, (state) => {
-    if (!window.isDestroyed()) window.webContents.send('video:state', state)
-  })
-  window.on('closed', () => video?.stop())
-  // The music plays in the main window, so a mini player without it would show a song that is gone.
-  window.on('closed', () => mini.close())
-  thumbar = createThumbar(window, {
-    previous: () => sendMediaKey('previous'),
-    'play-pause': () => sendMediaKey('play-pause'),
-    next: () => sendMediaKey('next'),
-  })
-  if (USE_GLOBAL_MEDIA_KEYS) registerMediaKeys(window)
+
+  /** The main window and everything that lives in it. Called once, at start or after the start screen. */
+  function openApp(): void {
+    const window = createWindow()
+    mainWindow = window
+    // Only the app check may change the start page (and only in a development run, never in the installed program).
+    const testHome = app.isPackaged ? undefined : process.env['BRITA_TEST_BROWSER_HOME']
+    browser = createBrowserPane(window, {
+      home: () => homePage || (testHome ?? HOME_URL),
+      pages: savedPages,
+      media,
+      onTab: ublock.watchTab,
+      onState: (state) => {
+        songs?.pageChanged()
+        autoCollect.pageShown(shownAddress())
+        pageCard.refresh()
+        if (!window.isDestroyed()) window.webContents.send('browser:state', state)
+      },
+      onPageClick: () => mediaMenu?.close(),
+    })
+    mediaMenu = createMediaMenu(window, {
+      preload: path.join(__dirname, '../preload/index.js'),
+      load(contents) {
+        const devUrl = process.env['ELECTRON_RENDERER_URL']
+        if (devUrl) void contents.loadURL(`${devUrl}/media.html`)
+        else void contents.loadFile(path.join(__dirname, '../renderer/media.html'))
+      },
+      onClose: () => undefined,
+    })
+    video = createVideoRemote(() => browser?.contents() ?? null, (state) => {
+      if (!window.isDestroyed()) window.webContents.send('video:state', state)
+    })
+    window.on('closed', () => video?.stop())
+    // The music plays in the main window, so a mini player without it would show a song that is gone.
+    window.on('closed', () => mini.close())
+    thumbar = createThumbar(window, {
+      previous: () => sendMediaKey('previous'),
+      'play-pause': () => sendMediaKey('play-pause'),
+      next: () => sendMediaKey('next'),
+    })
+    if (USE_GLOBAL_MEDIA_KEYS) registerMediaKeys(window)
+  }
 })
 
 app.on('will-quit', () => {

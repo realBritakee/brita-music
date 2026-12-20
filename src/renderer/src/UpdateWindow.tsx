@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { X } from 'lucide-react'
 import type { UpdateState } from '../../shared/types'
 
 /** The update check's state, as the main process reports it. This page never downloads anything itself. */
@@ -20,40 +21,46 @@ function useUpdateState(): UpdateState {
   return state
 }
 
-/** One plain line under the title for each state the window can show. */
+/** The one line under the logo. */
 function lineFor(state: UpdateState): string {
   switch (state.kind) {
-    case 'downloading': return `Downloading version ${state.version}.`
-    case 'ready': return `Version ${state.version} is ready. Restart to install it.`
-    case 'available': return state.problem ?? `Version ${state.version} is waiting.`
-    case 'error': return state.message
-    default: return 'Looking for the new version.'
+    case 'downloading': return 'Updating Kira Music...'
+    case 'ready': return 'Installing Kira Music...'
+    default: return 'Looking for updates...'
   }
 }
 
-const cancel = () => void window.brita.cancelUpdate()
+function percentOf(state: UpdateState): number {
+  if (state.kind === 'downloading') return state.percent
+  if (state.kind === 'ready') return 100
+  return 0
+}
 
-/** The small window of an automatic update: version, progress, Cancel, and Restart once the download is complete. */
+/** The K logo of the app icon, drawn as an outline. */
+function LogoOutline() {
+  return (
+    <svg className="start-logo" viewBox="0 0 512 512" aria-hidden="true">
+      <rect x="16" y="16" width="480" height="480" rx="76" />
+      <path d="M175 128 L240 128 L219 226 L330 128 L397 128 L290 236 L352 383 L284 383 L235 281 L203 310 L187 383 L123 383 Z" />
+    </svg>
+  )
+}
+
+const cross = () => void window.brita.cancelUpdate()
+
+/** The start screen of an automatic update: logo, one line, the progress bar and a cross to skip it. */
 export function UpdateWindow() {
   const state = useUpdateState()
-  const percent = state.kind === 'downloading' ? state.percent : state.kind === 'ready' ? 100 : 0
-  const failed = state.kind === 'error' || (state.kind === 'available' && state.problem !== undefined)
+  const percent = percentOf(state)
   return (
-    <main className="updating">
-      <h1>Updating Kira Music</h1>
-      <p className={failed ? 'updating-line updating-problem' : 'updating-line'} role="status">{lineFor(state)}</p>
-      <div className="updating-bar">
-        <progress className="updating-progress" max={100} value={percent} aria-label="Download progress" />
-        <span className="updating-percent">{percent} %</span>
-      </div>
-      <div className="updating-buttons">
-        {state.kind === 'available' && state.problem !== undefined && (
-          <button type="button" className="btn btn-secondary" onClick={() => void window.brita.downloadUpdate()}>Try again</button>
-        )}
-        {state.kind === 'ready' && (
-          <button type="button" className="btn btn-primary" onClick={() => void window.brita.installUpdate()}>Restart</button>
-        )}
-        <button type="button" className="btn btn-secondary" onClick={cancel}>Cancel</button>
+    <main className="start">
+      <button type="button" className="start-close" aria-label="Skip the update and open Kira Music" title="Skip the update" onClick={cross}>
+        <X size={18} strokeWidth={2} />
+      </button>
+      <LogoOutline />
+      <p className="start-line" role="status">{lineFor(state)}</p>
+      <div className="start-bar" role="progressbar" aria-label="Update progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+        <div className="start-fill" style={{ width: `${percent}%` }} />
       </div>
     </main>
   )
