@@ -33,3 +33,88 @@
 :root[data-theme='pro'] .set-group-title { font-size: 15px; letter-spacing: 0; text-transform: none; color: var(--text); }
 :root[data-theme='pro'] .set-head h2 { font-size: 28px; }
 :root[data-theme='pro'] .set-search input { border-color: var(--border); }
+
+/* ---------- Step 6h-3: the other pages ----------
+   pro.css loads before app.css, so every rule here starts with the root selector to win. */
+
+/* Sidebar rows: inset rows with a fill when hovered or active; the accent bar sits at the window edge. */
+:root[data-theme='pro'] .s-item,
+:root[data-theme='pro'] .s-page,
+:root[data-theme='pro'] .s-action {
+  width: calc(100% - 24px);
+  height: 38px;
+  margin: 1px 12px;
+  padding: 0 16px;
+  border-radius: var(--rad-sm);
+  font-size: 14px;
+}
+:root[data-theme='pro'] .s-item:hover,
+:root[data-theme='pro'] .s-page:hover,
+:root[data-theme='pro'] .s-action:hover,
+:root[data-theme='pro'] .s-fold:hover { background: var(--surface-hover); }
+:root[data-theme='pro'] .s-item.on,
+:root[data-theme='pro'] .s-page.on { background: var(--surface); }
+:root[data-theme='pro'] .s-item.on::before { left: -12px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 2px 2px 0; }
+:root[data-theme='pro'] .s-page.on::before { content: ''; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 2px 2px 0; background: var(--accent); }
+:root[data-theme='pro'] .s-page { position: relative; }
+:root[data-theme='pro'] .s-item .i { width: 26px; height: 26px; padding: 5px; }
+:root[data-theme='pro'] .s-action .i { width: 26px; height: 26px; padding: 5px; }
+:root[data-theme='pro'] .s-group { margin: 24px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
+:root[data-theme='pro'] .side.folded .s-item,
+:root[data-theme='pro'] .side.folded .s-page,
+:root[data-theme='pro'] .side.folded .s-action { padding: 0; }
+
+/* Buttons: sentence case, calm frames. Sizes stay as each page sets them. */
+:root[data-theme='pro'] .btn { letter-spacing: 0; text-transform: none; font-size: 14px; }
+:root[data-theme='pro'] .btn-secondary { background: var(--surface); border-color: var(--border); }
+:root[data-theme='pro'] .btn-secondary:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+:root[data-theme='pro'] .btn:disabled { background: transparent; color: var(--text-3); border-color: var(--border); }
+:root[data-theme='pro'] .btn-small,
+:root[data-theme='pro'] .transfer .btn,
+:root[data-theme='pro'] .transfer-clear,
+:root[data-theme='pro'] .collect-tools .btn { font-size: 13px; }
+/* Toolbar icon buttons (Browser bar) are framed squares; icon buttons inside rows stay frameless. */
+:root[data-theme='pro'] .browse-btn { width: 34px; height: 34px; }
+:root[data-theme='pro'] .icon-btn:hover,
+:root[data-theme='pro'] .ctl:hover { background: var(--surface-hover); }
+:root[data-theme='pro'] .badge { border-radius: 4px; font-family: var(--f-mono); font-weight: 600; letter-spacing: 0.08em; }
+:root[data-theme='pro'] .link-btn { text-decoration: none; }
+:root[data-theme='pro'] .link-btn:hover { text-decoration: underline; }
+
+/* Fields and list buttons: search fields in --raised, lists in --surface with a bold value. */
+:root[data-theme='pro'] .field input,
+:root[data-theme='pro'] .browse-address { background: var(--raised); border-color: var(--border); }
+:root[data-theme='pro'] .field input:hover,
+:root[data-theme='pro'] .browse-address:hover { border-color: var(--border-strong); }
+:root[data-theme='pro'] .field select,
+:root[data-theme='pro'] .format-select { background: var(--surface); border-color: var(--border); font-size: 13px; font-weight: 700; letter-spacing: 0; }
+:root[data-theme='pro'] .field select:hover,
+:root[data-theme='pro'] .format-select:hover { border-color: var(--border-strong); }
+:root[data-theme='pro'] .collect-fixed { letter-spacing: 0; font-size: 13px; }
+:root[data-theme='pro'] .field label { letter-spacing: 0.08em; }
+
+/* Page headers: 28 px title with one grey line under it. */
+:root[data-theme='pro'] .view-head h1 { font-size: 28px; }
+:root[data-theme='pro'] .view-head p { font-size: 14px; color: var(--text-2); }
+
+/* Lists and rows. */
+:root[data-theme='pro'] .songs-head { letter-spacing: 0.08em; }
+:root[data-theme='pro'] .song.on { background: var(--surface); border-color: var(--border); }
+:root[data-theme='pro'] .queue-title h2 { font-size: 15px; letter-spacing: 0; text-transform: none; }
+:root[data-theme='pro'] .queue-head { padding: 18px 16px 12px; }
+:root[data-theme='pro'] .history-list { flex: 0 1 auto; margin: 0 16px 16px; padding: 0 14px; background: var(--raised); border: 1px solid var(--border); border-radius: var(--rad-md); }
+:root[data-theme='pro'] .history-item { padding: 10px 0; }
+:root[data-theme='pro'] .history-item:last-child { border-bottom: 0; }
+:root[data-theme='pro'] .transfer:hover { border-color: var(--border-strong); }
+:root[data-theme='pro'] .collect-pic { border-radius: var(--rad-xs); }
+:root[data-theme='pro'] .tile-name { font-weight: 700; color: var(--text); }
+:root[data-theme='pro'] .ctx-item,
+:root[data-theme='pro'] .out-item,
+:root[data-theme='pro'] .sleep-item { font-size: 13px; }
+
+/* Browser tabs and bookmarks: only the shown tab is framed; the others show a fill on hover. */
+:root[data-theme='pro'] .tab { background: transparent; border-color: transparent; }
+:root[data-theme='pro'] .tab:hover { background: var(--surface-hover); }
+:root[data-theme='pro'] .tab.on { background: var(--raised); border-color: var(--border); box-shadow: inset 0 2px 0 var(--accent); }
+:root[data-theme='pro'] .bm { background: transparent; border-color: transparent; }
+:root[data-theme='pro'] .bm:hover { background: var(--surface-hover); border-color: var(--border); }
