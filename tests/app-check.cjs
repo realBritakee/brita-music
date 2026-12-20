@@ -1917,9 +1917,11 @@ async function songMenuChecks(page, clipboard) {
   report(await waitFor(page, menuGone, 3000), 'Escape closes the menu')
   report(await page(focusedSongIs('tone-mp3')), 'the focus goes back to the song row after Escape')
 
-  await showMenu(page, 'tone-mp3')
-  await showMenu(page, 'Wild Hunt')
-  report((await page(`document.querySelectorAll('.ctx-menu').length`)) === 1, 'a second right-click moves the menu instead of opening another')
+  const firstShown = await showMenu(page, 'tone-mp3')
+  const secondShown = await showMenu(page, 'Wild Hunt')
+  const menus = await page(`document.querySelectorAll('.ctx-menu').length`)
+  const later = menus === 1 ? menus : await (async () => { await sleep(1000); return page(`document.querySelectorAll('.ctx-menu').length`) })()
+  report(menus === 1, 'a second right-click moves the menu instead of opening another', `first ${firstShown}, second ${secondShown}, menus ${menus}, after 1 s ${later}, focused window ${BrowserWindow.getFocusedWindow() !== null}`)
   await page(`window.dispatchEvent(new Event('resize'))`)
   report(await waitFor(page, menuGone, 3000), 'resizing the window closes the menu')
 
