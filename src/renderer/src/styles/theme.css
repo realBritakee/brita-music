@@ -36,11 +36,11 @@
   --border: rgba(255, 255, 255, 0.10);
   --border-strong: rgba(255, 255, 255, 0.28);
   /* Kira orange is the accent; Brita orange is the second colour (the playing song, progress). */
-  --accent: #ffa400;
+  --accent: #ff9500;
   --accent-hover: #ffb933;
   --accent-tint: #322817;
-  --accent-line: rgba(255, 164, 0, 0.38);
-  --accent-soft: rgba(255, 164, 0, 0.12);
+  --accent-line: rgba(255, 149, 0, 0.38);
+  --accent-soft: rgba(255, 149, 0, 0.12);
   --accent-2: #FF6F00;
   --accent-2-line: rgba(255, 111, 0, 0.38);
   --accent-2-soft: rgba(255, 111, 0, 0.12);
@@ -75,7 +75,7 @@ h1 { margin: 0; line-height: 1.15; font-family: var(--f-head); font-weight: 700;
 p { margin: 0; }
 ol { margin: 0; padding: 0; list-style: none; }
 svg { display: block; }
-::selection { background: rgba(255, 164, 0, 0.35); }
+::selection { background: rgba(255, 149, 0, 0.35); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--rad-xs); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: #33343a; border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
