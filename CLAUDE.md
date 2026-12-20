@@ -9,7 +9,7 @@ Brita Music: a Windows desktop player (Electron, React, TypeScript, Zustand, pla
 - `npm test`: unit tests (`node --test tests/*.test.ts`). Run files one by one with a `timeout` if it seems to hang.
 - `npm run test:app`: build, then the self-driving Electron check `tests/app-check.cjs` (two starts). It drives a real window on generated songs; do not run it while the user needs the screen.
 - `npm run test:updates`: update check against a fake local server.
-- `npm run dist`: build the installer into `dist/` (never publishes). Raise `version` in `package.json` first. Upload of the installer, `.blockmap` and `latest.yml` to a GitHub release (tag `v<version>`) is done by the user.
+- `npm run dist`: build the installer into `dist/` (never publishes). Never build it from a folder whose `node_modules` is a link (junction): 0.4.19 shipped without the packages `electron-updater` needs and did not start (2026-12-19). Packed checks must run on a copy of `app.asar` outside the project, or Node finds missing packages in the project's `node_modules`. Raise `version` in `package.json` first. Releases: `/release <version>`; Claude uploads the installer, `.blockmap` and `latest.yml` to the GitHub release `v<version>` after the tests pass.
 
 ## Layout
 
@@ -28,7 +28,6 @@ Brita Music: a Windows desktop player (Electron, React, TypeScript, Zustand, pla
 - Look: dark only, orange accent `#FF6F00`, square corners, Saira font bundled locally (no external hosts), Lucide icons. Tokens are in `src/renderer/src/styles/theme.css`.
 - Small functions, early returns, no silent catches, no new dependencies without asking.
 - Windows: write files as UTF-8 without BOM; check an Electron main-process API's signature in `electron.d.ts` before use (several return promises). `setThumbarButtons` must not get `flags: ['enabled']`.
-- Commit messages are plain, with no co-author line.
 - The app adds no `session.webRequest` listener of its own (an extension blocker then blocks nothing). Media is watched per tab through `webContents.debugger` (`mediaWatch.ts`); `waitForDebuggerOnStart: true` there froze a page with nested frames (2026-11-28).
 - Testing the blocker (2026-11-29): use a host name like `shop.brita.test` (uBlock switches generic hiding off for localhost, and blocks names starting `ads.`), class names its lists really hold (`.AdSense`, `.ad-slot`), and wait over 20 s in a hidden window. A stand-in extension needs the app's shim added, and blocks only about a second after it is loaded.
 - The app check's mini player line "always-on-top window" can fail from the PC's state (2026-11-28: a plain Electron window without app code was not on top either; cause unknown): test that with a blank window before blaming the code.
