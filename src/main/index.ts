@@ -34,12 +34,12 @@ import { isMiniKey } from './miniModel.ts'
 import { createMiniPlayer } from './miniPlayer.ts'
 import { loadCache, loadCollector, loadFavorites, loadFolders, loadHistory, loadSettings, loadSources, sanitizeFavorites, sanitizePlays, saveCache, saveCollector, saveFavorites, saveFolders, saveHistory, saveSettings, saveSources, sanitizeSettings, type Stamp } from './persist.ts'
 import { createCollector, type Collector } from './collector.ts'
-import { DEFAULT_FORMAT, isFormat } from '../shared/formats.ts'
+import { DEFAULT_FORMAT, isFormat, kindOf } from '../shared/formats.ts'
 import { COLLECTOR_MESSAGES, linksIn, sanitizeCollectorAction } from './collectorModel.ts'
 import { createAutoCollect } from './autoCollect.ts'
 import { createSources } from './sources.ts'
 import { replaceFile } from './replaceFile.ts'
-import { DOWNLOADS_FOLDER, nameFromPageTitle, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
+import { BRITA_VIDEOS, DOWNLOADS_FOLDER, nameFromPageTitle, type OwnRoots, ownFolderPlace, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
 import { createPlaylist } from './playlist.ts'
 import { buildLibrary, scanFolder, withoutVideoFolders } from './scan.ts'
 import { findSong, isSongPath } from './songActions.ts'
@@ -612,7 +612,9 @@ app.whenReady().then(async () => {
    * Where found videos and streams are saved: `Downloads` in the first video folder, as YouTube videos are (Chris,
    * 2026-12-19); without a video folder, `Videos\Brita Music` as since 0.4.
    */
-  const videosFolder = () => (videoFolders[0] === undefined ? path.join(app.getPath('videos'), 'Brita Music') : path.join(videoFolders[0], DOWNLOADS_FOLDER))
+  const videosFolder = () => (videoFolders[0] === undefined ? path.join(app.getPath('videos'), BRITA_VIDEOS) : path.join(videoFolders[0], DOWNLOADS_FOLDER))
+  /** The folders a collector entry's own folder can go into (Step 6e). */
+  const ownRoots = (): OwnRoots => ({ music: folders[0] ?? null, videos: videoFolders[0] ?? null, windowsVideos: app.getPath('videos') })
   /** Found files wait in the link collector until they are started from there. */
   const collectMedia = (entries: MediaEntry[]): void => {
     const message = collector?.addFiles(entries.map((entry) => ({
@@ -825,12 +827,20 @@ app.whenReady().then(async () => {
     picture: fetchPicture,
     report: (entries) => toUi('collector:list', entries),
     // null from the queue means "started", so it must not fall through to a message.
-    start: (link, format, title, list) => (songs === null ? SONG_MESSAGES.noStart : songs.downloadLink(link, format, title, list)),
+    start: (link, format, title, list, folder) => {
+      if (songs === null) return SONG_MESSAGES.noStart
+      const own = folder === null ? null : ownFolderPlace(kindOf(format), folder, ownRoots())
+      if (folder !== null && own === null) return SONG_MESSAGES.noMusicFolder
+      return songs.downloadLink(link, format, title, list, own)
+    },
     startFile: (entry) => {
       if (songs === null || entry.file === undefined) return SONG_MESSAGES.noStart
+      const kind = entry.file.stream === undefined ? entry.file.kind : 'video'
+      const own = entry.folder === undefined ? null : ownFolderPlace(kind, entry.folder, ownRoots())
+      if (entry.folder !== undefined && own === null) return SONG_MESSAGES.noMusicFolder
       // Videos go into Downloads of the first video folder (else the Windows Videos folder), sound into the playlist Downloads.
-      const folder = entry.file.kind === 'video' ? videosFolder() : null
-      if (entry.file.stream !== undefined) return songs.addStream({ url: entry.link, referer: entry.file.referer, name: entry.title ?? 'Video', folder: videosFolder() })
+      const folder = own?.home ?? (kind === 'video' ? videosFolder() : null)
+      if (entry.file.stream !== undefined) return songs.addStream({ url: entry.link, referer: entry.file.referer, name: entry.title ?? 'Video', folder: folder ?? videosFolder(), ...(own === null ? {} : { root: own.root }) })
       void songs.addFile({ url: entry.link, referer: entry.file.referer, name: entry.title ?? entry.file.kind, ext: entry.file.ext, folder })
       return null
     },
@@ -846,6 +856,7 @@ app.whenReady().then(async () => {
     }
     if (action.type === 'remove') collector.remove(action.links)
     else if (action.type === 'format') collector.setFormat(action.links, action.format)
+    else if (action.type === 'folder') collector.setFolder(action.links, action.name)
     else return collector.start(action.links)
     return null
   })

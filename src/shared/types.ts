@@ -336,6 +336,11 @@ export interface CollectorEntry {
    * extension. It is saved as it is (no format choice, no downloader); `format` only says video or sound.
    */
   file?: FoundFile
+  /**
+   * A folder of its own, chosen with "Save into folder…": a clean Windows folder name. Started, it is saved into
+   * `<first video folder>\<folder>` (a video) or `<first music folder>\<folder>` (sound), in place of the usual folder.
+   */
+  folder?: string
 }
 
 /** What the collector keeps of a media file found in the Browser. */
@@ -366,6 +371,8 @@ export type CollectorAction =
   | { type: 'paste' }
   | { type: 'remove' | 'start'; links: string[] }
   | { type: 'format'; links: string[]; format: DownloadFormat }
+  /** Gives the entries a folder of their own; an empty name takes it off. */
+  | { type: 'folder'; links: string[]; name: string }
 
 /** What "Download again" works on: an entry of the Downloads page, or a song file of the library. */
 export type RedownloadTarget = { type: 'download'; id: number } | { type: 'song'; path: string }

@@ -647,3 +647,19 @@ test('Download again of an MP3 file fetches an MP3 again', async () => {
   await until(() => songs.list()[0].status === 'done', 'the run ends')
   assert.equal(await readFile(file, 'utf8'), 'new')
 })
+
+test('an entry with its own folder goes there, a playlist song keeps its number, and the line names the folder', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const own = { home: path.join(r.music, 'Show'), root: r.music, where: 'the playlist “Show”' }
+  const list = { id: 'PLaaaaaaaaaaaaaa', title: 'Road trip', position: 3, total: 12 }
+  assert.equal(songs.downloadLink(link(1), 'm4a', 'Song 3', list, own), null)
+  await until(() => r.starts.length === 1, 'the helper starts')
+  assert.deepEqual(r.starts[0].args, downloadArgs(own.home, path.join(r.deps.tempFolder, '1'), link(1), 'C:\\data\\ffmpeg.exe', '03 - '), 'its own folder wins over the playlist\'s')
+  r.starts[0].print(`${FILE_TAG}|${path.join(own.home, '03 - Song 3.m4a')}`)
+  r.starts[0].end(0)
+  await until(() => songs.list()[0].status === 'done', 'it is saved')
+  assert.equal(songs.list()[0].where, 'the playlist “Show”')
+  assert.ok(existsSync(own.home), 'the folder was made inside the music folder')
+})

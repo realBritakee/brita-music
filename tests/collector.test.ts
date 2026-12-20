@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createCollector, type CollectorDeps } from '../src/main/collector.ts'
 import { COLLECTOR_MESSAGES, infoArgs, INFO_TAG, ITEM_TAG, LIST_TAG, linksIn, listArgs, MAX_ENTRIES, parseInfoLine, parseListOutput, pictureAddress, sanitizeCollector, sanitizeCollectorAction, sanitizeLinks } from '../src/main/collectorModel.ts'
-import { folderNameFor, placePrefix, playlistLink, SONG_MESSAGES } from '../src/main/songDownloadModel.ts'
+import { folderNameFor, ownFolderPlace, placePrefix, playlistLink, SONG_MESSAGES } from '../src/main/songDownloadModel.ts'
+import { ownFolderName } from '../src/shared/folderName.ts'
+import path from 'node:path'
 import { createAutoCollect } from '../src/main/autoCollect.ts'
 import { createSources } from '../src/main/sources.ts'
 import { collectorBlocks, collectorTotal, entryInfo, groupInfo } from '../src/renderer/src/collectorText.ts'
@@ -60,7 +62,7 @@ interface Rig {
   saved: CollectorEntry[][]
   reports: CollectorEntry[][]
   runs: string[]
-  started: Array<{ link: string; format: DownloadFormat; title: string | null; list?: PlaylistPlace }>
+  started: Array<{ link: string; format: DownloadFormat; title: string | null; list?: PlaylistPlace; folder?: string }>
   files: CollectorEntry[]
   over: { helper: string | null; refuse: string | null; answer: (link: string) => { code: number; stdout: string; stderr: string } }
 }
@@ -84,9 +86,9 @@ function rig(stored: CollectorEntry[] = []): Rig {
       },
       picture: async () => PICTURE,
       report: (entries) => r.reports.push(entries),
-      start: (target, format, title, list) => {
+      start: (target, format, title, list, folder) => {
         if (r.over.refuse !== null) return r.over.refuse
-        r.started.push({ link: target, format, title, ...(list === null ? {} : { list }) })
+        r.started.push({ link: target, format, title, ...(list === null ? {} : { list }), ...(folder === null ? {} : { folder }) })
         return null
       },
       startFile: (entry) => {
@@ -373,4 +375,60 @@ test('a format action from the page is checked: only the seven formats, only cle
   assert.deepEqual(sanitizeCollectorAction({ type: 'format', links: [link(1), 'file:///C:/x', `${link(2)}&t=1`], format: 'mp3' }), { type: 'format', links: [link(1)], format: 'mp3' })
   assert.equal(sanitizeCollectorAction({ type: 'format', links: [link(1)], format: 'exe' }), null)
   assert.equal(sanitizeCollectorAction({ type: 'kind', links: [link(1)], kind: 'video' }), null, 'the old song or video action is gone')
+})
+
+test('own folder names are made safe for Windows; unusable ones leave nothing', () => {
+  assert.equal(ownFolderName('  Dragonball:  Z Kai?. '), 'Dragonball Z Kai')
+  assert.ok(!/[\\/]/.test(ownFolderName('..\\..\\Windows') ?? '/'), 'no way out of the folder')
+  assert.equal(ownFolderName('???'), null)
+  assert.equal(ownFolderName('con'), null)
+  assert.equal(ownFolderName(''), null)
+  assert.equal(ownFolderName(5), null)
+  assert.equal(ownFolderName('a'.repeat(150))?.length, 100)
+})
+
+test('own folders go into the first video folder, else Videos\\Brita Music, and sound into the first music folder', () => {
+  const roots = { music: 'C:\\Music', videos: 'D:\\Videos', windowsVideos: 'C:\\Users\\me\\Videos' }
+  assert.deepEqual(ownFolderPlace('video', 'Show', roots), { home: path.join('D:\\Videos', 'Show'), root: 'D:\\Videos', where: 'the folder “Videos\\Show”' })
+  assert.deepEqual(ownFolderPlace('video', 'Show', { ...roots, videos: null }), { home: path.join('C:\\Users\\me\\Videos', 'Brita Music', 'Show'), root: 'C:\\Users\\me\\Videos', where: 'the folder “Videos\\Brita Music\\Show”' })
+  assert.deepEqual(ownFolderPlace('audio', 'Show', roots), { home: path.join('C:\\Music', 'Show'), root: 'C:\\Music', where: 'the playlist “Show”' })
+  assert.equal(ownFolderPlace('audio', 'Show', { ...roots, music: null }), null)
+})
+
+test('a folder action from the page is checked; set on chosen entries it is kept, shown, carried to a playlist\'s songs and started with', async () => {
+  assert.deepEqual(sanitizeCollectorAction({ type: 'folder', links: [link(1)], name: 'Show' }), { type: 'folder', links: [link(1)], name: 'Show' })
+  assert.equal(sanitizeCollectorAction({ type: 'folder', links: [link(1)] }), null)
+  const r = rig()
+  r.over.answer = (target) => (target === LIST
+    ? { code: 0, stdout: listOutput('Road trip', 2, [[1, 'bbbbbbbbbb4', 'Four'], [2, 'bbbbbbbbbb5', 'Five']]), stderr: '' }
+    : { code: 0, stdout: `${INFO_TAG}|61|Title ${target.slice(-1)}\n`, stderr: '' })
+  const collector = createCollector(r.deps)
+  await collector.ready
+  collector.add([link(1), link(2), link(3), LIST])
+  collector.setFolder([link(1), link(2), LIST], ' Dragonball: Z Kai ')
+  await until(() => collector.list().length === 5 && collector.list().every((entry) => entry.state === 'ready'), 'all are read and the playlist expanded')
+  const list = collector.list()
+  assert.deepEqual(list.map((entry) => entry.folder), ['Dragonball Z Kai', 'Dragonball Z Kai', undefined, 'Dragonball Z Kai', 'Dragonball Z Kai'], 'reading keeps it; the playlist\'s songs carry it')
+  assert.equal(entryInfo(list[0]), '1:01 · M4A song · into “Dragonball Z Kai”')
+  assert.equal(groupInfo(list.slice(3), 2), 'Playlist · 2 songs · as M4A songs · into “Dragonball Z Kai”')
+  assert.deepEqual(sanitizeCollector({ entries: list }).map((entry) => entry.folder), list.map((entry) => entry.folder), 'kept over a restart')
+  assert.equal(sanitizeCollector({ entries: [{ ...list[0], folder: '<>' }] })[0].folder, undefined, 'a stored name that cannot be a folder is dropped')
+  const saves = r.saved.length
+  collector.setFolder([link(1)], 'Dragonball Z Kai')
+  assert.equal(r.saved.length, saves, 'the same folder changes nothing')
+  collector.setFolder([link(2)], '   ')
+  assert.equal(collector.list()[1].folder, undefined, 'an empty name takes it off')
+  assert.equal(collector.start([link(1), link(2), link(4)]), null)
+  assert.deepEqual(r.started.map((item) => [item.link, item.folder, item.list?.position]), [[link(1), 'Dragonball Z Kai', undefined], [link(2), undefined, undefined], [link(4), 'Dragonball Z Kai', 1]])
+})
+
+test('a found file with its own folder starts with it', async () => {
+  const r = rig()
+  const collector = createCollector(r.deps)
+  await collector.ready
+  const url = 'https://cdn.example.com/episode-1.mp4'
+  collector.addFiles([{ url, name: 'Episode 1', picture: null, file: { referer: 'https://example.com/', ext: 'mp4', kind: 'video', size: 1000 } }])
+  collector.setFolder([url], 'Show')
+  assert.equal(collector.start([url]), null)
+  assert.equal(r.files[0].folder, 'Show')
 })

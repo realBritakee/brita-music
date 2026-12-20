@@ -1,7 +1,8 @@
-import { ClipboardPaste, Image, ListMusic, ListPlus, Play, Trash2, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { ClipboardPaste, FolderInput, Image, ListMusic, ListPlus, Play, Trash2, X } from 'lucide-react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { ownFolderName } from '../../shared/folderName'
 import type { CollectorAction, CollectorEntry, DownloadFormat } from '../../shared/types'
-import { collectorBlocks, collectorTotal, entryInfo, groupInfo, isPlaylistEntry } from './collectorText'
+import { collectorBlocks, collectorTotal, entryInfo, groupInfo, isPlaylistEntry, sharedFolder } from './collectorText'
 import { FormatSelect } from './FormatSelect'
 import { useMainState } from './useMainState'
 
@@ -86,6 +87,44 @@ function Group({ title, total, entries, picked, choose, run }: GroupProps) {
   )
 }
 
+interface FolderFormProps {
+  /** How many entries get the folder, and whether they are the chosen ones or all. */
+  count: number
+  chosen: boolean
+  /** The folder they share now, '' for none. */
+  start: string
+  onSet: (name: string) => void
+  onClose: () => void
+}
+
+/** "Save into folder…": the name of a folder of their own for the chosen entries (or all); empty takes it off. */
+function FolderForm({ count, chosen, start, onSet, onClose }: FolderFormProps) {
+  const [name, setName] = useState(start)
+  const wrong = name.trim() !== '' && ownFolderName(name) === null
+  const whom = chosen ? (count === 1 ? 'The chosen link is' : `The ${count} chosen links are`) : (count === 1 ? 'The link is' : `All ${count} links are`)
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (wrong) return
+    onSet(name)
+    onClose()
+  }
+  return (
+    <form className="collect-folder" onSubmit={submit} onKeyDown={(event) => { if (event.key === 'Escape') onClose() }}>
+      <div className="field">
+        <label htmlFor="collect-folder-name">Folder name</label>
+        <input id="collect-folder-name" type="text" autoFocus autoComplete="off" spellCheck={false} maxLength={100} value={name} aria-invalid={wrong} aria-describedby="collect-folder-note" onChange={(event) => setName(event.target.value)} />
+      </div>
+      {wrong
+        ? <p id="collect-folder-note" className="field-error" role="alert">Windows does not allow that name. Try another one.</p>
+        : <p id="collect-folder-note" className="muted collect-folder-note">{whom} saved into this folder when started: videos in your first video folder, songs in your first music folder (as a playlist). Leave it empty to use the usual folders.</p>}
+      <div className="folder-buttons">
+        <button type="submit" className="btn btn-primary btn-small" disabled={wrong}>Set folder</button>
+        <button type="button" className="btn btn-secondary btn-small" onClick={onClose}>Cancel</button>
+      </div>
+    </form>
+  )
+}
+
 /**
  * The link collector: links wait here (from "Paste links", the Collect button of the Browser or copied links) with
  * title, length and picture, until "Start all" or "Start selected" puts them into the Downloads queue.
@@ -94,6 +133,7 @@ export function CollectorPage() {
   const entries = useMainState(NONE, readList, followList, 'the link collector')
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [message, setMessage] = useState<string | null>(null)
+  const [folderOpen, setFolderOpen] = useState(false)
   // Chosen links that have left the list (started or removed) do not count any more.
   const chosen = entries.filter((entry) => picked.has(entry.link)).map((entry) => entry.link)
   const all = entries.map((entry) => entry.link)
@@ -143,6 +183,10 @@ export function CollectorPage() {
           <span className="collect-label">{chosen.length > 0 ? 'Save chosen as' : 'Save all as'}</span>
           <FormatSelect value={scopeFormat} label={chosen.length > 0 ? 'Save chosen as' : 'Save all as'} onPick={(format) => run({ type: 'format', links: scope, format })} />
           <span className="collect-gap" />
+          <button type="button" className="btn btn-secondary collect-folder-open" aria-expanded={folderOpen} onClick={() => setFolderOpen(!folderOpen)}>
+            <FolderInput className="i" aria-hidden />
+            Save into folder…
+          </button>
           <button type="button" className="btn btn-secondary collect-start-chosen" disabled={chosen.length === 0} onClick={() => run({ type: 'start', links: chosen })}>
             <Play className="i" aria-hidden />
             Start selected
@@ -152,6 +196,15 @@ export function CollectorPage() {
             Remove
           </button>
         </div>
+      )}
+      {entries.length > 0 && folderOpen && (
+        <FolderForm
+          count={scope.length}
+          chosen={chosen.length > 0}
+          start={sharedFolder(entries.filter((entry) => scope.includes(entry.link))) ?? ''}
+          onSet={(name) => run({ type: 'folder', links: scope, name })}
+          onClose={() => setFolderOpen(false)}
+        />
       )}
       {entries.length === 0
         ? <p className="muted transfer-empty">No links yet. Copy YouTube video or playlist links and press “Paste links”, or switch on Auto collect (the list button in the Browser’s address bar): every video or playlist you open there lands here. Video and audio files found on other sites come here from the download menu (“Add to collector”). A playlist’s songs are saved into a folder of its name, which is then a playlist here.</p>

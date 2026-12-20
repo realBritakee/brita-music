@@ -9,8 +9,18 @@ export function isPlaylistEntry(entry: CollectorEntry): boolean {
   return entry.link.startsWith('https://www.youtube.com/playlist?list=')
 }
 
-/** The line under an entry's title: its length and what it is saved as, or why it waits. */
+/** Where an entry with a folder of its own goes, as its line says it. */
+export function folderInfo(folder: string): string {
+  return `into “${folder}”`
+}
+
+/** The line under an entry's title: its length and what it is saved as, or why it waits, and its own folder. */
 export function entryInfo(entry: CollectorEntry): string {
+  const info = kindInfo(entry)
+  return entry.folder === undefined ? info : `${info} · ${folderInfo(entry.folder)}`
+}
+
+function kindInfo(entry: CollectorEntry): string {
   if (entry.file !== undefined) return foundFileInfo(entry)
   const kind = formatName(entry.format)
   if (entry.state === 'reading' && isPlaylistEntry(entry)) return entry.message ?? `Playlist · reading its songs · ${kind}`
@@ -78,5 +88,16 @@ export function groupInfo(entries: CollectorEntry[], total: number): string {
   if (formats.size === 1) kind = `as ${formatName(entries[0].format)}s`
   else if (videos === 0) kind = 'as songs'
   else if (videos === entries.length) kind = 'as videos'
-  return `Playlist · ${count} · ${kind} · saved into a folder of its name`
+  const folders = new Set(entries.map((entry) => entry.folder))
+  const shared = folders.size === 1 ? entries[0].folder : null
+  let where = 'into folders of their own'
+  if (shared === undefined) where = 'saved into a folder of its name'
+  else if (shared !== null) where = folderInfo(shared)
+  return `Playlist · ${count} · ${kind} · ${where}`
+}
+
+/** The folder the entries share, '' when none has one, or null when they differ. */
+export function sharedFolder(entries: CollectorEntry[]): string | null {
+  const folders = new Set(entries.map((entry) => entry.folder ?? ''))
+  return folders.size === 1 ? [...folders][0] : null
 }

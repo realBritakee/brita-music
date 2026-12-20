@@ -1,7 +1,11 @@
 // Rules for saving a song with the downloader. Plain functions, so they can be tested without Electron or the helper.
+import path from 'node:path'
 import type { DownloadFormat, SongDownloadState } from '../shared/types.ts'
+import { ownFolderName } from '../shared/folderName.ts'
 
 export const DOWNLOADS_FOLDER = 'Downloads'
+/** Where videos go inside Windows' Videos folder when no video folder was added (since 0.4). */
+export const BRITA_VIDEOS = 'Brita Music'
 /** Where music videos are saved, inside the first music folder, so they show up as a playlist. */
 export const VIDEOS_FOLDER = 'Music Videos'
 
@@ -60,14 +64,36 @@ export function playlistId(link: string): string {
   return new URL(link).searchParams.get('list') ?? ''
 }
 
-const FORBIDDEN_IN_NAMES = /[<>:"/\\|?*\u0000-\u001f]/g
-const RESERVED_NAMES = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i
 
 /** A playlist's title as a folder name Windows accepts: forbidden signs become spaces, at most 100 characters. */
 export function folderNameFor(title: string | null): string {
-  const clean = (title ?? '').replace(FORBIDDEN_IN_NAMES, ' ').replace(/\s+/g, ' ').trim().slice(0, 100).replace(/[. ]+$/, '')
-  if (clean === '' || RESERVED_NAMES.test(clean)) return 'YouTube playlist'
-  return clean
+  return ownFolderName(title) ?? 'YouTube playlist'
+}
+
+/** Where an entry with a folder of its own is saved: `home` is made inside `root`, which must be there. */
+export interface OwnPlace {
+  home: string
+  root: string
+  where: string
+}
+
+/** The folders an own folder can go into: the first music and video folder (null without one) and Windows' Videos folder. */
+export interface OwnRoots {
+  music: string | null
+  videos: string | null
+  windowsVideos: string
+}
+
+/**
+ * Where entries saved into a folder of their own go (Step 6e): a video into `<first video folder>\<name>`, without
+ * one into `Videos\Brita Music\<name>`; sound into `<first music folder>\<name>`, which is then a playlist. Null for
+ * sound without a music folder.
+ */
+export function ownFolderPlace(kind: 'audio' | 'video', name: string, roots: OwnRoots): OwnPlace | null {
+  if (kind === 'video' && roots.videos !== null) return { home: path.join(roots.videos, name), root: roots.videos, where: videoFolderWhere(roots.videos, name) }
+  if (kind === 'video') return { home: path.join(roots.windowsVideos, BRITA_VIDEOS, name), root: roots.windowsVideos, where: `the folder “Videos\\${BRITA_VIDEOS}\\${name}”` }
+  if (roots.music === null) return null
+  return { home: path.join(roots.music, name), root: roots.music, where: `the playlist “${name}”` }
 }
 
 /** The number in front of a playlist song's file name, so the app lists the songs in the playlist's order: `07 - `. */

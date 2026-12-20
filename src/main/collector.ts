@@ -2,6 +2,7 @@
 import type { CollectorEntry, DownloadFormat, PlaylistPlace } from '../shared/types.ts'
 import { COLLECTOR_MESSAGES, fileEntry, infoArgs, infoProblem, isPlaylist, listArgs, MAX_ENTRIES, newEntry, parseInfoLine, parseListOutput, pictureAddress, placeIn, type PlaylistInfo } from './collectorModel.ts'
 import { SONG_MESSAGES } from './songDownloadModel.ts'
+import { ownFolderName } from '../shared/folderName.ts'
 
 /** How many links are read at the same time. */
 const READ_AT_ONCE = 2
@@ -16,9 +17,12 @@ export interface CollectorDeps {
   /** Fetches a picture and gives it back as a data address, or null. */
   picture(address: string): Promise<string | null>
   report(entries: CollectorEntry[]): void
-  /** Puts a link into the download queue; a playlist song names its playlist. Plain words if it cannot start, else null. */
-  start(link: string, format: DownloadFormat, title: string | null, list: PlaylistPlace | null): string | null
-  /** Puts a found file into the download queue, saved as it is. Plain words if it cannot start, else null. */
+  /**
+   * Puts a link into the download queue; a playlist song names its playlist, an entry with a folder of its own that
+   * folder. Plain words if it cannot start, else null.
+   */
+  start(link: string, format: DownloadFormat, title: string | null, list: PlaylistPlace | null, folder: string | null): string | null
+  /** Puts a found file into the download queue, saved as it is (into `entry.folder` when set). Plain words if it cannot start, else null. */
   startFile(entry: CollectorEntry): string | null
 }
 
@@ -40,6 +44,8 @@ export interface Collector {
   addFiles(files: FileToCollect[]): string | null
   remove(links: string[]): void
   setFormat(links: string[], format: DownloadFormat): void
+  /** Gives the entries a folder of their own (a name `ownFolderName` accepts), or takes it off when the name leaves nothing. */
+  setFolder(links: string[], name: string): void
   /** Puts the entries into the queue, in the collector's order; started ones leave the collector. Plain words if some could not start, else null. */
   start(links: string[]): string | null
   /** The downloader became ready: entries without a title are read now. */
@@ -108,6 +114,8 @@ export function createCollector(deps: CollectorDeps): Collector {
     const at = entries.findIndex((entry) => entry.link === link)
     if (at < 0) return
     const format = entries[at].format
+    // A folder chosen for the playlist's link goes with its songs.
+    const folder = entries[at].folder === undefined ? {} : { folder: entries[at].folder }
     const joining = new Set(info.songs.map((song) => song.link))
     const before = entries.slice(0, at).filter((entry) => !joining.has(entry.link) || entry.list !== undefined)
     const after = entries.slice(at + 1).filter((entry) => !joining.has(entry.link) || entry.list !== undefined)
@@ -116,7 +124,7 @@ export function createCollector(deps: CollectorDeps): Collector {
     const group: CollectorEntry[] = info.songs
       .filter((song) => !taken.has(song.link))
       .slice(0, Math.max(0, room))
-      .map((song) => ({ ...newEntry(song.link, song.title === '' ? null : song.title, format), duration: song.duration, state: 'ready' as const, list: placeIn(link, info.title, song.position, info.total) }))
+      .map((song) => ({ ...newEntry(song.link, song.title === '' ? null : song.title, format), duration: song.duration, state: 'ready' as const, list: placeIn(link, info.title, song.position, info.total), ...folder }))
     entries = [...before, ...group, ...after]
     changed()
     const first = group[0]
@@ -250,6 +258,18 @@ export function createCollector(deps: CollectorDeps): Collector {
       }
       if (any) changed()
     },
+    setFolder(links, name) {
+      const chosen = pick(links)
+      const folder = ownFolderName(name)
+      let any = false
+      for (const entry of entries) {
+        if (!chosen.has(entry.link) || (entry.folder ?? null) === folder) continue
+        if (folder === null) delete entry.folder
+        else entry.folder = folder
+        any = true
+      }
+      if (any) changed()
+    },
     start(links) {
       const chosen = pick(links)
       let refusal: string | null = null
@@ -261,7 +281,7 @@ export function createCollector(deps: CollectorDeps): Collector {
           if (entry.state === 'reading') refusal ??= COLLECTOR_MESSAGES.listWaits
           continue
         }
-        const message = entry.file === undefined ? deps.start(entry.link, entry.format, entry.title, entry.list ?? null) : deps.startFile(entry)
+        const message = entry.file === undefined ? deps.start(entry.link, entry.format, entry.title, entry.list ?? null, entry.folder ?? null) : deps.startFile(entry)
         if (message === null) started.add(entry.link)
         else refusal ??= message
       }

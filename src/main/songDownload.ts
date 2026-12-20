@@ -4,7 +4,7 @@ import type { DownloadFormat, DownloadItem, DownloadKind, PlaylistPlace, SongDow
 import type { FileProgress, FileRequest, FileTransfer } from './fileDownload.ts'
 import { DEFAULT_DOWNLOADS_AT_ONCE } from '../shared/choices.ts'
 import { DEFAULT_FORMAT, formatOfFile, kindOf, needsFfmpeg } from '../shared/formats.ts'
-import { DOWNLOADS_FOLDER, folderNameFor, formatArgs, videoFolderWhere, failureMessage, idle, nameFromPageTitle, parseOutputLine, percentOf, placePrefix, RETRY_DELAYS, retryMessage, SONG_MESSAGES, songName, streamArgs, streamFailureMessage, videoLink, VIDEOS_FOLDER } from './songDownloadModel.ts'
+import { DOWNLOADS_FOLDER, folderNameFor, formatArgs, videoFolderWhere, failureMessage, idle, nameFromPageTitle, type OwnPlace, parseOutputLine, percentOf, placePrefix, RETRY_DELAYS, retryMessage, SONG_MESSAGES, songName, streamArgs, streamFailureMessage, videoLink, VIDEOS_FOLDER } from './songDownloadModel.ts'
 
 /** A started helper: how it ended, and a way to end it early. */
 export interface RunningHelper {
@@ -56,6 +56,8 @@ export interface StreamJobRequest {
   /** Without extension; already safe for Windows. */
   name: string
   folder: string
+  /** The folder that must be there before it starts; the folder's parent when left out. */
+  root?: string
 }
 
 /** A found media file to save. `folder` is the Downloads folder it goes into; null means the music one. */
@@ -79,7 +81,7 @@ export interface SongDownload {
    * Adds a clean video link to the list without waiting for it (the link collector); a playlist song goes into its
    * playlist's folder. Plain words if it cannot start, else null.
    */
-  downloadLink(link: string, format: DownloadFormat, name: string | null, list?: PlaylistPlace | null): string | null
+  downloadLink(link: string, format: DownloadFormat, name: string | null, list?: PlaylistPlace | null, own?: OwnPlace | null): string | null
   /**
    * "Download again": a failed entry is tried again; a finished one, or a file the app once saved, is fetched again and
    * replaces the old file only when the new one is complete. Plain words if it cannot start, else null.
@@ -407,9 +409,11 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
    * Where a download of this kind goes: a music video into Downloads of the first video folder, else a playlist of the
    * first music folder. A playlist song goes into a folder named after its playlist instead, numbered by its place.
    */
-  function placeFor(kind: DownloadKind, list: PlaylistPlace | null = null): Place | null {
-    const folder = list === null ? null : folderNameFor(list.title)
+  function placeFor(kind: DownloadKind, list: PlaylistPlace | null = null, own: OwnPlace | null = null): Place | null {
     const prefix = list === null ? {} : { prefix: placePrefix(list.position, list.total) }
+    // A folder of its own (Step 6e) wins over the playlist's; a playlist song keeps its number there.
+    if (own !== null) return { ...own, ...prefix }
+    const folder = list === null ? null : folderNameFor(list.title)
     const videos = kind === 'video' ? deps.videoFolder() : null
     if (videos !== null) return { home: path.join(videos, folder ?? DOWNLOADS_FOLDER), root: videos, where: videoFolderWhere(videos, folder ?? DOWNLOADS_FOLDER), ...prefix }
     const music = deps.musicFolder()
@@ -468,10 +472,10 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     return queue(link, format, nameFromPageTitle(deps.pageTitle()), place, null)
   }
 
-  function downloadLink(link: string, format: DownloadFormat, name: string | null, list: PlaylistPlace | null = null): string | null {
+  function downloadLink(link: string, format: DownloadFormat, name: string | null, list: PlaylistPlace | null = null, own: OwnPlace | null = null): string | null {
     const problem = helperProblem(format)
     if (problem !== null) return problem
-    const place = placeFor(kindOf(format), list)
+    const place = placeFor(kindOf(format), list, own)
     if (place === null) return SONG_MESSAGES.noMusicFolder
     if (!busy(link, format)) void queue(link, format, name ?? 'YouTube video', place, null)
     return null
@@ -557,7 +561,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
       format: 'mp4',
       link: request.url,
       home: request.folder,
-      root: path.dirname(request.folder),
+      root: request.root ?? path.dirname(request.folder),
       replace: null,
       title: null,
       file: null,

@@ -298,6 +298,8 @@
 .collect-tools .btn { padding: 6px 12px; font-size: 13px; }
 .collect-all { display: inline-flex; align-items: center; gap: 8px; color: var(--text); cursor: pointer; }
 .collect-gap { flex: 1; }
+.collect-folder { display: flex; flex-direction: column; gap: 10px; max-width: 520px; margin: 0 40px 14px auto; padding: 14px; background: var(--raised); border: 1px solid var(--border); border-radius: var(--rad-md); }
+.collect-folder-note { margin: 0; font-size: 13px; line-height: 1.4; }
 .collect-check, .collect-all input { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--accent); }
 .transfer.collect { gap: 14px; padding: 10px 14px; }
 .transfer.collect.chosen { border-color: var(--accent); }

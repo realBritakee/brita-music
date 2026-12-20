@@ -4,6 +4,7 @@ import { isAllowedAddress } from '../shared/address.ts'
 import { DEFAULT_FORMAT, isFormat } from '../shared/formats.ts'
 import { safeFileName } from './mediaModel.ts'
 import { lastError, playlistId, playlistLink, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
+import { ownFolderName } from '../shared/folderName.ts'
 
 /** The most entries the collector keeps; links beyond that are not added. */
 export const MAX_ENTRIES = 500
@@ -224,8 +225,15 @@ function sanitizeFile(raw: Record<string, unknown>): CollectorEntry | null {
   return fileEntry(raw.link, name, typeof raw.picture === 'string' ? raw.picture : null, { referer: file.referer as string, ext: file.ext, kind: file.kind, size, ...stream })
 }
 
-/** One stored entry, checked; null if it is not one. An entry that was being read is read again. */
+/** One stored entry with its own folder, if it had one. */
 function sanitizeEntry(value: unknown): CollectorEntry | null {
+  const entry = sanitizeKind(value)
+  const folder = entry === null ? null : ownFolderName((value as Record<string, unknown>).folder)
+  return entry === null || folder === null ? entry : { ...entry, folder }
+}
+
+/** One stored entry, checked; null if it is not one. An entry that was being read is read again. */
+function sanitizeKind(value: unknown): CollectorEntry | null {
   if (typeof value !== 'object' || value === null) return null
   const raw = value as Record<string, unknown>
   if (raw.file !== undefined) return sanitizeFile(raw)
@@ -284,5 +292,7 @@ export function sanitizeCollectorAction(value: unknown): CollectorAction | null 
   const links = sanitizeLinks(raw.links)
   if (raw.type === 'remove' || raw.type === 'start') return { type: raw.type, links }
   if (raw.type === 'format' && isFormat(raw.format)) return { type: 'format', links, format: raw.format }
+  // The name is made safe when it is set; an empty one takes the folder off.
+  if (raw.type === 'folder' && typeof raw.name === 'string') return { type: 'folder', links, name: raw.name.slice(0, 300) }
   return null
 }
