@@ -3286,7 +3286,7 @@ async function checkSettingsPage(page, window) {
       addButton: [...document.querySelectorAll('.settings .btn')].some((item) => item.textContent.includes('Add folder')),
     }
   })()`)
-  report(shape.title === 'Settings' && shape.selects === 8 && shape.above, 'the gear opens a settings page with eight choices, each with its label above it', JSON.stringify(shape))
+  report(shape.title === 'Settings' && shape.selects === 9 && shape.above, 'the gear opens a settings page with nine choices, each with its label above it', JSON.stringify(shape))
   report(shape.gearOn && shape.listsOn === 0, 'the gear is lit and no playlist is selected while the settings are open')
   report(same(shape.values, ['paused', '3', 'remember', 'remember']), 'the choices start with the same behaviour as before: wait paused, restart after 3 seconds, shuffle and repeat like last time', shape.values.join(', '))
   report(same(await page(folderNames), ['Musik']) && shape.addButton, 'the page lists the music folders and offers "Add folder"')

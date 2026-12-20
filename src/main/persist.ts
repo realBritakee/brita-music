@@ -161,6 +161,7 @@ export const DEFAULT_SETTINGS: Settings = {
   downloadsAtOnce: DEFAULT_DOWNLOADS_AT_ONCE,
   homePage: '',
   autoCollect: false,
+  autoUpdate: false,
 }
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -192,6 +193,7 @@ export function sanitizeSettings(data: unknown): Settings {
     downloadsAtOnce: DOWNLOADS_AT_ONCE_CHOICES.find((count) => count === raw.downloadsAtOnce) ?? DEFAULT_DOWNLOADS_AT_ONCE,
     homePage: (typeof raw.homePage === 'string' ? startPageFrom(raw.homePage) : null) ?? '',
     autoCollect: raw.autoCollect === true,
+    autoUpdate: raw.autoUpdate === true,
   }
 }
 

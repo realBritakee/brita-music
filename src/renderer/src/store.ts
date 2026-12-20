@@ -19,7 +19,7 @@ export type View = 'all' | string
 export type Page = 'library' | 'videos' | 'settings' | 'download' | 'collector' | 'transfers'
 
 const EMPTY_LIBRARY: Library = { folders: [], playlists: [], songs: [], unreadable: [], missing: [] }
-const DEFAULT_PREFERENCES: Preferences = { startPlaying: false, restartAfter: DEFAULT_RESTART_AFTER, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true, downloadsAtOnce: DEFAULT_DOWNLOADS_AT_ONCE, homePage: '', autoCollect: false }
+const DEFAULT_PREFERENCES: Preferences = { startPlaying: false, restartAfter: DEFAULT_RESTART_AFTER, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true, downloadsAtOnce: DEFAULT_DOWNLOADS_AT_ONCE, homePage: '', autoCollect: false, autoUpdate: false }
 const NOTICE_SECONDS = 8
 const OPEN_NEW_PLAYLIST_SECONDS = 15
 /** The queue panel lists at most this many songs; a library of 20,000 songs must not become 20,000 rows. */
@@ -642,14 +642,14 @@ async function restoreSettings(): Promise<void> {
   audio.volume = settings.volume
   audio.muted = settings.muted
   restorePath = settings.lastSong
-  const { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock, downloadsAtOnce, homePage, autoCollect } = settings
+  const { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock, downloadsAtOnce, homePage, autoCollect, autoUpdate } = settings
   useMusic.setState({
     volume: settings.volume,
     muted: settings.muted,
     shuffle: shuffleAtStart(shuffleChoice, settings.shuffle),
     repeat: repeatAtStart(repeatChoice, settings.repeat),
     outputId: settings.outputDevice,
-    prefs: { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock, downloadsAtOnce, homePage, autoCollect },
+    prefs: { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock, downloadsAtOnce, homePage, autoCollect, autoUpdate },
   })
   settingsReady = true
 }

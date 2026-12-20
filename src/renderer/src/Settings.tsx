@@ -161,6 +161,11 @@ const ADBLOCK_OPTIONS: Option[] = [
   { value: 'on', label: 'Block ads and trackers' },
   { value: 'off', label: 'Do not block' },
 ]
+const AUTO_UPDATE_OPTIONS: Option[] = [
+  { value: 'off', label: 'Off, ask me first' },
+  { value: 'on', label: 'Download new versions by themselves' },
+]
+
 const AUTO_COLLECT_OPTIONS: Option[] = [
   { value: 'off', label: 'Off' },
   { value: 'on', label: 'Collect every video I open in the Browser' },
@@ -346,6 +351,8 @@ export function updateText(update: ReturnType<typeof useMusic.getState>['update'
 function UpdateSettings() {
   const update = useMusic((state) => state.update)
   const checkForUpdates = useMusic((state) => state.checkForUpdates)
+  const autoUpdate = useMusic((state) => state.prefs.autoUpdate)
+  const setPreference = useMusic((state) => state.setPreference)
   const [version, setVersion] = useState<string | null>(null)
   useEffect(() => {
     window.brita.appVersion().then(setVersion).catch((error: unknown) => console.error('Could not read the version', error))
@@ -356,7 +363,15 @@ function UpdateSettings() {
   return (
     <section className="panel" aria-labelledby="settings-update">
       <h2 id="settings-update">Updates</h2>
-      <p className="muted">{version === null ? 'Kira Music' : `Kira Music ${version}`}. It looks for a new version when it starts and always asks before it downloads anything.</p>
+      <p className="muted">{version === null ? 'Kira Music' : `Kira Music ${version}`}. It looks for a new version when it starts.</p>
+      <ChoiceField
+        id="setting-auto-update"
+        label="Install updates automatically"
+        hint="A new version found at start downloads by itself in a small window. It is installed only when you press Restart there."
+        value={autoUpdate ? 'on' : 'off'}
+        options={AUTO_UPDATE_OPTIONS}
+        onChange={(value) => setPreference('autoUpdate', value === 'on')}
+      />
       {text !== '' && <p className="update-text" role="status">{text}</p>}
       {problem !== undefined && <p className="message err" role="alert">{problem}</p>}
       {update.kind === 'downloading' && <progress className="update-progress" max={100} value={update.percent} aria-label="Download progress" />}

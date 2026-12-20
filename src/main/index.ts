@@ -47,6 +47,7 @@ import { createThumbar, type ThumbarController } from './thumbar.ts'
 import { createTrayController } from './tray.ts'
 import { sanitizeReport } from './trayMenu.ts'
 import { startUpdates } from './updateSetup.ts'
+import { createUpdateWindow } from './updateWindow.ts'
 import { createWatcher } from './watch.ts'
 import { DEFAULT_SIZE, loadWindowState, MIN_HEIGHT, MIN_WIDTH, saveWindowState, type WindowState } from './windowState.ts'
 import type { CreateResult, DropResult, Library, MediaKey, Progress } from '../shared/types.ts'
@@ -77,6 +78,8 @@ let songs: SongDownload | null = null
 let adblock: Blocker | null = null
 /** The start page chosen in the settings; '' means YouTube. */
 let homePage = ''
+/** "Install updates automatically": a version found at start downloads by itself in the update window. */
+let autoUpdate = false
 /** The floating download menu over the Browser page. */
 let mediaMenu: MediaMenu | null = null
 /** Links that wait until the person starts them. */
@@ -354,6 +357,7 @@ function storeSettings(data: unknown): void {
   void adblock?.setEnabled(settings.adBlock)
   songs?.setLimit(settings.downloadsAtOnce)
   homePage = settings.homePage
+  autoUpdate = settings.autoUpdate
   autoCollect.setEnabled(settings.autoCollect, shownAddress())
   settingsWrite = settingsWrite
     .then(() => saveSettings(settingsFile(), settings))
@@ -558,8 +562,18 @@ app.whenReady().then(async () => {
   ipcMain.handle('history:load', () => loadHistory(historyFile()))
   ipcMain.on('history:save', (_event, data: unknown) => storeHistory(data))
   ipcMain.handle('app:data-folder', () => app.getPath('userData'))
-  const updates = startUpdates((state) => {
+  const { updates, lookAtStart } = startUpdates((state) => {
     for (const open of BrowserWindow.getAllWindows()) open.webContents.send('update:state', state)
+  })
+  const updateWindow = createUpdateWindow({
+    preload: path.join(__dirname, '../preload/index.js'),
+    load(window) {
+      const devUrl = process.env['ELECTRON_RENDERER_URL']
+      if (devUrl) void window.loadURL(`${devUrl}/update.html`)
+      else void window.loadFile(path.join(__dirname, '../renderer/update.html'))
+    },
+    anchor: () => mainWindow,
+    onClose: () => updates.cancel(),
   })
   const fromMainWindow = (sender: WebContents): boolean => mainWindow !== null && sender === mainWindow.webContents
   /** The main window or the floating download menu: both are the app's own pages. */
@@ -831,6 +845,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('update:check', () => updates.check())
   ipcMain.handle('update:download', () => updates.download())
   ipcMain.handle('update:install', () => updates.install())
+  // The update window's Cancel: a running download stops; a finished one waits for the next start.
+  ipcMain.handle('update:cancel', () => updateWindow.close())
   const ublock = startUblock(ublockShim, (state) => {
     if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send('adblock:state', state)
   })
@@ -842,12 +858,14 @@ app.whenReady().then(async () => {
     applyTraySetting(settings.closeToTray)
     songs.setLimit(settings.downloadsAtOnce)
     homePage = settings.homePage
+    autoUpdate = settings.autoUpdate
     autoCollect.setEnabled(settings.autoCollect, shownAddress())
     // Not awaited: the window must not wait for uBlock, which is fetched at the first start.
     void adblock.setEnabled(settings.adBlock)
   } catch (error) {
     console.error('Could not read the settings at start', error)
   }
+  lookAtStart({ automatic: () => autoUpdate, show: () => updateWindow.open() })
   const window = createWindow()
   mainWindow = window
   // Only the app check may change the start page (and only in a development run, never in the installed program).

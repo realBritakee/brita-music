@@ -1,8 +1,10 @@
 // Drives the real built app against a fake update server on this PC (nothing goes to GitHub).
-// Run one scenario per start:  electron tests/update-check.cjs newer | same | offline
-//   newer   the server offers version 99.0.0: banner, "Later", download with progress, restart offered
-//   same    the server offers the version that runs: no banner at start, "latest version" when asked
-//   offline the server is switched off: no error at start, a plain message when asked
+// Run one scenario per start:  electron tests/update-check.cjs newer | same | offline | auto | autocancel
+//   newer      the server offers version 99.0.0: banner, "Later", download with progress, restart offered
+//   same       the server offers the version that runs: no banner at start, "latest version" when asked
+//   offline    the server is switched off: no error at start, a plain message when asked
+//   auto       "Install updates automatically" is on: the update window downloads 99.0.0 by itself, then offers Restart
+//   autocancel the same, but Cancel during the download: the window closes, nothing is kept, the old version runs on
 // The restart itself is stubbed: the "installer" is only a file of random bytes and must never run.
 
 const { app, BrowserWindow } = require('electron')
@@ -12,9 +14,9 @@ const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
 
-const scenario = process.argv.find((arg) => ['newer', 'same', 'offline'].includes(arg))
+const scenario = process.argv.find((arg) => ['newer', 'same', 'offline', 'auto', 'autocancel'].includes(arg))
 if (scenario === undefined) {
-  console.error('RESULT FAIL: name a scenario: newer, same or offline')
+  console.error('RESULT FAIL: name a scenario: newer, same, offline, auto or autocancel')
   process.exit(1)
 }
 
@@ -77,6 +79,8 @@ function sendSlowly(response) {
   const size = Math.ceil(installer.length / parts)
   let sent = 0
   const next = () => {
+    // A cancelled download closes the connection; nothing more may be written then.
+    if (response.destroyed) return
     if (sent >= installer.length) return response.end()
     response.write(installer.subarray(sent, sent + size))
     sent += size
@@ -108,10 +112,11 @@ const bannerText = `(document.querySelector('.update-bar-text span')?.textConten
 const hasBanner = `document.querySelector('.update-bar') !== null`
 const barButtons = `[...document.querySelectorAll('.update-bar .btn')].map((item) => item.textContent.trim())`
 const settingsButtons = `[...document.querySelectorAll('.settings .btn')].map((item) => item.textContent.trim())`
-const updateLine = `(document.querySelector('.update-text')?.textContent ?? '')`
+const updateLine = `(document.querySelector('[aria-labelledby="settings-update"] .update-text')?.textContent ?? '')`
 const clickIn = (area, label) => `[...document.querySelectorAll('${area} .btn')].find((item) => item.textContent.trim() === ${JSON.stringify(label)}).click()`
 const onSettings = `document.querySelector('.settings') !== null`
-const gear = `document.querySelector('.s-link')`
+// Settings sits in the sidebar foot since 0.4.16 (the same selector as the app check's).
+const gear = `[...document.querySelectorAll('.s-page')].find((item) => item.textContent === 'Settings')`
 
 async function openSettings(page) {
   if (!(await page(onSettings))) await page(`${gear}.click()`)
@@ -200,28 +205,114 @@ async function checkSame(page) {
   await page(clickIn('.settings', 'Check for updates'))
   const answered = await waitFor(page, `${updateLine} === 'You have the latest version.'`, 8000)
   report(answered, 'asking says "You have the latest version."', await page(updateLine))
-  report(!(await page(hasBanner)) && (await page(`document.querySelector('.settings .message.err') === null`)), 'no banner and no error')
+  report(!(await page(hasBanner)) && (await page(`document.querySelector('[aria-labelledby="settings-update"] .message.err') === null`)), 'no banner and no error')
 }
 
 async function checkOffline(page) {
   await sleep(4000)
   report(!(await page(hasBanner)), 'no banner when the server cannot be reached')
   await openSettings(page)
-  report((await page(updateLine)) === '' && (await page(`document.querySelector('.settings .message.err') === null`)), 'no error is shown at start when there is no connection')
+  report((await page(updateLine)) === '' && (await page(`document.querySelector('[aria-labelledby="settings-update"] .message.err') === null`)), 'no error is shown at start when there is no connection')
   await page(clickIn('.settings', 'Check for updates'))
-  const answered = await waitFor(page, `document.querySelector('.settings .message.err') !== null`, 15000)
-  const message = await page(`document.querySelector('.settings .message.err')?.textContent ?? ''`)
+  const answered = await waitFor(page, `document.querySelector('[aria-labelledby="settings-update"] .message.err') !== null`, 15000)
+  const message = await page(`document.querySelector('[aria-labelledby="settings-update"] .message.err')?.textContent ?? ''`)
   report(answered && message === 'Kira Music could not look for updates. Check your internet connection and try again.', 'asking shows a plain message', message)
   report(!/ECONN|ENOTFOUND|net::|Error/.test(message), 'the message holds no technical text')
   const enabled = await page(`[...document.querySelectorAll('.settings .btn')].find((item) => item.textContent.trim() === 'Check for updates').disabled === false`)
   report(enabled, 'the button works again after a failed check')
 }
 
+// ---------- automatic updates (Step 6g) ----------
+
+const UPDATE_TITLE = 'Updating Kira Music'
+const updateWindow = () => BrowserWindow.getAllWindows().find((item) => !item.isDestroyed() && item.getTitle() === UPDATE_TITLE)
+
+async function waitForUpdateWindow() {
+  const end = Date.now() + 15000
+  while (Date.now() < end) {
+    const found = updateWindow()
+    if (found !== undefined && !found.webContents.isLoading() && found.isVisible()) return found
+    await sleep(100)
+  }
+  return undefined
+}
+
+const windowButtons = `[...document.querySelectorAll('.updating .btn')].map((item) => item.textContent.trim())`
+const windowLine = `(document.querySelector('.updating-line')?.textContent ?? '')`
+const windowPercent = `(document.querySelector('.updating-progress')?.value ?? -1)`
+
+async function shootWindow(shown, name) {
+  const folder = process.env.BRITA_SCREENSHOT
+  if (!folder) return
+  fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(path.join(folder, `${name}.png`), (await shown.webContents.capturePage()).toPNG())
+}
+
+function keptInstaller() {
+  const files = fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir, { recursive: true }).map(String) : []
+  return files.find((file) => file.endsWith(INSTALLER))
+}
+
+async function openAutoWindow() {
+  const shown = await waitForUpdateWindow()
+  report(shown !== undefined, 'at start the update window opens by itself')
+  if (shown === undefined) return undefined
+  const look = (expression) => shown.webContents.executeJavaScript(expression)
+  report((await look(`document.querySelector('.updating h1')?.textContent`)) === UPDATE_TITLE, `the window says "${UPDATE_TITLE}"`)
+  const progress = await waitFor(look, `${windowPercent} > 0 && ${windowPercent} < 100`, 20000)
+  report(progress, 'the window shows the download between 0 and 100 percent', `${await look(windowPercent)} | ${await look(windowLine)}`)
+  report((await look(windowLine)) === 'Downloading version 99.0.0.', 'the window names the new version', await look(windowLine))
+  const buttons = await look(windowButtons)
+  report(buttons.length === 1 && buttons[0] === 'Cancel', 'during the download only Cancel is offered', buttons.join(', '))
+  await shootWindow(shown, 'update-window-downloading')
+  return { shown, look }
+}
+
+async function checkAuto() {
+  const opened = await openAutoWindow()
+  if (opened === undefined) return
+  const { look } = opened
+  const ready = await waitFor(look, `${windowLine} === 'Version 99.0.0 is ready. Restart to install it.'`, 30000)
+  report(ready, 'when the download is done the window offers the restart', await look(windowLine))
+  const buttons = await look(windowButtons)
+  report(buttons.join(', ') === 'Restart, Cancel', 'Restart appears beside Cancel', buttons.join(', '))
+  await shootWindow(opened.shown, 'update-window-ready')
+  const kept = keptInstaller()
+  report(kept !== undefined && fs.statSync(path.join(cacheDir, kept)).size === installer.length, 'the whole installer was downloaded')
+  const { autoUpdater } = require('electron-updater')
+  let calls = 0
+  autoUpdater.quitAndInstall = () => { calls++ }
+  await look(`[...document.querySelectorAll('.updating .btn')].find((item) => item.textContent.trim() === 'Restart').click()`)
+  await sleep(500)
+  report(calls === 1, 'Restart asks the updater to install and start the new version, once (stubbed, nothing runs)', `${calls} calls`)
+}
+
+async function checkAutoCancel(page) {
+  const opened = await openAutoWindow()
+  if (opened === undefined) return
+  const { shown, look } = opened
+  const { autoUpdater } = require('electron-updater')
+  let calls = 0
+  autoUpdater.quitAndInstall = () => { calls++ }
+  await look(`[...document.querySelectorAll('.updating .btn')].find((item) => item.textContent.trim() === 'Cancel').click()`)
+  const closed = await waitFor(async () => shown.isDestroyed(), true, 3000)
+  report(closed, 'Cancel closes the update window')
+  // The rest of the installer would arrive within about four seconds; it must not.
+  await sleep(5000)
+  report(keptInstaller() === undefined, 'the download stopped and no installer was kept')
+  report(calls === 0, 'nothing is installed')
+  report(!mainWindow.isDestroyed() && mainWindow.isVisible(), 'the old version keeps running')
+  const offered = await waitFor(page, `${bannerText} === 'Version 99.0.0 is available. Download and restart?'`, 3000)
+  report(offered, 'the banner still offers the new version', await page(bannerText))
+}
+
 // ---------- start ----------
 
 async function main() {
+  const automatic = scenario === 'auto' || scenario === 'autocancel'
+  if (automatic) fs.writeFileSync(path.join(base, 'userData', 'settings.json'), JSON.stringify({ autoUpdate: true }))
   if (scenario !== 'offline') {
-    const port = await startServer(() => (scenario === 'newer' ? '99.0.0' : app.getVersion()))
+    const port = await startServer(() => (scenario === 'same' ? app.getVersion() : '99.0.0'))
     process.env.BRITA_UPDATE_URL = `http://127.0.0.1:${port}/`
   } else {
     // A port nobody listens on: the connection is refused at once.
@@ -249,6 +340,8 @@ async function main() {
       await checkNewer(page)
       await checkRestartButton(page)
     } else if (scenario === 'same') await checkSame(page)
+    else if (scenario === 'auto') await checkAuto()
+    else if (scenario === 'autocancel') await checkAutoCancel(page)
     else await checkOffline(page)
   } catch (error) {
     report(false, 'the check crashed', String(error && error.message ? error.message : error).split(/\r?\n/)[0])

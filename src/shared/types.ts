@@ -93,6 +93,8 @@ export interface Preferences {
   homePage: string
   /** Every video opened in the Browser page goes into the link collector (nothing is downloaded until it is started). */
   autoCollect: boolean
+  /** A version found at start downloads by itself in a small window; it installs only on "Restart". */
+  autoUpdate: boolean
 }
 
 /** What the player remembers between starts. */
@@ -413,6 +415,8 @@ export interface BritaApi {
   downloadUpdate(): Promise<void>
   /** Closes the program, installs the downloaded version and starts it again. */
   installUpdate(): Promise<void>
+  /** The update window's Cancel: closes it; a running download stops, a finished one waits for the next start. */
+  cancelUpdate(): Promise<void>
   onUpdate(listener: (state: UpdateState) => void): () => void
   /** Where the ad blocker stands. Later changes arrive through onAdblock. */
   adblockState(): Promise<AdblockState>

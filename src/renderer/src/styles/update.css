@@ -1,0 +1,16 @@
+/* The "Updating Kira Music" window of an automatic update (Step 6g). */
+html, body, #root { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--f-ui); user-select: none; }
+.updating { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 20px 24px; }
+.updating h1 { margin: 0; font-family: var(--f-head); font-size: 18px; font-weight: 700; }
+.updating-line { margin: 0; font-size: 14px; color: var(--text-2); }
+.updating-problem { color: var(--err-text); }
+.updating-bar { display: flex; align-items: center; gap: 12px; }
+.updating-progress { flex: 1; height: 6px; accent-color: var(--accent-2); }
+.updating-percent { min-width: 44px; text-align: right; font-family: var(--f-mono); font-size: 13px; color: var(--text-2); }
+.updating-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 20px; border-radius: var(--rad-sm); border: 1px solid transparent; font-family: inherit; font-weight: 700; font-size: 13px; letter-spacing: var(--nav-track); text-transform: uppercase; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+.btn-primary { background: var(--accent); color: var(--on-accent); }
+.btn-primary:hover { background: var(--accent-2); }
+.btn-secondary { background: transparent; border-color: var(--border-strong); color: var(--text); }
+.btn-secondary:hover { border-color: var(--text-2); background: rgba(255, 255, 255, 0.04); }

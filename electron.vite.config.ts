@@ -41,6 +41,7 @@ export default defineConfig({
           index: resolve(__dirname, 'src/renderer/index.html'),
           mini: resolve(__dirname, 'src/renderer/mini.html'),
           media: resolve(__dirname, 'src/renderer/media.html'),
+          update: resolve(__dirname, 'src/renderer/update.html'),
         },
       },
     },

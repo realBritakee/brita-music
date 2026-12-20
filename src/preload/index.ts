@@ -33,6 +33,7 @@ const api: BritaApi = {
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   downloadUpdate: () => ipcRenderer.invoke('update:download'),
   installUpdate: () => ipcRenderer.invoke('update:install'),
+  cancelUpdate: () => ipcRenderer.invoke('update:cancel'),
   onUpdate: (listener) => listen('update:state', listener),
   adblockState: () => ipcRenderer.invoke('adblock:state'),
   retryAdblock: () => ipcRenderer.invoke('adblock:retry'),
