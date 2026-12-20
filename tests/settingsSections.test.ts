@@ -9,9 +9,9 @@ test('the sections come in the order of the section list, About last', () => {
   assert.deepEqual(SECTIONS.map((section) => section.title), ['General', 'Library', 'Player', 'Downloads', 'Browser', 'Updates', 'About'])
 })
 
-test('every saved choice is restored by exactly one section', () => {
+test('every choice on the page is restored by exactly one section (Auto collect lives in the Browser only)', () => {
   const restored = SECTIONS.flatMap((section) => section.restores)
-  assert.deepEqual([...restored].sort(), Object.keys(DEFAULTS).sort())
+  assert.deepEqual([...restored].sort(), Object.keys(DEFAULTS).filter((key) => key !== 'autoCollect').sort())
 })
 
 test('every setting in the search belongs to a section and has its own id', () => {

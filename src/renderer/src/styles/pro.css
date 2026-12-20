@@ -29,7 +29,7 @@
 }
 :root[data-theme='pro'] .set-name { font-size: 14px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--text); }
 :root[data-theme='pro'] .set-extra { margin-top: 8px; }
-:root[data-theme='pro'] .set-control select, :root[data-theme='pro'] .set-control input { width: 260px; font-size: 13px; font-weight: 700; border-color: var(--border); }
+:root[data-theme='pro'] .set-control select, :root[data-theme='pro'] .set-control input:not(.switch) { width: 260px; font-size: 13px; font-weight: 700; border-color: var(--border); }
 :root[data-theme='pro'] .set-group-title { font-size: 15px; letter-spacing: 0; text-transform: none; color: var(--text); }
 :root[data-theme='pro'] .set-head h2 { font-size: 28px; }
 :root[data-theme='pro'] .set-search input { border-color: var(--border); }

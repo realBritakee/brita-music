@@ -930,7 +930,7 @@ async function visitAdPage(contents, ads, wantHidden) {
 const allBlocked = (visit) => visit.fine && !visit.ad && !visit.tracker && visit.hidden
 const nothingBlocked = (visit) => visit.fine && visit.ad && visit.tracker && !visit.hidden
 
-const chooseAdblock = (value) => `(() => { const select = document.getElementById('setting-adblock'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(value)}); select.dispatchEvent(new Event('change', { bubbles: true })) })()`
+const chooseAdblock = (value) => `(() => { const box = document.getElementById('setting-adblock'); if (box.checked !== ${value === 'on'}) box.click() })()`
 const retryButton = `document.querySelector('.adblock-retry')`
 const adblockProblem = `(document.querySelector('.adblock-problem')?.textContent ?? '')`
 
@@ -1340,18 +1340,11 @@ async function checkCollector(mainPage) {
     report(await waitFor(page, `${autoButton}.getAttribute('aria-pressed') === 'false'`, 3000), 'a second click switches it off')
     await showPage(ytLink(ids[4]))
     report((await count()) === 5, 'switched off, opening a video collects nothing')
-    // Switching on takes the shown video, so a search page is shown before the Settings switch is tried.
-    await showPage('https://www.youtube.com/results?search_query=z')
+    // Since 0.4.27 the Browser's button is the only switch (Chris 2026-12-20); Settings no longer shows one.
     await openSettings(page, 'Browser')
-    await waitFor(page, `document.querySelector('#setting-auto-collect') !== null`, 3000)
-    report((await page(`document.querySelector('#setting-auto-collect').value`)) === 'off', 'Settings shows the same switch, off')
-    await page(setChoice('setting-auto-collect', 'on'))
-    await sleep(300)
+    report(await page(`document.querySelector('#setting-auto-collect') === null`), 'Settings has no Auto collect switch; the Browser button is the switch')
     await page(`${browserLink}.click()`)
-    report(await waitFor(page, `${autoButton}?.getAttribute('aria-pressed') === 'true'`, 3000), 'switched on in Settings, the Browser button is on too')
-    await page(`${autoButton}.click()`)
-    await waitFor(page, `${autoButton}.getAttribute('aria-pressed') === 'false'`, 3000)
-    report((await count()) === 5, 'nothing extra was collected while switching')
+    report((await count()) === 5, 'nothing extra was collected')
     // Step 6b: the download menu's "Collect" puts the shown video into the collector, without Auto collect.
     await showPage(ytLink(ids[4]))
     await page(`document.querySelector('.dl-song-collect').click()`)
@@ -3280,8 +3273,15 @@ async function checkDragAndDrop(page, window) {
 
 // ---------- Step 8: settings page and window position ----------
 
-const choiceValues = `['setting-start', 'setting-restart', 'setting-shuffle', 'setting-repeat'].map((id) => document.getElementById(id).value)`
-const choose = (page, id, value) => page(setNative(`#${id}`, 'HTMLSelectElement', value))
+// Since 0.4.27 settings with two choices are switches; the checks keep naming the choice ('playing', 'tray', 'on').
+const SWITCH_ON = ['playing', 'tray', 'on']
+const choiceValue = `((id) => { const box = document.getElementById(id); if (box.type !== 'checkbox') return box.value; return box.checked ? { 'setting-start': 'playing', 'setting-close': 'tray' }[id] ?? 'on' : { 'setting-start': 'paused', 'setting-close': 'quit' }[id] ?? 'off' })`
+const choiceValues = `['setting-start', 'setting-restart', 'setting-shuffle', 'setting-repeat'].map(${choiceValue})`
+const choose = (page, id, value) => page(`(() => {
+  const box = document.getElementById(${JSON.stringify(id)})
+  if (box.type === 'checkbox') { if (box.checked !== ${SWITCH_ON.includes(value)}) box.click(); return }
+  ${setNative(`#${id}`, 'HTMLSelectElement', value)}
+})()`)
 const playLabel = `document.querySelector('.play').getAttribute('aria-label')`
 
 async function checkSettingsPage(page, window) {
@@ -3301,7 +3301,7 @@ async function checkSettingsPage(page, window) {
   report(top.gearOn && top.listsOn === 0, 'the gear is lit and no playlist is selected while the settings are open')
 
   // Every choice of 0.4.25 is in its section, in Kira Classic with its name above it.
-  const expected = { General: ['setting-theme', 'setting-close'], Player: ['setting-start', 'setting-shuffle', 'setting-repeat', 'setting-restart'], Downloads: ['setting-at-once'], Browser: ['setting-home-page', 'setting-adblock', 'setting-auto-collect'], Updates: ['setting-auto-update'] }
+  const expected = { General: ['setting-theme', 'setting-close'], Player: ['setting-start', 'setting-shuffle', 'setting-repeat', 'setting-restart'], Downloads: ['setting-at-once'], Browser: ['setting-home-page', 'setting-adblock'], Updates: ['setting-auto-update'] }
   const found = {}
   for (const section of Object.keys(expected)) {
     await openSettings(page, section)
@@ -3394,7 +3394,7 @@ const searchResults = `[...document.querySelectorAll('.set-result-name')].map((i
 async function checkSettingsSearch(page) {
   await openSettings(page, 'General')
   await page(settingsSearch('ads'))
-  report(await waitFor(page, `JSON.stringify(${searchResults}) === ${JSON.stringify(JSON.stringify(['Ads and trackers']))}`, 3000), 'searching "ads" lists only "Ads and trackers"', JSON.stringify(await page(searchResults)))
+  report(await waitFor(page, `JSON.stringify(${searchResults}) === ${JSON.stringify(JSON.stringify(['Block ads and trackers']))}`, 3000), 'searching "ads" lists only "Block ads and trackers"', JSON.stringify(await page(searchResults)))
   report((await page(`document.querySelector('.set-nav') === null`)), 'while searching, the results take the place of the section list')
   await page(`document.querySelector('.set-result').click()`)
   const opened = await waitFor(page, `${sectionShown} === 'Browser' && document.activeElement?.id === 'setting-adblock'`, 3000)
@@ -3706,8 +3706,8 @@ async function checkTray(page, window) {
   window.focus = () => {}
 
   await openSettings(page, 'General')
-  const before = await page(`(() => { const s = document.getElementById('setting-close'); return { value: s?.value, options: [...(s?.options ?? [])].map((o) => o.textContent) } })()`)
-  report(before.value === 'quit' && same(before.options, ['Quit Kira Music', 'Keep playing in the tray']), 'the settings page offers "When I close the window": quit (the default) or keep playing in the tray', JSON.stringify(before))
+  const before = await page(`(() => { const s = document.getElementById('setting-close'); return { role: s?.getAttribute('role'), checked: s?.checked, name: document.querySelector('label[for=setting-close]')?.textContent } })()`)
+  report(before.role === 'switch' && before.checked === false && before.name === 'Keep playing in the tray when I close the window', 'the settings page offers a switch "Keep playing in the tray when I close the window", off by default', JSON.stringify(before))
   report(trays.length === 0 && !fakeClose(window), 'by default there is no tray icon and the close button is left alone (the program quits)')
 
   await choose(page, 'setting-close', 'tray')
@@ -3924,7 +3924,7 @@ async function checkRememberedSettings(page, window) {
 // Step 8: the choices from the first start are on the settings page again, and they still change what the player does.
 async function checkRememberedChoices(page) {
   await openSettings(page, 'Player')
-  const values = await page(`['setting-start', 'setting-restart', 'setting-shuffle', 'setting-repeat'].map((id) => document.getElementById(id).value)`)
+  const values = await page(choiceValues)
   report(same(values, ['playing', '0', 'off', 'remember']), 'after a restart the settings page shows the saved choices', values.join(', '))
   await closeSettings(page)
 

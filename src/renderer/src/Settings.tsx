@@ -100,6 +100,22 @@ function ChoiceRow({ id, name, line, value, options, onChange, extra }: {
   )
 }
 
+/** An on/off setting: a switch instead of a list of two (Chris 2026-12-20). */
+function SwitchRow({ id, name, line, on, onChange, extra }: {
+  id: string
+  name: string
+  line: string
+  on: boolean
+  onChange: (on: boolean) => void
+  extra?: ReactNode
+}) {
+  return (
+    <SettingRow id={id} name={name} line={line} extra={extra}>
+      <input id={id} type="checkbox" role="switch" className="switch" checked={on} onChange={(event) => onChange(event.target.checked)} />
+    </SettingRow>
+  )
+}
+
 /** A small heading above a card of rows. */
 function Group({ id, title, children }: { id?: string; title: string; children: ReactNode }) {
   return (
@@ -110,10 +126,6 @@ function Group({ id, title, children }: { id?: string; title: string; children: 
   )
 }
 
-const START_OPTIONS: Option[] = [
-  { value: 'paused', label: 'Wait until I press play' },
-  { value: 'playing', label: 'Continue with the last song' },
-]
 const RESTART_OPTIONS: Option[] = RESTART_CHOICES.map((seconds) => ({
   value: String(seconds),
   label: seconds === 0 ? 'Never, always go to the previous song' : `${seconds} seconds`,
@@ -128,10 +140,6 @@ const REPEAT_OPTIONS: Option[] = [
   { value: 'off', label: 'Off' },
   { value: 'all', label: 'Repeat the whole list' },
   { value: 'one', label: 'Repeat one song' },
-]
-const CLOSE_OPTIONS: Option[] = [
-  { value: 'quit', label: 'Quit Kira Music' },
-  { value: 'tray', label: 'Keep playing in the tray' },
 ]
 const THEME_LABELS: Record<ThemeName, string> = { classic: 'Kira Classic', pro: 'Kira Pro' }
 const THEME_OPTIONS: Option[] = THEME_NAMES.map((name) => ({ value: name, label: THEME_LABELS[name] }))
@@ -149,13 +157,12 @@ function GeneralSection() {
         <ChoiceRow id="setting-theme" name="Theme" line="Changes every page and the mini player at once." value={prefs.theme} options={THEME_OPTIONS} onChange={choose} />
       </Group>
       <Group title="Window">
-        <ChoiceRow
+        <SwitchRow
           id="setting-close"
-          name="When I close the window"
-          line="In the tray, the music keeps playing and an icon near the clock opens the window again. Windows may hide the icon under the small arrow."
-          value={prefs.closeToTray ? 'tray' : 'quit'}
-          options={CLOSE_OPTIONS}
-          onChange={(value) => setPreference('closeToTray', value === 'tray')}
+          name="Keep playing in the tray when I close the window"
+          line="Off: closing quits Kira Music. On: the music keeps playing and an icon near the clock opens the window again. Windows may hide the icon under the small arrow."
+          on={prefs.closeToTray}
+          onChange={(on) => setPreference('closeToTray', on)}
         />
       </Group>
     </>
@@ -168,7 +175,7 @@ function PlayerSection() {
   return (
     <>
       <Group title="Starting">
-        <ChoiceRow id="setting-start" name="When Kira Music starts" line="It always loads the song you listened to last." value={prefs.startPlaying ? 'playing' : 'paused'} options={START_OPTIONS} onChange={(value) => setPreference('startPlaying', value === 'playing')} />
+        <SwitchRow id="setting-start" name="Play the last song when Kira Music starts" line="It always loads the song you listened to last. Off: it waits until you press play." on={prefs.startPlaying} onChange={(on) => setPreference('startPlaying', on)} />
         <ChoiceRow id="setting-shuffle" name="Shuffle at start" line="“Like last time” keeps what you used when you closed the app." value={prefs.shuffleAtStart} options={SHUFFLE_OPTIONS} onChange={(value) => setPreference('shuffleAtStart', value as ShuffleAtStart)} />
         <ChoiceRow id="setting-repeat" name="Repeat at start" line="“Like last time” keeps what you used when you closed the app." value={prefs.repeatAtStart} options={REPEAT_OPTIONS} onChange={(value) => setPreference('repeatAtStart', value as RepeatAtStart)} />
       </Group>
@@ -230,14 +237,6 @@ function DownloadsSection() {
   )
 }
 
-const ADBLOCK_OPTIONS: Option[] = [
-  { value: 'on', label: 'Block ads and trackers' },
-  { value: 'off', label: 'Do not block' },
-]
-const AUTO_COLLECT_OPTIONS: Option[] = [
-  { value: 'off', label: 'Off' },
-  { value: 'on', label: 'Collect every video I open in the Browser' },
-]
 
 /** One plain sentence about the ad blocker; empty when there is nothing to say. */
 function adblockText(state: AdblockState): string {
@@ -308,30 +307,18 @@ function AdblockStatus() {
 
 function BrowserSection() {
   const adBlock = useMusic((state) => state.prefs.adBlock)
-  const autoCollect = useMusic((state) => state.prefs.autoCollect)
   const setPreference = useMusic((state) => state.setPreference)
   return (
     <>
       <Group title="Pages">
         <StartPageRow />
-        <ChoiceRow
+        <SwitchRow
           id="setting-adblock"
-          name="Ads and trackers"
+          name="Block ads and trackers"
           line="Done by uBlock Origin. Reload the page in the Browser to see a change. Some pages may not work with blocking on."
-          value={adBlock ? 'on' : 'off'}
-          options={ADBLOCK_OPTIONS}
-          onChange={(value) => setPreference('adBlock', value === 'on')}
+          on={adBlock}
+          onChange={(on) => setPreference('adBlock', on)}
           extra={<AdblockStatus />}
-        />
-      </Group>
-      <Group title="Collecting">
-        <ChoiceRow
-          id="setting-auto-collect"
-          name="Auto collect"
-          line="Every YouTube video you open in the Browser goes into the link collector. Nothing is downloaded until you press Start. The list button in the Browser's address bar switches it too."
-          value={autoCollect ? 'on' : 'off'}
-          options={AUTO_COLLECT_OPTIONS}
-          onChange={(value) => setPreference('autoCollect', value === 'on')}
         />
       </Group>
     </>
@@ -376,10 +363,6 @@ export function updateText(update: ReturnType<typeof useMusic.getState>['update'
   }
 }
 
-const AUTO_UPDATE_OPTIONS: Option[] = [
-  { value: 'off', label: 'Off, ask me first' },
-  { value: 'on', label: 'Download new versions by themselves' },
-]
 
 /** "Check for updates" with what the check found, the download's progress and the Update or Restart button. */
 function CheckRow() {
@@ -422,13 +405,12 @@ function UpdatesSection() {
   const setPreference = useMusic((state) => state.setPreference)
   return (
     <Group title="New versions">
-      <ChoiceRow
+      <SwitchRow
         id="setting-auto-update"
         name="Install updates automatically"
-        line="A new version found at start is downloaded and installed before Kira Music opens. The cross on that screen skips it."
-        value={autoUpdate ? 'on' : 'off'}
-        options={AUTO_UPDATE_OPTIONS}
-        onChange={(value) => setPreference('autoUpdate', value === 'on')}
+        line="A new version found at start is downloaded and installed before Kira Music opens. The cross on that screen skips it. Off: Kira Music asks first."
+        on={autoUpdate}
+        onChange={(on) => setPreference('autoUpdate', on)}
       />
       <CheckRow />
     </Group>
