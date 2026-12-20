@@ -97,11 +97,17 @@ interface FolderFormProps {
   onClose: () => void
 }
 
+/** Who the folder form speaks of: the chosen links or all of them. */
+function folderWhom(count: number, chosen: boolean): string {
+  if (chosen) return count === 1 ? 'The chosen link is' : `The ${count} chosen links are`
+  return count === 1 ? 'The link is' : `All ${count} links are`
+}
+
 /** "Save into folder…": the name of a folder of their own for the chosen entries (or all); empty takes it off. */
 function FolderForm({ count, chosen, start, onSet, onClose }: FolderFormProps) {
   const [name, setName] = useState(start)
   const wrong = name.trim() !== '' && ownFolderName(name) === null
-  const whom = chosen ? (count === 1 ? 'The chosen link is' : `The ${count} chosen links are`) : (count === 1 ? 'The link is' : `All ${count} links are`)
+  const whom = folderWhom(count, chosen)
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (wrong) return
