@@ -42,9 +42,19 @@ export function createAppKeys(host: AppKeysHost): AppKeys {
     host.tell('page')
   }
 
+  function openFind(browser: BrowserPane): void {
+    browser.openFind()
+    showBars('find')
+  }
+
   function runOnBrowserPage(action: KeyAction, browser: BrowserPane): void {
     host.closeMenu()
     if (action.type === 'bookmark') browser.saveBookmark()
+    else if (action.type === 'zoom-in' || action.type === 'zoom-out' || action.type === 'zoom-reset') browser.zoom(action.type)
+    else if (action.type === 'find') openFind(browser)
+    else if (action.type === 'find-next' || action.type === 'find-previous') {
+      if (!browser.stepFind(action.type === 'find-next')) openFind(browser)
+    }
     else if (action.type === 'address' || action.type === 'history' || action.type === 'downloads') showBars(action.type)
     else if (action.type === 'new-tab') {
       const before = browser.state().activeTab

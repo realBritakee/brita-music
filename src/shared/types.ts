@@ -234,6 +234,8 @@ export interface BrowserState {
   canGoBack: boolean
   canGoForward: boolean
   loading: boolean
+  /** The size of the shown page in percent; 100 is normal. */
+  zoom: number
 }
 
 /** A rectangle in window pixels: where the browser view sits on the Browser page. */
@@ -244,13 +246,24 @@ export interface BrowserBounds {
   height: number
 }
 
-export type BrowserMove = 'back' | 'forward' | 'reload'
+export type BrowserMove = 'back' | 'forward' | 'reload' | 'zoom-reset'
+
+/** The search in the shown page: the words, how many matches there are and which one is marked (counted from 1). */
+export interface FindState {
+  text: string
+  matches: number
+  current: number
+}
+
+/** What the find bar asks for: other words, a step to another match, or its end. */
+export type FindAction = { type: 'text'; text: string } | { type: 'next' | 'previous' | 'close' }
 
 /**
  * What a key press asks of the screen: `page` shows the web page again (the history list goes), `address` and
- * `new-tab` put the cursor into the address bar, `history` opens or closes the list, `downloads` opens that page.
+ * `new-tab` put the cursor into the address bar, `history` opens or closes the list, `downloads` opens that page,
+ * `find` puts the cursor into the find bar.
  */
-export type BrowserCommand = 'page' | 'address' | 'new-tab' | 'history' | 'downloads'
+export type BrowserCommand = 'page' | 'address' | 'new-tab' | 'history' | 'downloads' | 'find'
 
 /** `menu` opens the right-click menu of a tab (pin or unpin, close). */
 export type BrowserTabAction = { type: 'new' } | { type: 'select' | 'close' | 'pin' | 'unpin' | 'menu'; id: number }
@@ -467,8 +480,12 @@ export interface BritaApi {
   browserPageOpen(open: boolean): void
   /** A key pressed anywhere in the window asks for something on the screen. */
   onBrowserCommand(listener: (command: BrowserCommand) => void): () => void
-  /** Back, forward or reload in the browser view. */
+  /** Back, forward, reload or the normal size in the browser view. */
   moveBrowser(move: BrowserMove): void
+  /** Searches in the shown page. The count arrives through onFind. */
+  findBrowser(action: FindAction): void
+  /** The search in the shown page; null when it ended. */
+  onFind(listener: (state: FindState | null) => void): () => void
   /** Opens, shows, closes, pins or unpins a tab of the Browser page. */
   tabBrowser(action: BrowserTabAction): void
   /** Adds, removes or renames a bookmark, or opens its right-click menu. The new list arrives through onBrowser. */

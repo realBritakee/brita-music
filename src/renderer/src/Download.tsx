@@ -1,12 +1,13 @@
 import { ArrowLeft, ArrowRight, Download, History as HistoryIcon, ListPlus, RotateCw, Star } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
-import type { BrowserCommand, BrowserState, MediaGroup } from '../../shared/types'
+import type { BrowserCommand, BrowserState, FindState, MediaGroup } from '../../shared/types'
 import { BookmarkBar, HistoryList, TabBar } from './BrowserBars'
+import { FindBar } from './FindBar'
 import { useSong } from './SongStrips'
 import { useMusic } from './store'
 import { useMainState } from './useMainState'
 
-const NOT_STARTED: BrowserState = { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: [], activeTab: 0, bookmarks: [] }
+const NOT_STARTED: BrowserState = { url: '', canGoBack: false, canGoForward: false, loading: false, zoom: 100, tabs: [], activeTab: 0, bookmarks: [] }
 
 const NO_GROUPS: MediaGroup[] = []
 const readMedia = () => window.brita.mediaList()
@@ -92,10 +93,21 @@ function StarButton({ state }: { state: BrowserState }) {
   )
 }
 
+/** Shows the size of the page while it is not the normal one; a click brings that back. */
+function ZoomButton({ zoom }: { zoom: number }) {
+  if (zoom === 100) return null
+  return (
+    <button type="button" className="browse-btn zoom-button" aria-label={`Zoom ${zoom} percent, reset`} title="Back to the normal size (Ctrl+0)" onClick={() => window.brita.moveBrowser('zoom-reset')}>
+      {zoom}%
+    </button>
+  )
+}
+
 /** The Browser page: tabs, a toolbar, the bookmarks and, below them, the web page or the history. */
 export function DownloadPage() {
   const [state, setState] = useState<BrowserState>(NOT_STARTED)
   const [history, setHistory] = useState(false)
+  const [find, setFind] = useState<FindState | null>(null)
   // What the person is typing; null while the bar just shows the page the view is on.
   const [typed, setTyped] = useState<string | null>(null)
   const [refused, setRefused] = useState(false)
@@ -130,6 +142,7 @@ export function DownloadPage() {
     const run = (command: BrowserCommand) => {
       if (command === 'downloads') return useMusic.getState().setPage('transfers')
       if (command === 'history') return setHistory((shown) => !shown)
+      if (command === 'find') return setHistory(false)
       if (command !== 'address') {
         setHistory(false)
         showPageAddress()
@@ -144,8 +157,10 @@ export function DownloadPage() {
     }
     window.brita.browserPageOpen(true)
     const stop = window.brita.onBrowserCommand(run)
+    const stopFind = window.brita.onFind(setFind)
     return () => {
       stop()
+      stopFind()
       window.brita.browserPageOpen(false)
     }
   }, [])
@@ -194,6 +209,7 @@ export function DownloadPage() {
             onBlur={showPageAddress}
           />
         </form>
+        <ZoomButton zoom={state.zoom} />
         <StarButton state={state} />
         <button type="button" className={`browse-btn${history ? ' on' : ''}`} aria-label="History" aria-pressed={history} title="History (Ctrl+H)" onClick={() => setHistory(!history)}>
           <HistoryIcon className="i" aria-hidden />
@@ -202,6 +218,7 @@ export function DownloadPage() {
         <DownloadButton />
       </div>
       <BookmarkBar bookmarks={state.bookmarks} onOpen={openSaved} />
+      {find !== null && <FindBar state={find} />}
       {refused && <p className="message warn" role="alert">That is not a web address. Use one that starts with http or https, or just type a name.</p>}
       {history ? <HistoryList onOpen={openSaved} /> : <ViewBox />}
     </section>

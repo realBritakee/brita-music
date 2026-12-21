@@ -136,6 +136,10 @@
 .browse-btn.media-button { position: relative; }
 .media-count { position: absolute; top: -6px; right: -6px; min-width: 16px; height: 16px; padding: 0 3px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; background: var(--accent); color: var(--on-accent); border-radius: var(--rad-sm); font-size: 11px; font-weight: 700; line-height: 1; }
 .browse-btn.star.on .i { fill: currentColor; }
+.browse-btn.zoom-button, :root[data-theme='pro'] .browse-btn.zoom-button { width: auto; padding: 0 8px; font-size: 13px; }
+.find-bar { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 6px 16px; border-bottom: 1px solid var(--border); background: var(--raised); }
+.find-bar .browse-address { flex: 0 1 280px; }
+.find-count { flex: none; min-width: 72px; text-align: right; color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; }
 .tab.pinned { flex: 0 1 120px; }
 .tab-pin { width: 12px; height: 12px; margin-right: 6px; color: var(--accent); vertical-align: -1px; }
 .bm-bar { flex: none; height: 38px; display: flex; align-items: center; gap: 6px; padding: 0 16px; overflow-x: auto; overflow-y: hidden; border-bottom: 1px solid var(--border); background: var(--raised); scrollbar-width: thin; }

@@ -1,10 +1,11 @@
 import { Menu, session, WebContentsView, type BrowserWindow, type Session } from 'electron'
-import { activeAfterClose, isAllowedAddress, MAX_CLOSED_TABS, MAX_TABS, neighbourTab, newTabPlace, reopenPlace, resolveTypedAddress, tabAtPlace, type Bounds } from './browserModel.ts'
+import { activeAfterClose, isAllowedAddress, MAX_CLOSED_TABS, MAX_TABS, neighbourTab, newTabPlace, nextZoom, reopenPlace, resolveTypedAddress, tabAtPlace, type Bounds, type ZoomStep } from './browserModel.ts'
 import type { MediaList } from './mediaList.ts'
 import { watchMedia } from './mediaWatch.ts'
+import { createPageFind } from './pageFind.ts'
 import type { SavedPages } from './savedPages.ts'
 import { MAX_PINNED, pageTitle } from './savedPagesModel.ts'
-import type { BookmarkAction, BrowserState, BrowserTabAction, SavedPage } from '../shared/types.ts'
+import type { BookmarkAction, BrowserState, BrowserTabAction, FindAction, FindState, SavedPage } from '../shared/types.ts'
 
 export interface BrowserPane {
   /** Shows the shown tab at this place in the window, and opens the first tabs the first time. */
@@ -33,6 +34,14 @@ export interface BrowserPane {
   bookmark(action: BookmarkAction): void
   /** Bookmarks the shown page; one that is a bookmark already stays. */
   saveBookmark(): void
+  /** Opens the search in the shown page. */
+  openFind(): void
+  /** Goes to the next or the previous match. False when no search is open. */
+  stepFind(forward: boolean): boolean
+  /** What the find bar asks for. */
+  find(action: FindAction): void
+  /** Shows the page larger, smaller or in its normal size. Chromium keeps the size per site, also over a restart. */
+  zoom(step: ZoomStep): void
   /** The shown tab's page, the list of tabs and the bookmarks. */
   state(): BrowserState
   isVisible(): boolean
@@ -50,6 +59,8 @@ export interface BrowserPaneOptions {
   /** A new tab, before it loads anything. */
   onTab(contents: Electron.WebContents): void
   onState(state: BrowserState): void
+  /** The search in the page changed; null when it ended. */
+  onFind(state: FindState | null): void
   /** The person clicked into a web page. */
   onPageClick(): void
 }
@@ -107,14 +118,16 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
 
   const find = (id: number): Tab | undefined => tabs.find((tab) => tab.id === id && !tab.view.webContents.isDestroyed())
   const shown = (): Tab | undefined => find(active)
+  const pageFind = createPageFind((state) => { if (!window.isDestroyed()) options.onFind(state) })
+  const zoomOf = (contents: Electron.WebContents): number => Math.round(contents.getZoomFactor() * 100)
 
   function state(): BrowserState {
     const tab = shown()
     const list = tabs.map(({ id, title, pinned }) => ({ id, title, pinned: pinned !== null }))
     const shared = { tabs: list, activeTab: active, bookmarks: options.pages.bookmarks() }
-    if (tab === undefined) return { url: '', canGoBack: false, canGoForward: false, loading: false, ...shared }
+    if (tab === undefined) return { url: '', canGoBack: false, canGoForward: false, loading: false, zoom: 100, ...shared }
     const history = tab.view.webContents.navigationHistory
-    return { url: tab.view.webContents.getURL(), canGoBack: history.canGoBack(), canGoForward: history.canGoForward(), loading: tab.loading, ...shared }
+    return { url: tab.view.webContents.getURL(), canGoBack: history.canGoBack(), canGoForward: history.canGoForward(), loading: tab.loading, zoom: zoomOf(tab.view.webContents), ...shared }
   }
 
   function publish(): void {
@@ -130,6 +143,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
 
   function showActive(): void {
     if (window.isDestroyed()) return
+    pageFind.follow(shown()?.view.webContents ?? null)
     const place = shownBounds()
     for (const tab of tabs) {
       const on = visible && tab.id === active
@@ -164,8 +178,16 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     }
   }
 
+  function zoom(contents: Electron.WebContents, step: ZoomStep): void {
+    contents.setZoomFactor(nextZoom(zoomOf(contents), step) / 100)
+    publish()
+  }
+
   function wire(tab: Tab): void {
     const contents = tab.view.webContents
+    pageFind.watch(contents)
+    // Ctrl and the mouse wheel: Electron only reports it.
+    contents.on('zoom-changed', (_event, direction) => zoom(contents, direction === 'in' ? 'zoom-in' : 'zoom-out'))
     contents.setWindowOpenHandler(({ url, disposition }) => {
       if (!isAllowedAddress(url)) return { action: 'deny' }
       // Later, not inside the handler: Electron is still answering the page.
@@ -330,6 +352,14 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     Menu.buildFromTemplate([pinItem, { label: 'Close tab', enabled: tab.pinned === null, click: () => closeTab(id) }]).popup({ window })
   }
 
+  function runFindAction(action: FindAction): void {
+    if (action.type === 'text') pageFind.look(action.text)
+    else if (action.type === 'close') {
+      pageFind.end()
+      focusPage()
+    } else pageFind.step(action.type === 'next')
+  }
+
   function runTabAction(action: BrowserTabAction): void {
     if (action.type === 'new') openTab(options.home(), true)
     else if (action.type === 'select') selectTab(action.id)
@@ -379,6 +409,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
       // A video keeps playing: the player bar controls it from every page.
       visible = false
       focusWhenShown = false
+      pageFind.end()
       showActive()
     },
     back() {
@@ -420,6 +451,16 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     saveBookmark() {
       const url = shown()?.view.webContents.getURL()
       if (url !== undefined && !options.pages.bookmarks().some((page) => page.url === url)) runBookmarkAction({ type: 'toggle' })
+    },
+    openFind() {
+      const contents = shown()?.view.webContents
+      if (contents !== undefined) pageFind.open(contents)
+    },
+    stepFind: pageFind.step,
+    find: runFindAction,
+    zoom(step) {
+      const contents = shown()?.view.webContents
+      if (visible && contents !== undefined) zoom(contents, step)
     },
     state,
     isVisible: () => visible && shown() !== undefined,

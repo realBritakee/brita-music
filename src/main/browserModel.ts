@@ -1,6 +1,6 @@
 // Rules for the Browser page's view. Plain functions, so they can be tested without Electron.
 import { isAllowedAddress, typedWebAddress } from '../shared/address.ts'
-import type { BrowserTabAction } from '../shared/types.ts'
+import type { BrowserTabAction, FindAction } from '../shared/types.ts'
 
 export { isAllowedAddress }
 
@@ -75,6 +75,29 @@ export function activeAfterClose(ids: readonly number[], closing: number, active
 export function neighbourTab(ids: readonly number[], active: number, step: 1 | -1): number {
   const at = ids.indexOf(active)
   return ids[(at + step + ids.length) % ids.length] ?? active
+}
+
+export type ZoomStep = 'zoom-in' | 'zoom-out' | 'zoom-reset'
+
+/** The sizes of a page in percent, as in Chrome. */
+const ZOOM_SIZES: readonly number[] = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500]
+
+/** The next size from `percent`; at the ends it stays. */
+export function nextZoom(percent: number, step: ZoomStep): number {
+  if (step === 'zoom-reset') return 100
+  if (step === 'zoom-in') return ZOOM_SIZES.find((size) => size > percent) ?? 500
+  return ZOOM_SIZES.findLast((size) => size < percent) ?? 25
+}
+
+const MAX_FIND = 500
+
+/** Reads a request of the find bar from the screen's message; null when it is not usable. */
+export function sanitizeFindAction(value: unknown): FindAction | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { type, text } = value as Record<string, unknown>
+  if (type === 'next' || type === 'previous' || type === 'close') return { type }
+  if (type === 'text' && typeof text === 'string') return { type, text: text.slice(0, MAX_FIND) }
+  return null
 }
 
 const TAB_ACTIONS = ['select', 'close', 'pin', 'unpin', 'menu'] as const

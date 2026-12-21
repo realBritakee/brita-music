@@ -9,7 +9,7 @@ import { realpath } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import path from 'node:path'
-import { HOME_URL, sanitizeBounds, sanitizeTabAction } from './browserModel.ts'
+import { HOME_URL, sanitizeBounds, sanitizeFindAction, sanitizeTabAction } from './browserModel.ts'
 import { createAppKeys } from './appKeys.ts'
 import { BROWSER_PARTITION, createBrowserPane, type BrowserPane } from './browserPane.ts'
 import { openSavedPages } from './savedPages.ts'
@@ -685,6 +685,11 @@ app.whenReady().then(async () => {
     if (move === 'back') browser?.back()
     else if (move === 'forward') browser?.forward()
     else if (move === 'reload') browser?.reload()
+    else if (move === 'zoom-reset') browser?.zoom('zoom-reset')
+  })
+  ipcMain.on('browser:find', (event, action: unknown) => {
+    const clean = sanitizeFindAction(action)
+    if (fromMainWindow(event.sender) && clean !== null) browser?.find(clean)
   })
   ipcMain.on('browser:tab', (event, action: unknown) => {
     const clean = sanitizeTabAction(action)
@@ -879,7 +884,7 @@ app.whenReady().then(async () => {
     savedPages.clearHistory()
     browser?.forgetClosed()
   })
-  ipcMain.handle('browser:state', () => browser?.state() ?? { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: [], activeTab: 0, bookmarks: savedPages.bookmarks() })
+  ipcMain.handle('browser:state', () => browser?.state() ?? { url: '', canGoBack: false, canGoForward: false, loading: false, zoom: 100, tabs: [], activeTab: 0, bookmarks: savedPages.bookmarks() })
   ipcMain.handle('app:version', () => app.getVersion())
   ipcMain.handle('update:state', () => updates.state())
   ipcMain.handle('update:check', () => updates.check())
@@ -952,6 +957,7 @@ app.whenReady().then(async () => {
         pageCard.refresh()
         if (!window.isDestroyed()) window.webContents.send('browser:state', state)
       },
+      onFind: (state) => window.webContents.send('browser:find-state', state),
       onPageClick: () => mediaMenu?.close(),
     })
     mediaMenu = createMediaMenu(window, {
