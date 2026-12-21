@@ -502,6 +502,21 @@ function silentWav() {
   return Buffer.concat([header, Buffer.alloc(samples, 128)])
 }
 
+/** Five seconds of a very faint tone (16 bit, about -60 dB). */
+function quietTone() {
+  const wav = silentWav()
+  const samples = 8000 * 5
+  const data = Buffer.alloc(samples * 2)
+  for (let at = 0; at < samples; at++) data.writeInt16LE(Math.round(32 * Math.sin((at * 2 * Math.PI * 440) / 8000)), at * 2)
+  const header = Buffer.from(wav.subarray(0, 44))
+  header.writeUInt32LE(36 + data.length, 4)
+  header.writeUInt32LE(16000, 28)
+  header.writeUInt16LE(2, 32)
+  header.writeUInt16LE(16, 34)
+  header.writeUInt32LE(data.length, 40)
+  return Buffer.concat([header, data])
+}
+
 async function startTestSite(port = 0) {
   const seen = []
   const clip = silentWav()
@@ -512,7 +527,17 @@ async function startTestSite(port = 0) {
       response.end(clip)
       return
     }
+    if (request.url === '/tone.wav') {
+      const tone = quietTone()
+      response.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': tone.length })
+      response.end(tone)
+      return
+    }
     response.writeHead(200, { 'Content-Type': 'text/html' })
+    if (request.url === '/tone') {
+      response.end('<title>Test site /tone</title><body><audio id="tone" src="/tone.wav" loop></audio></body>')
+      return
+    }
     response.end(`<title>Test site ${request.url}</title><body><a id="two" href="/two">two</a>
       <a id="blocked" href="file:///C:/Windows/win.ini">a file on the PC</a>
       <video id="v" src="/clip.wav" loop></video></body>`)
@@ -650,6 +675,33 @@ async function checkDownloadPage(page, window) {
     contents.setAudioMuted(true)
     await sleep(500)
     await until(() => !contents.isLoading(), 5000)
+
+    // Step 17: the speaker on a tab. The tone is real sound, about -60 dB: the app hears it, a person next to the PC does not.
+    const playTone = `document.getElementById('tone').play()`
+    const tonePaused = (of) => of.executeJavaScript(`document.getElementById('tone').paused`)
+    const soundButton = (at, label) => `(document.querySelectorAll('.tab')[${at}]?.querySelector('.tab-sound')?.getAttribute('aria-label') ?? '').startsWith(${JSON.stringify(label)})`
+    const pressSound = (at) => page(`document.querySelectorAll('.tab')[${at}].querySelector('.tab-sound').click()`)
+    await contents.loadURL(`${root}/tone`)
+    contents.setAudioMuted(false)
+    await contents.executeJavaScript(playTone, true)
+    report(await waitFor(page, soundButton(0, 'Mute tab'), 8000), 'a tab that plays sound shows a speaker')
+    await pressSound(0)
+    report(await waitFor(page, soundButton(0, 'Unmute tab'), 3000) && contents.isAudioMuted() && !(await tonePaused(contents)), 'a click on it mutes the tab, which keeps playing')
+    report(await waitFor(page, `${nowTitle} !== 'Test site /tone'`, 5000), 'the player bar lets go of a muted tab', await page(nowTitle))
+    await page(`document.querySelector('.tab-new').click()`)
+    await until(() => views().length === 2, 3000)
+    const other = views()[1].webContents
+    await sleep(500)
+    await until(() => !other.isLoading(), 5000)
+    await other.loadURL(`${root}/tone`)
+    await other.executeJavaScript(playTone, true)
+    report(await waitFor(page, soundButton(1, 'Mute tab'), 8000) && !(await tonePaused(contents)) && (await page(soundButton(0, 'Unmute tab'))), 'another tab sounds while the muted one plays on')
+    await pressSound(0)
+    report(await until(async () => (await tonePaused(other)) && !contents.isAudioMuted(), 5000), 'turning the sound on again pauses the other tab')
+    await page(`[...document.querySelectorAll('.tab-close')][1].click()`)
+    await waitFor(page, `document.querySelectorAll('.tab').length === 1`, 3000)
+    await contents.executeJavaScript(`document.getElementById('tone').pause()`)
+    contents.setAudioMuted(true)
 
     // Step 20b: the player bar and the media keys control the video, also from other pages.
     await contents.loadURL(`${root}/`)

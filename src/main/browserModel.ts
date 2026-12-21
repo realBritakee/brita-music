@@ -105,7 +105,7 @@ export function sanitizeFindAction(value: unknown): FindAction | null {
   return null
 }
 
-const TAB_ACTIONS = ['select', 'close', 'pin', 'unpin', 'menu'] as const
+const TAB_ACTIONS = ['select', 'close', 'pin', 'unpin', 'menu', 'mute'] as const
 
 /** Reads a tab request from the screen's message; null when it is not usable. */
 export function sanitizeTabAction(value: unknown): BrowserTabAction | null {

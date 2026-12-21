@@ -79,6 +79,8 @@ interface Tab {
   pending: string | null
   /** The tab whose page opened this one, or null. */
   opener: number | null
+  /** Silenced by the speaker on the tab. The player bar leaves such a tab alone, and it may play on beside everything. */
+  muted: boolean
 }
 
 /** A closed tab: its pages, the one it showed, and its place among the tabs. */
@@ -126,11 +128,30 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
 
   function state(): BrowserState {
     const tab = shown()
-    const list = tabs.map(({ id, title, pinned }) => ({ id, title, pinned: pinned !== null }))
+    const list = tabs.map((t) => ({ id: t.id, title: t.title, pinned: t.pinned !== null, sound: soundOf(t) }))
     const shared = { tabs: list, activeTab: active, bookmarks: options.pages.bookmarks() }
     if (tab === undefined) return { url: '', canGoBack: false, canGoForward: false, loading: false, zoom: 100, ...shared }
     const history = tab.view.webContents.navigationHistory
     return { url: tab.view.webContents.getURL(), canGoBack: history.canGoBack(), canGoForward: history.canGoForward(), loading: tab.loading, zoom: zoomOf(tab.view.webContents), ...shared }
+  }
+
+  /** What the tab's speaker shows; null when there is none. */
+  function soundOf(tab: Tab): 'playing' | 'muted' | null {
+    if (tab.muted) return 'muted'
+    return !tab.view.webContents.isDestroyed() && tab.view.webContents.isCurrentlyAudible() ? 'playing' : null
+  }
+
+  function toggleMute(id: number): void {
+    const tab = find(id)
+    if (tab === undefined) return
+    tab.muted = !tab.muted
+    tab.view.webContents.setAudioMuted(tab.muted)
+    if (tab.muted && heard === id) heard = 0
+    // A video that can be heard again takes over, so two never sound together.
+    if (!tab.muted && tab.pending === null) {
+      takeOver(tab).catch((error: unknown) => console.error('Could not hand the player bar to a tab', error))
+    }
+    publish()
   }
 
   function publish(): void {
@@ -172,12 +193,12 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
   }
 
   async function takeOver(tab: Tab): Promise<void> {
-    if (!(await tab.view.webContents.executeJavaScript(IS_HEARD))) return
+    if (tab.muted || !(await tab.view.webContents.executeJavaScript(IS_HEARD))) return
     heard = tab.id
-    // Two tabs never play together, like music and video.
+    // Two tabs never sound together, like music and video.
     for (const other of tabs) {
       // A tab that never loaded has nothing to pause, and asking it would wait for ever.
-      if (other.id !== tab.id && other.pending === null && !other.view.webContents.isDestroyed()) await other.view.webContents.executeJavaScript(PAUSE_ALL)
+      if (other.id !== tab.id && !other.muted && other.pending === null && !other.view.webContents.isDestroyed()) await other.view.webContents.executeJavaScript(PAUSE_ALL)
     }
   }
 
@@ -249,6 +270,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     contents.on('context-menu', (_event, params) => showPageMenu(tab, params))
     contents.on('enter-html-full-screen',() => { pageFull = tab.id })
     contents.on('leave-html-full-screen', () => { if (pageFull === tab.id) pageFull = 0 })
+    contents.on('audio-state-changed', () => publish())
     contents.on('media-started-playing', () => {
       takeOver(tab).catch((error: unknown) => console.error('Could not hand the player bar to a tab', error))
     })
@@ -270,7 +292,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
       // A page that loads must not take the keyboard from the address bar or a search box; focusPage hands it over.
       webPreferences: { partition: BROWSER_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true, focusOnNavigation: false },
     })
-    const tab: Tab = { id: nextId++, view, title, loading: false, pinned, pending: pinned?.url ?? null, opener }
+    const tab: Tab = { id: nextId++, view, title, loading: false, pinned, pending: pinned?.url ?? null, opener, muted: false }
     tabs.splice(at, 0, tab)
     watchMedia(view.webContents, tab.id, options.media)
     options.onTab(view.webContents)
@@ -389,6 +411,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     else if (action.type === 'select') selectTab(action.id)
     else if (action.type === 'close') closeTab(action.id)
     else if (action.type === 'menu') showTabMenu(action.id)
+    else if (action.type === 'mute') toggleMute(action.id)
     else setPinned(action.id, action.type === 'pin')
   }
 
@@ -489,6 +512,9 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     },
     state,
     isVisible: () => visible && shown() !== undefined,
-    contents: () => (find(heard) ?? shown())?.view.webContents ?? null,
+    contents() {
+      const tab = find(heard) ?? shown()
+      return tab === undefined || tab.muted ? null : tab.view.webContents
+    },
   }
 }

@@ -231,7 +231,7 @@ export type BookmarkAction =
 /** What the Browser page's view shows right now. `url` is empty before the view has started. */
 export interface BrowserState {
   /** The open tabs, left to right; pinned ones come first. */
-  tabs: { id: number; title: string; pinned: boolean }[]
+  tabs: { id: number; title: string; pinned: boolean; sound: 'playing' | 'muted' | null }[]
   bookmarks: SavedPage[]
   activeTab: number
   url: string
@@ -269,8 +269,8 @@ export type FindAction = { type: 'text'; text: string } | { type: 'next' | 'prev
  */
 export type BrowserCommand = 'page' | 'address' | 'new-tab' | 'history' | 'downloads' | 'find'
 
-/** `menu` opens the right-click menu of a tab (pin or unpin, close). */
-export type BrowserTabAction = { type: 'new' } | { type: 'select' | 'close' | 'pin' | 'unpin' | 'menu'; id: number }
+/** `menu` opens the right-click menu of a tab (pin or unpin, close); `mute` turns a tab's sound off or on again. */
+export type BrowserTabAction = { type: 'new' } | { type: 'select' | 'close' | 'pin' | 'unpin' | 'menu' | 'mute'; id: number }
 
 /** The video that plays in the Browser page, as the page reports it. */
 export interface VideoState {

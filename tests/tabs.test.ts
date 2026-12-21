@@ -29,6 +29,7 @@ test('Ctrl+Tab goes round the tabs in both directions', () => {
 test('only well-formed tab requests are accepted', () => {
   assert.deepEqual(sanitizeTabAction({ type: 'new', url: 'file:///x' }), { type: 'new' })
   assert.deepEqual(sanitizeTabAction({ type: 'close', id: 2 }), { type: 'close', id: 2 })
+  assert.deepEqual(sanitizeTabAction({ type: 'mute', id: 2 }), { type: 'mute', id: 2 })
   assert.equal(sanitizeTabAction({ type: 'select', id: '2' }), null)
   assert.equal(sanitizeTabAction({ type: 'open', id: 1 }), null)
   assert.equal(sanitizeTabAction(null), null)

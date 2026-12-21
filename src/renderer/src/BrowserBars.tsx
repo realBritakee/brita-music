@@ -1,5 +1,5 @@
 // The rows around the browser view: tabs, bookmarks and the history list.
-import { Pencil, Pin, Plus, Trash2, X } from 'lucide-react'
+import { Pencil, Pin, Plus, Trash2, Volume2, VolumeX, X } from 'lucide-react'
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent,type MouseEvent } from 'react'
 import type { BrowserState, SavedPage, Visit } from '../../shared/types'
 
@@ -36,6 +36,11 @@ export function TabBar({ state, onPick }: { state: BrowserState; onPick(): void 
             {tab.pinned && <Pin className="i tab-pin" aria-hidden />}
             {tab.title}
           </button>
+          {tab.sound !== null && (
+            <button type="button" className="tab-sound" aria-label={`${tab.sound === 'muted' ? 'Unmute' : 'Mute'} tab ${tab.title}`} title={tab.sound === 'muted' ? 'Turn sound on' : 'Mute tab'} onClick={() => window.brita.tabBrowser({ type: 'mute', id: tab.id })}>
+              {tab.sound === 'muted' ? <VolumeX className="i" aria-hidden /> : <Volume2 className="i" aria-hidden />}
+            </button>
+          )}
           {!tab.pinned && (
             <button type="button" className="tab-close" aria-label={`Close tab ${tab.title}`} title="Close tab (Ctrl+W)" onClick={() => window.brita.tabBrowser({ type: 'close', id: tab.id })}>
               <X className="i" aria-hidden />
