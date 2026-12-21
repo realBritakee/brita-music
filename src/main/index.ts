@@ -528,7 +528,8 @@ app.whenReady().then(async () => {
   if (!gotLock) return
   Menu.setApplicationMenu(null)
   // Windows shows a message under the name and icon of the Start menu shortcut with this id (the installer's appId).
-  app.setAppUserModelId('com.britakee.music')
+  // A development run takes its own id: its message writes an "Electron" shortcut that would shadow the installed app.
+  app.setAppUserModelId(app.isPackaged ? 'com.britakee.music' : 'com.britakee.music.dev')
   await restoreState()
   protocol.handle(MEDIA_SCHEME, (request) => {
     const isCover = new URL(request.url).host === 'cover'
