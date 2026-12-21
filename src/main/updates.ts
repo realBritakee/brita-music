@@ -127,11 +127,17 @@ export function createUpdates(updater: UpdaterLike, report: (state: UpdateState)
 
 /** The start screen shows at least this long when there is nothing new, so it does not just flicker. */
 export const START_SCREEN_MIN_MS = 1000
+/** Windows may show the screen well after it was made; from then on it stays at least this long. */
+export const START_SEEN_MIN_MS = 500
+/** A screen that is still not visible after this no longer holds the app back. */
+export const START_SEEN_LIMIT_MS = 3000
 /** A look that takes longer than this (a slow or hanging connection) no longer holds the app back. */
 export const START_LOOK_LIMIT_MS = 10000
 
 export interface StartScreenDeps {
   showScreen(): void
+  /** Resolves once the start screen is really visible. */
+  screenSeen(): Promise<void>
   /** Closes the start screen without counting as the person's cross. */
   closeScreen(): void
   openApp(): void
@@ -161,14 +167,24 @@ export function createStartUpdate(updates: Updates, deps: StartScreenDeps): Star
     deps.closeScreen()
   }
 
+  /** Keeps the screen for its short moment, counted from its making and from when it can be seen. */
+  async function stayShort(started: number, seen: Promise<number>): Promise<void> {
+    const seenAt = await Promise.race([seen, deps.wait(START_SEEN_LIMIT_MS).then(() => null)])
+    if (done) return
+    const now = deps.now()
+    const seenRest = seenAt === null ? 0 : START_SEEN_MIN_MS - (now - seenAt)
+    await deps.wait(Math.max(0, START_SCREEN_MIN_MS - (now - started), seenRest))
+  }
+
   return {
     async run() {
       deps.showScreen()
       const started = deps.now()
+      const seen = deps.screenSeen().then(() => deps.now())
       await Promise.race([updates.checkQuietly(), deps.wait(START_LOOK_LIMIT_MS)])
       if (done) return
       if (updates.state().kind !== 'available') {
-        await deps.wait(Math.max(0, START_SCREEN_MIN_MS - (deps.now() - started)))
+        await stayShort(started, seen)
         openApp()
         return
       }

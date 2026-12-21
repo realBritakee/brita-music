@@ -16,6 +16,8 @@ export interface StartScreenOptions {
 
 export interface StartScreen {
   open(): void
+  /** Resolves once the opened screen is really visible. */
+  seen(): Promise<void>
   /** Closes the screen without counting as the person's cross. */
   close(): void
 }
@@ -31,6 +33,7 @@ function centred(): { x: number; y: number } {
 /** The black start screen of an automatic update (Step 6g-2). It shows what the update check reports. */
 export function createStartScreen(options: StartScreenOptions): StartScreen {
   let window: BrowserWindow | null = null
+  let seen: Promise<void> = Promise.resolve()
   let quitting = false
   app.once('before-quit', () => { quitting = true })
 
@@ -57,6 +60,7 @@ export function createStartScreen(options: StartScreenOptions): StartScreen {
     created.setMenu(null)
     created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     created.webContents.on('will-navigate', (event) => event.preventDefault())
+    seen = new Promise((resolve) => created.once('show', () => resolve()))
     created.once('ready-to-show', () => { if (!created.isDestroyed()) created.show() })
     // The main window must open before this one goes, or the app would quit with no window left.
     // While the app quits (the installer starts), the window closes as usual.
@@ -74,6 +78,7 @@ export function createStartScreen(options: StartScreenOptions): StartScreen {
     open() {
       if (window === null || window.isDestroyed()) window = create()
     },
+    seen: () => seen,
     close() {
       // `destroy` skips the "close" event, so this is never taken for the person's cross.
       if (window !== null && !window.isDestroyed()) window.destroy()

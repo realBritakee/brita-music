@@ -232,7 +232,14 @@ async function checkOffline(page) {
 
 /** Every window the app opens, in order: with the setting on, the start screen comes first. */
 const opened = []
-app.on('browser-window-created', (_event, window) => opened.push(window))
+/** When each of them was made, and when Windows really showed it. */
+const times = new Map()
+app.on('browser-window-created', (_event, window) => {
+  opened.push(window)
+  const time = { made: Date.now(), shown: null }
+  times.set(window, time)
+  window.once('show', () => { time.shown = Date.now() })
+})
 /** Every call of the (stubbed) installer, with its arguments. */
 const installs = []
 
@@ -281,11 +288,11 @@ async function waitForDownload(screen) {
 async function checkStartNone() {
   const screen = await openStartScreen()
   if (screen === undefined) return
-  const shownAt = Date.now()
   report((await screen.look(screenLine)) === 'Looking for updates...', 'while it looks, the screen says "Looking for updates..."', await screen.look(screenLine))
   await shootWindow(screen.shown, 'start-screen-looking')
   const main = await waitForWindow(1)
-  const waited = Date.now() - shownAt
+  // From the moment the person can see the screen until the main window comes.
+  const waited = main === undefined ? 0 : times.get(main).made - times.get(screen.shown).shown
   report(main !== undefined, 'with nothing new the app opens by itself')
   report(waited >= 500 && waited < 6000, 'the screen shows only briefly', `${waited} ms`)
   report(screen.shown.isDestroyed(), 'the start screen is gone')

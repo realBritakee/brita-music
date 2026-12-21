@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
-import { CHECK_FAILED, createStartUpdate, createUpdates, DOWNLOAD_FAILED, NOT_INSTALLED, START_LOOK_LIMIT_MS, START_SCREEN_MIN_MS, type UpdaterLike } from '../src/main/updates.ts'
+import { CHECK_FAILED, createStartUpdate, createUpdates, DOWNLOAD_FAILED, NOT_INSTALLED, START_LOOK_LIMIT_MS, START_SCREEN_MIN_MS, START_SEEN_LIMIT_MS, START_SEEN_MIN_MS, type UpdaterLike } from '../src/main/updates.ts'
 import type { UpdateState } from '../src/shared/types.ts'
 
 /** Stands in for electron-updater's cancellation token. */
@@ -249,20 +249,21 @@ test('install asks for a quiet install that starts the new version only when tol
   assert.deepEqual(updater.installArgs, [[], [true, true]])
 })
 
-/** The start screen's surroundings: every step is written into `log`; waiting is instant and counted. */
-function startSetup() {
+/** The start screen's surroundings: every step is written into `log`; waiting is instant and counted. `seen`: when Windows shows the screen. */
+function startSetup(seen: () => Promise<void> = () => Promise.resolve()) {
   const base = setup()
   const log: string[] = []
   const waits: number[] = []
-  let clock = 0
+  const time = { clock: 0 }
   const start = createStartUpdate(base.updates, {
     showScreen: () => log.push('show'),
+    screenSeen: seen,
     closeScreen: () => log.push('close'),
     openApp: () => log.push('app'),
     wait: async (ms) => { waits.push(ms) },
-    now: () => (clock += 100),
+    now: () => (time.clock += 100),
   })
-  return { ...base, log, waits, start }
+  return { ...base, log, waits, start, time }
 }
 
 test('the start screen opens the app after a short moment when there is nothing new', async () => {
@@ -270,7 +271,28 @@ test('the start screen opens the app after a short moment when there is nothing 
   await start.run()
   assert.deepEqual(log, ['show', 'app', 'close'], 'the main window opens before the screen closes')
   assert.equal(updater.downloads, 0)
-  assert.equal(waits.at(-1), START_SCREEN_MIN_MS - 100, 'the screen stays for the rest of its short moment')
+  assert.equal(waits.at(-1), START_SCREEN_MIN_MS - 200, 'the screen stays for the rest of its short moment')
+})
+
+test('a start screen that Windows shows late still stays long enough to be seen', async () => {
+  let show = (): void => undefined
+  const { updater, log, waits, start, time } = startSetup(() => new Promise((resolve) => { show = resolve }))
+  const look = updater.checkForUpdates.bind(updater)
+  updater.checkForUpdates = async () => {
+    time.clock = 900
+    show()
+    return look()
+  }
+  await start.run()
+  assert.deepEqual(log, ['show', 'app', 'close'])
+  assert.equal(waits.at(-1), START_SEEN_MIN_MS - 100, 'counted from when it is seen, not from its making')
+})
+
+test('a start screen that never becomes visible does not hold the app back', async () => {
+  const { log, waits, start } = startSetup(() => new Promise(() => undefined))
+  await start.run()
+  assert.deepEqual(log, ['show', 'app', 'close'])
+  assert.ok(waits.includes(START_SEEN_LIMIT_MS))
 })
 
 test('the start screen downloads a new version and installs it quietly, without opening the old app', async () => {

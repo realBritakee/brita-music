@@ -919,6 +919,7 @@ app.whenReady().then(async () => {
   // "Install updates automatically": the start screen comes first and opens the app only when no update installs.
   startUpdate = createStartUpdate(updates, {
     showScreen: () => startScreen.open(),
+    screenSeen: () => startScreen.seen(),
     closeScreen: () => startScreen.close(),
     openApp,
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
