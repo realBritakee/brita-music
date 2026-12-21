@@ -3100,6 +3100,57 @@ async function checkVideoFoldersAfterRestart(page) {
   await page(clickNav('All songs'))
 }
 
+/** A full-scale tone, far louder than the common level of "Equal loudness". */
+function makeLoudWav() {
+  const wav = makeWav()
+  for (let at = 44; at < wav.length; at += 2) wav.writeInt16LE(Math.round(wav.readInt16LE(at) * 4), at)
+  return wav
+}
+
+// Step 13: a loud song is turned down, a normal one is not, and the switch off leaves everything as before.
+async function checkLoudness(page, window) {
+  if (!fs.existsSync(path.join(base, 'userData', 'ffmpeg', 'ffmpeg.exe'))) {
+    console.log('NOTE  ffmpeg is not on this PC, so equal loudness is not tested')
+    return
+  }
+  const loud = path.join(music, buffalo, 'very-loud.wav')
+  fs.writeFileSync(loud, makeLoudWav())
+  await page(clickNav('All songs'))
+  await waitFor(page, `${titles}.includes('very-loud')`, LIVE_WAIT)
+  await playAndWait(page, 'very-loud')
+  const slider = Number(await page(`document.querySelector('.volume-slider').value`))
+  const heard = async () => (await audioState(window)).volume
+  const reaches = async (wanted) => {
+    for (let tries = 0; tries < 60; tries++) {
+      if (wanted(await heard())) return true
+      await sleep(250)
+    }
+    return false
+  }
+  const flip = async () => {
+    await openSettings(page, 'Player')
+    await page(`document.getElementById('setting-loudness').click()`)
+    await closeSettings(page)
+  }
+
+  report(Math.abs((await heard()) - slider) < 0.01, 'with "Equal loudness" off the loud song plays at the set volume')
+  await flip()
+  report(await reaches((volume) => volume < slider * 0.6), 'switching it on turns the loud song down', `${slider} to ${(await heard()).toFixed(2)}`)
+  report(Number(await page(`document.querySelector('.volume-slider').value`)) === slider, 'the volume slider stays where it was')
+  await playAndWait(page, 'tone-wav')
+  report(await reaches((volume) => Math.abs(volume - slider) < 0.01), 'a normal song keeps the set volume', (await heard()).toFixed(2))
+  await playAndWait(page, 'very-loud')
+  await flip()
+  report(await reaches((volume) => Math.abs(volume - slider) < 0.01), 'switching it off brings the set volume back')
+  const kept = path.join(base, 'userData', 'loudness.json')
+  await sleep(5500) // the app writes the file at most every five seconds
+  report(fs.existsSync(kept) && /very-loud/.test(fs.readFileSync(kept, 'utf8')), 'the measured loudness is kept in the app data folder')
+  fs.rmSync(loud)
+  // The tray check before this one turned the tray off behind the page's back; the clicks above saved the page's own
+  // choice again, so it is turned off once more for the checks that follow.
+  await page(`window.brita.loadSettings().then((settings) => window.brita.saveSettings({ ...settings, closeToTray: false }))`)
+}
+
 async function checkLiveFolders(page, window) {
   const messages = countLibraryMessages(window)
   await page(clickNav('All songs'))
@@ -3386,7 +3437,7 @@ async function checkSettingsPage(page, window) {
   report(top.gearOn && top.listsOn === 0, 'the gear is lit and no playlist is selected while the settings are open')
 
   // Every choice of 0.4.25 is in its section, in Kira Classic with its name above it.
-  const expected = { General: ['setting-theme', 'setting-close'], Player: ['setting-start', 'setting-shuffle', 'setting-repeat', 'setting-restart'], Downloads: ['setting-at-once'], Browser: ['setting-home-page', 'setting-adblock'], Updates: ['setting-auto-update'] }
+  const expected = { General: ['setting-theme', 'setting-close'], Player: ['setting-start', 'setting-shuffle', 'setting-repeat', 'setting-loudness', 'setting-restart'], Downloads: ['setting-at-once'], Browser: ['setting-home-page', 'setting-adblock'], Updates: ['setting-auto-update'] }
   const found = {}
   for (const section of Object.keys(expected)) {
     await openSettings(page, section)
@@ -3621,7 +3672,12 @@ async function checkMiniPlayer(page, window) {
   if (mini === null) return
 
   const [width, height] = mini.getContentSize()
-  report(mini.isAlwaysOnTop() && !mini.isResizable() && width === 440 && height === 88, 'it is a small always-on-top window that cannot be resized', `${width}x${height}, top ${mini.isAlwaysOnTop()}`)
+  // Some states of the PC let no window stay on top (CLAUDE.md); a blank window without app code tells which it is.
+  const blank = new AppWindow({ show: false, alwaysOnTop: true })
+  const canBeOnTop = blank.isAlwaysOnTop()
+  blank.destroy()
+  if (!canBeOnTop) console.log('NOTE  no window can stay on top on this PC right now, so "always on top" is not tested')
+  report((mini.isAlwaysOnTop() || !canBeOnTop) && !mini.isResizable() && width === 440 && height === 88, 'it is a small always-on-top window that cannot be resized', `${width}x${height}, top ${mini.isAlwaysOnTop()}`)
   const home = screen.getDisplayMatching(window.getBounds())
   const shownOn = screen.getDisplayMatching(mini.getBounds())
   const corner = mini.getBounds()
@@ -4193,6 +4249,7 @@ async function run(window, started) {
     await guard('mini player after restart', () => checkMiniAfterRestart(page, window))
     await guard('theme after restart', () => checkThemeAfterRestart(page))
     await guard('tray after restart', () => checkTrayAfterRestart(page, window))
+    await guard('equal loudness', () => checkLoudness(page, window))
     await checkBigFolder(page, (folder) => { chosen = folder })
     await removeEveryFolder(page)
     await guard('close quits', () => checkCloseQuits(window))

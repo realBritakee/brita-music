@@ -15,7 +15,7 @@ export interface Section {
 export const SECTIONS: Section[] = [
   { id: 'general', title: 'General', line: 'The look of Kira Music and what closing the window does.', restores: ['theme', 'closeToTray'] },
   { id: 'library', title: 'Library', line: 'The folders Kira Music reads your music and videos from.', restores: [] },
-  { id: 'player', title: 'Player', line: 'How playing starts and what the buttons do.', restores: ['startPlaying', 'restartAfter', 'shuffleAtStart', 'repeatAtStart'] },
+  { id: 'player', title: 'Player', line: 'How playing starts and what the buttons do.', restores: ['startPlaying', 'restartAfter', 'shuffleAtStart', 'repeatAtStart', 'equalLoudness'] },
   { id: 'downloads', title: 'Downloads', line: 'How songs and videos are saved.', restores: ['downloadsAtOnce'] },
   { id: 'browser', title: 'Browser', line: 'The Browser page: its start page and ads.', restores: ['homePage', 'adBlock'] },
   { id: 'updates', title: 'Updates', line: 'New versions of Kira Music.', restores: ['autoUpdate'] },
@@ -39,6 +39,7 @@ export const SETTING_INDEX: SettingEntry[] = [
   { id: 'setting-restart', section: 'player', name: 'The previous button restarts a song after', line: 'Before that time it goes back one song.' },
   { id: 'setting-shuffle', section: 'player', name: 'Shuffle at start', line: 'Like last time, always on or always off.' },
   { id: 'setting-repeat', section: 'player', name: 'Repeat at start', line: 'Like last time, off, the whole list or one song.' },
+  { id: 'setting-loudness', section: 'player', name: 'Equal loudness', line: 'Loud songs are turned down to a common level.' },
   { id: 'setting-at-once', section: 'downloads', name: 'Downloads at the same time', line: 'The others wait on the Downloads page.' },
   { id: 'setting-home-page', section: 'browser', name: 'Start page', line: 'The page a new tab opens.' },
   { id: 'setting-adblock', section: 'browser', name: 'Block ads and trackers', line: 'Done by uBlock Origin.' },

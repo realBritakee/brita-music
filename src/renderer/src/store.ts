@@ -20,7 +20,7 @@ export type View = 'all' | string
 export type Page = 'library' | 'videos' | 'settings' | 'download' | 'collector' | 'transfers'
 
 const EMPTY_LIBRARY: Library = { folders: [], playlists: [], songs: [], unreadable: [], missing: [] }
-const DEFAULT_PREFERENCES: Preferences = { startPlaying: false, restartAfter: DEFAULT_RESTART_AFTER, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true, downloadsAtOnce: DEFAULT_DOWNLOADS_AT_ONCE, homePage: '', autoCollect: false, autoUpdate: false, theme: 'classic' }
+const DEFAULT_PREFERENCES: Preferences = { startPlaying: false, restartAfter: DEFAULT_RESTART_AFTER, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true, downloadsAtOnce: DEFAULT_DOWNLOADS_AT_ONCE, homePage: '', autoCollect: false, autoUpdate: false, theme: 'classic', equalLoudness: false }
 const NOTICE_SECONDS = 8
 const OPEN_NEW_PLAYLIST_SECONDS = 15
 /** The queue panel lists at most this many songs; a library of 20,000 songs must not become 20,000 rows. */
@@ -542,9 +542,9 @@ export const useMusic = create<MusicState>((set, get) => ({
       return
     }
     const clamped = Math.min(Math.max(volume, 0), 1)
-    audio.volume = clamped
     if (clamped > 0) audio.muted = false
     set({ volume: clamped, muted: audio.muted })
+    applyVolume()
     saveSoon()
   },
 
@@ -553,9 +553,10 @@ export const useMusic = create<MusicState>((set, get) => ({
       window.brita.controlVideo({ type: 'mute' })
       return
     }
-    if (audio.muted && audio.volume === 0) audio.volume = 0.5
+    const volume = audio.muted && get().volume === 0 ? 0.5 : get().volume
     audio.muted = !audio.muted
-    set({ muted: audio.muted, volume: audio.volume })
+    set({ muted: audio.muted, volume })
+    applyVolume()
     saveSoon()
   },
 
@@ -650,6 +651,7 @@ async function restoreSettings(): Promise<void> {
   }
   audio.volume = settings.volume
   audio.muted = settings.muted
+  const { equalLoudness } = settings
   restorePath = settings.lastSong
   const { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock, downloadsAtOnce, homePage, autoCollect, autoUpdate, theme } = settings
   useMusic.setState({
@@ -658,7 +660,7 @@ async function restoreSettings(): Promise<void> {
     shuffle: shuffleAtStart(shuffleChoice, settings.shuffle),
     repeat: repeatAtStart(repeatChoice, settings.repeat),
     outputId: settings.outputDevice,
-    prefs: { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock, downloadsAtOnce, homePage, autoCollect, autoUpdate, theme },
+    prefs: { startPlaying, restartAfter, shuffleAtStart: shuffleChoice, repeatAtStart: repeatChoice, closeToTray, adBlock, downloadsAtOnce, homePage, autoCollect, autoUpdate, theme, equalLoudness },
   })
   settingsReady = true
 }
@@ -798,6 +800,46 @@ function watchOutputs(): void {
   void refreshOutputs()
 }
 
+// ---------- equal loudness ----------
+
+/** How much the playing song is turned down (1: not at all). The volume the person set stays in the state. */
+let songGain = 1
+/** The factors already asked for, so a song that was looked at starts at its level right away. */
+const gains = new Map<string, number>()
+
+/** Gives the player element the person's volume, turned down for this song. `fade` is the sleep timer's share. */
+function applyVolume(fade = 1): void {
+  audio.volume = useMusic.getState().volume * songGain * fade
+}
+
+/** The factor of a song of the library. Videos of video folders are left as they are. */
+async function askGain(path: string): Promise<number> {
+  if (!useMusic.getState().prefs.equalLoudness || extraSongs.has(path)) return 1
+  try {
+    const gain = await window.brita.loudness(path)
+    gains.set(path, gain)
+    return gain
+  } catch (error) {
+    console.error('Could not get the loudness of a song', error)
+    return 1
+  }
+}
+
+/** Sets the level of the loaded song, and looks up the next one ahead of time. */
+async function levelSong(): Promise<void> {
+  const { current, prefs, upcoming } = useMusic.getState()
+  songGain = prefs.equalLoudness && current !== null ? gains.get(current.path) ?? 1 : 1
+  // A running fade sets the volume itself, step by step.
+  if (!fading) applyVolume()
+  if (current === null || !prefs.equalLoudness) return
+  const next = upcoming[0]
+  if (next !== undefined) void askGain(next.path)
+  const gain = await askGain(current.path)
+  if (useMusic.getState().current?.path !== current.path) return // another song was loaded meanwhile
+  songGain = useMusic.getState().prefs.equalLoudness ? gain : 1
+  if (!fading) applyVolume()
+}
+
 // ---------- sleep timer ----------
 
 const SLEEP_TICK_MS = 250
@@ -836,7 +878,7 @@ function startFade(): void {
   const began = performance.now()
   fadeTimer = setInterval(() => {
     const factor = fadeFactor(performance.now() - began, FADE_SECONDS)
-    audio.volume = useMusic.getState().volume * factor
+    applyVolume(factor)
     if (factor > 0) return
     clearInterval(fadeTimer)
     fadeTimer = undefined
@@ -851,7 +893,7 @@ function cancelFade(): void {
   fadeTimer = undefined
   if (!fading) return
   fading = false
-  audio.volume = useMusic.getState().volume
+  applyVolume()
 }
 
 /** "After this song": the song just ended, so nothing new starts. The next song waits, ready for the next press of Play. */
@@ -928,6 +970,7 @@ function load(song: Song, play: boolean, byPlayer: boolean): void {
   useMusic.setState({ current: song, time: 0, duration: 0, playError: null })
   startListening()
   publishUpcoming()
+  void levelSong()
   audio.src = window.brita.songUrl(song.path)
   if (play) startPlayback()
   saveSoon()
@@ -1115,6 +1158,14 @@ function connectMediaSession(): void {
 }
 
 connectMediaSession()
+
+// The switch in the settings (or "Restore defaults") takes effect on the playing song at once. The settings are saved
+// first, so the main process knows the switch before it is asked for a level.
+useMusic.subscribe((state, before) => {
+  if (state.prefs.equalLoudness === before.prefs.equalLoudness) return
+  flushSettings()
+  void levelSong()
+})
 
 // ---------- Tray menu ----------
 

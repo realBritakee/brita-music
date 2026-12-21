@@ -5,7 +5,7 @@ import { startUblock } from './ublockSetup.ts'
 import ublockShim from './ublockShim.js?raw'
 import { createInterface } from 'node:readline'
 import { createWriteStream, existsSync, rmSync } from 'node:fs'
-import { realpath } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import path from 'node:path'
@@ -27,13 +27,15 @@ import { createSongDownload, type SongDownload } from './songDownload.ts'
 import { createVideoRemote, type VideoRemote } from './videoRemote.ts'
 import { serveCover, type StillMaker } from './covers.ts'
 import { createStills } from './stills.ts'
+import { createLoudness, type Loudness } from './loudness.ts'
+import { readTrackGain } from './tags.ts'
 import { listVideoFolder } from './videoFolders.ts'
 import { describeSongs, type KnownMap } from './describe.ts'
 import { handleDrop } from './drop.ts'
 import { MEDIA_SCHEME, serveSong } from './media.ts'
 import { isMiniKey } from './miniModel.ts'
 import { createMiniPlayer } from './miniPlayer.ts'
-import { loadCache, loadCollector, loadFavorites, loadFolders, loadHistory, loadSettings, loadSources, sanitizeFavorites, sanitizePlays, saveCache, saveCollector, saveFavorites, saveFolders, saveHistory, saveSettings, saveSources, sanitizeSettings, type Stamp } from './persist.ts'
+import { loadCache, loadCollector, loadFavorites, loadFolders, loadHistory, loadLoudness, loadSettings, loadSources, sanitizeFavorites, sanitizePlays, saveCache, saveCollector, saveFavorites, saveFolders, saveHistory, saveLoudness, saveSettings, saveSources, sanitizeSettings, type Stamp } from './persist.ts'
 import { createCollector, type Collector } from './collector.ts'
 import { safeFileName } from './mediaModel.ts'
 import { DEFAULT_FORMAT, isFormat, kindOf } from '../shared/formats.ts'
@@ -163,6 +165,8 @@ let folders: string[] = []
 let videoFolders: string[] = []
 /** Makes a picture of a video that has none (needs ffmpeg); set once ffmpeg is looked for. */
 let stillMaker: StillMaker | undefined
+/** "Equal loudness": knows how loud each song is; set once ffmpeg is looked for. */
+let loudness: Loudness | undefined
 let remembered: Library | null = null
 let known: KnownMap = new Map()
 let refreshCount = 0
@@ -195,6 +199,7 @@ const browserFile = () => path.join(app.getPath('userData'), 'browser.json')
 const visitsFile = () => path.join(app.getPath('userData'), 'visits.json')
 const collectorFile = () => path.join(app.getPath('userData'), 'collector.json')
 const sourcesFile = () => path.join(app.getPath('userData'), 'sources.json')
+const loudnessFile = () => path.join(app.getPath('userData'), 'loudness.json')
 
 function sameFolders(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((folder, index) => folder.toLowerCase() === b[index].toLowerCase())
@@ -233,6 +238,7 @@ function stampsOf(map: KnownMap): Record<string, Stamp> {
 
 function remember(library: Library, map: KnownMap): void {
   remembered = library
+  loudness?.wake()
   saveCache(cacheFile(), library, stampsOf(map)).catch((error: unknown) => {
     console.error('Could not save the library for the next start', error)
   })
@@ -375,6 +381,7 @@ function storeSettings(data: unknown): void {
   homePage = settings.homePage
   autoUpdate = settings.autoUpdate
   setTheme(settings.theme)
+  loudness?.setEnabled(settings.equalLoudness)
   autoCollect.setEnabled(settings.autoCollect, shownAddress())
   settingsWrite = settingsWrite
     .then(() => saveSettings(settingsFile(), settings))
@@ -743,9 +750,32 @@ app.whenReady().then(async () => {
     run: (exe, args) => new Promise((resolve, reject) => {
       execFile(exe, [...args], { timeout: 60000, windowsHide: true }, (error, stdout) => (error === null ? resolve(stdout) : reject(error)))
     }),
-    report: (state) => toUi('ffmpeg:state', state),
+    report: (state) => {
+      toUi('ffmpeg:state', state)
+      if (state.kind === 'ready') loudness?.wake()
+    },
   })
   void ffmpeg.find()
+  const loud = createLoudness({
+    load: () => loadLoudness(loudnessFile()),
+    save: (map) => saveLoudness(loudnessFile(), map),
+    stamp: async (file) => {
+      try {
+        const info = await stat(file)
+        return info.isFile() ? { size: info.size, mtimeMs: info.mtimeMs } : null
+      } catch {
+        return null // The file is gone; there is nothing to measure.
+      }
+    },
+    tagGain: readTrackGain,
+    ffmpeg: () => ffmpeg.exePath(),
+    run: (exe, args) => new Promise((resolve, reject) => {
+      execFile(exe, [...args], { timeout: 180000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (error, _stdout, stderr) => (error === null ? resolve(stderr) : reject(error)))
+    }),
+    songs: () => remembered?.songs.map((song) => song.path) ?? [],
+  })
+  loudness = loud
+  ipcMain.handle('song:loudness', (event, file: unknown) => (fromMainWindow(event.sender) && isSongPath(file, folders) ? loud.gain(file) : 1))
   const stills = createStills({
     folder: path.join(app.getPath('userData'), 'stills'),
     ffmpeg: () => ffmpeg.exePath(),
@@ -905,6 +935,7 @@ app.whenReady().then(async () => {
     homePage = settings.homePage
     autoUpdate = settings.autoUpdate
     theme = settings.theme
+    loud.setEnabled(settings.equalLoudness)
     autoCollect.setEnabled(settings.autoCollect, shownAddress())
     // Not awaited: the window must not wait for uBlock, which is fetched at the first start.
     void adblock.setEnabled(settings.adBlock)

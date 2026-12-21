@@ -18,6 +18,18 @@ function cleaned(text: string | undefined): string {
   return text === undefined ? '' : text.trim()
 }
 
+/** The ReplayGain track gain the file's tags name, in dB, or null if they name none. */
+export async function readTrackGain(filePath: string): Promise<number | null> {
+  try {
+    const { parseFile } = await loadMusicMetadata()
+    const meta = await parseFile(filePath, { skipCovers: true })
+    return meta.common.replaygain_track_gain?.dB ?? null
+  } catch (error) {
+    console.error('Could not read the tags for the loudness', filePath, error)
+    return null
+  }
+}
+
 /** Reads title, artist, album and length. A file that cannot be read keeps its file name as title. */
 export async function readDetails(filePath: string): Promise<Details> {
   const fallback = fileNameDetails(filePath)

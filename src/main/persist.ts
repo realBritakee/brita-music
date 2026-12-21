@@ -5,6 +5,7 @@ import { startPageFrom } from '../shared/address.ts'
 import type { CollectorEntry, DownloadKind, Library, Play, SavedPage, Settings, Visit } from '../shared/types.ts'
 import { MAX_BOOKMARKS, MAX_PINNED, sanitizePages, sanitizeVisits } from './savedPagesModel.ts'
 import { sanitizeCollector } from './collectorModel.ts'
+import { sanitizeLoudness, type LoudMap } from './loudness.ts'
 import { videoLink } from './songDownloadModel.ts'
 
 /** What was true about a file when its details were read. A changed stamp means: read again. */
@@ -163,6 +164,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoCollect: false,
   autoUpdate: false,
   theme: 'classic',
+  equalLoudness: false,
 }
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -196,6 +198,7 @@ export function sanitizeSettings(data: unknown): Settings {
     autoCollect: raw.autoCollect === true,
     autoUpdate: raw.autoUpdate === true,
     theme: oneOf(raw.theme, THEME_NAMES, 'classic'),
+    equalLoudness: raw.equalLoudness === true,
   }
 }
 
@@ -237,6 +240,14 @@ export async function loadSources(file: string): Promise<Source[]> {
 
 export function saveSources(file: string, sources: Source[]): Promise<void> {
   return writeJson(file, { sources })
+}
+
+export async function loadLoudness(file: string): Promise<LoudMap> {
+  return sanitizeLoudness(await readJson(file))
+}
+
+export function saveLoudness(file: string, songs: LoudMap): Promise<void> {
+  return writeJson(file, { songs })
 }
 
 export async function loadSettings(file: string): Promise<Settings> {

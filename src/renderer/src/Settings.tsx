@@ -8,6 +8,7 @@ import { DOWNLOADS_AT_ONCE_CHOICES, RESTART_CHOICES, THEME_NAMES } from '../../s
 import type { AdblockState, RepeatAtStart, ShuffleAtStart, ThemeName } from '../../shared/types'
 import { folderLabels } from './queue'
 import { searchSettings, sectionById, SECTIONS, type SectionId, type SettingEntry } from './settingsSections'
+import { useFfmpeg } from './SongStrips'
 import { useMusic } from './store'
 
 export function AddFolderButton({ primary }: { primary: boolean }) {
@@ -169,6 +170,28 @@ function GeneralSection() {
   )
 }
 
+/** Offers ffmpeg while it is missing: without it only songs with a loudness tag are turned down. */
+function LoudnessStatus() {
+  const ffmpeg = useFfmpeg()
+  if (ffmpeg.kind === 'ready') return null
+  const working = ffmpeg.kind === 'working'
+  const text = working ? 'Getting ffmpeg, this takes a moment.'
+    : ffmpeg.kind === 'error' ? ffmpeg.message
+      : 'To measure songs without a loudness tag, Kira Music needs ffmpeg (about 200 MB). It is fetched once from its official page.'
+  const get = (): void => {
+    window.brita.getFfmpeg().catch((error: unknown) => console.error('Getting ffmpeg failed', error))
+  }
+  return (
+    <>
+      <p className={ffmpeg.kind === 'error' ? 'message err loudness-text' : 'update-text loudness-text'} role="status">{text}</p>
+      <button type="button" className="btn btn-secondary loudness-get" onClick={get} disabled={working}>
+        <Download className="i" aria-hidden />
+        Get ffmpeg
+      </button>
+    </>
+  )
+}
+
 function PlayerSection() {
   const prefs = useMusic((state) => state.prefs)
   const setPreference = useMusic((state) => state.setPreference)
@@ -178,6 +201,9 @@ function PlayerSection() {
         <SwitchRow id="setting-start" name="Play the last song when Kira Music starts" line="It always loads the song you listened to last. Off: it waits until you press play." on={prefs.startPlaying} onChange={(on) => setPreference('startPlaying', on)} />
         <ChoiceRow id="setting-shuffle" name="Shuffle at start" line="“Like last time” keeps what you used when you closed the app." value={prefs.shuffleAtStart} options={SHUFFLE_OPTIONS} onChange={(value) => setPreference('shuffleAtStart', value as ShuffleAtStart)} />
         <ChoiceRow id="setting-repeat" name="Repeat at start" line="“Like last time” keeps what you used when you closed the app." value={prefs.repeatAtStart} options={REPEAT_OPTIONS} onChange={(value) => setPreference('repeatAtStart', value as RepeatAtStart)} />
+      </Group>
+      <Group title="Sound">
+        <SwitchRow id="setting-loudness" name="Equal loudness" line="Loud songs are turned down to a common level; quiet ones stay as they are. Your files are not changed." on={prefs.equalLoudness} onChange={(on) => setPreference('equalLoudness', on)} extra={prefs.equalLoudness ? <LoudnessStatus /> : undefined} />
       </Group>
       <Group title="Buttons">
         <ChoiceRow id="setting-restart" name="The previous button restarts a song after" line="Before that time it goes back one song." value={String(prefs.restartAfter)} options={RESTART_OPTIONS} onChange={(value) => setPreference('restartAfter', Number(value))} />

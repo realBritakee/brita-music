@@ -97,6 +97,8 @@ export interface Preferences {
   autoUpdate: boolean
   /** The look of every window: "Kira Classic" or "Kira Pro". */
   theme: ThemeName
+  /** Loud songs are turned down to a common level. The files stay as they are. */
+  equalLoudness: boolean
 }
 
 /** The themes the app offers; each is one set of tokens in the styles (DESIGN.md). */
@@ -446,6 +448,8 @@ export interface BritaApi {
   copyPath(path: string): Promise<boolean>
   loadSettings(): Promise<Settings>
   saveSettings(settings: Settings): void
+  /** "Equal loudness": the factor for the player's volume for this song, 0 to 1. Measures the song first if needed. */
+  loudness(path: string): Promise<number>
   /** The paths of the songs the person gave a heart. They are kept in the app's own data folder. */
   loadFavorites(): Promise<string[]>
   saveFavorites(songs: string[]): void

@@ -18,6 +18,7 @@ const api: BritaApi = {
   copyPath: (path) => ipcRenderer.invoke('song:copy-path', path),
   loadSettings: () => ipcRenderer.invoke('settings:load'),
   saveSettings: (settings) => ipcRenderer.send('settings:save', settings),
+  loudness: (path) => ipcRenderer.invoke('song:loudness', path),
   loadFavorites: () => ipcRenderer.invoke('favorites:load'),
   saveFavorites: (songs) => ipcRenderer.send('favorites:save', songs),
   loadHistory: () => ipcRenderer.invoke('history:load'),

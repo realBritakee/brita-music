@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { restoredPreferences, searchSettings, SECTIONS, SETTING_INDEX } from '../src/renderer/src/settingsSections.ts'
 import type { Preferences } from '../src/shared/types.ts'
 
-const DEFAULTS: Preferences = { startPlaying: false, restartAfter: 3, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true, downloadsAtOnce: 3, homePage: '', autoCollect: false, autoUpdate: false, theme: 'classic' }
+const DEFAULTS: Preferences = { startPlaying: false, restartAfter: 3, shuffleAtStart: 'remember', repeatAtStart: 'remember', closeToTray: false, adBlock: true, downloadsAtOnce: 3, homePage: '', autoCollect: false, autoUpdate: false, theme: 'classic', equalLoudness: false }
 
 test('the sections come in the order of the section list, About last', () => {
   assert.deepEqual(SECTIONS.map((section) => section.title), ['General', 'Library', 'Player', 'Downloads', 'Browser', 'Updates', 'About'])
