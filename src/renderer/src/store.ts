@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { DEFAULT_DOWNLOADS_AT_ONCE, DEFAULT_RESTART_AFTER } from '../../shared/choices'
+import { createDeck } from './deck'
 import type { CreateResult, Library, MediaKey, Play, Preferences, Progress, RepeatMode, Settings, Song, UpdateState, VideoState } from '../../shared/types'
 import { FAVORITES_VIEW, onlyFavorites, toggled } from './favorites'
 import { heardBetween, mostPlayedSongs, MOST_VIEW, recentSongs, RECENT_VIEW, recordPlay, secondsToCount } from './history'
@@ -27,25 +28,31 @@ const OPEN_NEW_PLAYLIST_SECONDS = 15
 const QUEUE_SHOWN = 200
 
 /**
- * The one player for songs and music videos (a video element plays sound files too). It waits in a hidden place
- * and the video area borrows it while a music video plays; moving it does not stop it.
+ * The player for songs and music videos (a video element plays sound files too). There are two elements that take
+ * turns (see deck.ts); `audio` is the one in use. Both sit in one box, which waits in a hidden place and which the
+ * video area borrows while a music video plays; moving it does not stop it.
  */
-const audio = document.createElement('video')
-audio.className = 'video-picture'
+const deck = createDeck(document.createElement('video'), document.createElement('video'))
+let audio = deck.current()
+const picture = document.createElement('div')
+picture.className = 'video-picture'
+picture.append(...deck.all)
 const parking = document.createElement('div')
 parking.hidden = true
-parking.append(audio)
+parking.append(picture)
 document.body.append(parking)
+/** The next song is made ready this many seconds before the current one ends. */
+const READY_AHEAD = 15
 
 /** Shows the player's picture inside `host`. Returns the function that puts it back out of sight. */
 export function showPictureIn(host: HTMLElement): () => void {
-  host.append(audio)
-  return () => parking.append(audio)
+  host.append(picture)
+  return () => parking.append(picture)
 }
 
 /** Shows the music video over the whole screen. */
 export function pictureFullScreen(): void {
-  audio.requestFullscreen().catch((error: unknown) => console.error('Full screen failed', error))
+  picture.requestFullscreen().catch((error: unknown) => console.error('Full screen failed', error))
 }
 
 let gotFreshLibrary = false
@@ -752,7 +759,7 @@ let sinkInUse = ''
  */
 async function switchOutput(id: string, failure: string): Promise<void> {
   try {
-    await audio.setSinkId(id)
+    await Promise.all(deck.all.map((element) => element.setSinkId(id)))
     sinkInUse = id
     useMusic.setState({ outputId: id })
   } catch (error) {
@@ -764,7 +771,7 @@ async function switchOutput(id: string, failure: string): Promise<void> {
 
 async function fallBackToDefault(message: string): Promise<void> {
   try {
-    await audio.setSinkId('')
+    await Promise.all(deck.all.map((element) => element.setSinkId('')))
   } catch (error) {
     console.error('Going back to the default sound output failed', error)
   }
@@ -967,13 +974,32 @@ function load(song: Song, play: boolean, byPlayer: boolean): void {
     skips = 0
     showNotice(null)
   }
-  useMusic.setState({ current: song, time: 0, duration: 0, playError: null })
+  const url = window.brita.songUrl(song.path)
+  // A song made ready beforehand starts at once; it is put in use before its level is set.
+  const ready = play && deck.takeOver(url)
+  if (!ready) deck.drop()
+  audio = deck.current()
+  const duration = ready && Number.isFinite(audio.duration) ? audio.duration : 0
+  useMusic.setState({ current: song, time: 0, duration, playError: null })
   startListening()
   publishUpcoming()
   void levelSong()
-  audio.src = window.brita.songUrl(song.path)
+  if (!ready) audio.src = url
   if (play) startPlayback()
   saveSoon()
+}
+
+/** Near the end of a song the one that follows is loaded, so it can start without a pause. */
+function readyNext(): void {
+  const { current, repeat, sleep } = useMusic.getState()
+  if (current === null || repeat === 'one' || sleep.kind === 'song') return
+  if (!(audio.duration - audio.currentTime <= READY_AHEAD)) return
+  const path = neighbour(order, current.path, 1, repeat)
+  if (path === null) return
+  const url = window.brita.songUrl(path)
+  if (deck.holds(url)) return
+  deck.prepare(url)
+  void askGain(path)
 }
 
 function startPlayback(): void {
@@ -995,6 +1021,7 @@ function stopPlayback(): void {
   audio.pause()
   audio.removeAttribute('src')
   audio.load()
+  deck.drop()
   queue = []
   order = []
   useMusic.setState({ current: null, playing: false, time: 0, duration: 0, playError: null, upcoming: [], upcomingCount: 0 })
@@ -1060,25 +1087,26 @@ function handleVideo(video: VideoState | null): void {
   useMusic.setState({ video })
 }
 
-audio.addEventListener('play', () => {
+deck.on('play', () => {
   // A song that starts pauses the video, and the controls go back to the music.
   if (useMusic.getState().video?.playing === true) window.brita.controlVideo({ type: 'pause' })
   useMusic.setState({ playing: true, source: 'music' })
 })
-audio.addEventListener('playing', () => { skips = 0 })
-audio.addEventListener('pause', () => {
+deck.on('playing', () => { skips = 0 })
+deck.on('pause', () => {
   cancelFade()
   useMusic.setState({ playing: false })
 })
-audio.addEventListener('timeupdate', () => {
+deck.on('timeupdate', () => {
   listen()
   useMusic.setState({ time: audio.currentTime })
+  readyNext()
 })
-audio.addEventListener('durationchange', () => {
+deck.on('durationchange', () => {
   if (Number.isFinite(audio.duration)) useMusic.setState({ duration: audio.duration })
 })
 
-audio.addEventListener('ended', () => {
+deck.on('ended', () => {
   useMusic.setState({ playing: false })
   if (useMusic.getState().sleep.kind === 'song') {
     stopAfterSong()
@@ -1094,7 +1122,7 @@ audio.addEventListener('ended', () => {
   if (song !== null) load(song, true, true)
 })
 
-audio.addEventListener('error', () => {
+deck.on('error', () => {
   const { current } = useMusic.getState()
   // A song the player came to by itself is passed over; one the person picked shows its message.
   if (automatic && current !== null && skips < Math.max(order.length, 1)) {

@@ -335,7 +335,7 @@ async function audioState(window) {
   const found = await debug.sendCommand('Runtime.queryObjects', { prototypeObjectId: proto.result.objectId })
   const out = await debug.sendCommand('Runtime.callFunctionOn', {
     objectId: found.objects.objectId,
-    functionDeclaration: 'function () { return this.map((a) => ({ volume: a.volume, muted: a.muted, paused: a.paused, src: a.src, time: a.currentTime, sink: a.sinkId })) }',
+    functionDeclaration: 'function () { return this.filter((a) => !a.hidden).map((a) => ({ volume: a.volume, muted: a.muted, paused: a.paused, src: a.src, time: a.currentTime, sink: a.sinkId })) }',
     returnByValue: true,
   })
   return out.result.value[0]
@@ -386,6 +386,29 @@ async function checkAutoplay(page) {
   const notice = await page(`document.querySelector('.now-notice')?.textContent ?? ''`)
   report(notice.includes('Skipped'), 'a skipped file is announced', notice)
   report(await waitFor(page, `document.querySelector('.play').getAttribute('aria-label') === 'Pause'`), 'playback continues after the skipped files')
+}
+
+// Step 14: the next song is loaded before the current one ends and takes over at once.
+async function checkNoPause(page) {
+  const list = await page(titles)
+  // Not the test FLAC: it has no seek table, and Chromium can stop with a demuxer error after a jump near its end.
+  const at = list.indexOf('tone-mp3')
+  await playAndWait(page, 'tone-mp3')
+  await seekNearEnd(page, 4)
+  const spare = `[...document.querySelectorAll('video')].find((video) => video.hidden)`
+  const made = await waitFor(page, `(${spare}?.readyState ?? 0) >= 3`, 3000)
+  report(made, 'near the end of a song the next one is loaded ahead of time')
+  await page(`(() => {
+    window.gap = { from: 0, to: 0 }
+    for (const video of document.querySelectorAll('video')) {
+      video.addEventListener('ended', () => { window.gap.from = performance.now() }, { once: true })
+      video.addEventListener('playing', () => { if (window.gap.from > 0 && window.gap.to === 0) window.gap.to = performance.now() })
+    }
+  })()`)
+  const moved = await waitFor(page, `window.gap.to > 0 && ${nowTitle} === ${JSON.stringify(list[at + 1])}`, 8000)
+  const gap = await page(`Math.round(window.gap.to - window.gap.from)`)
+  const players = await page(`JSON.stringify([...document.querySelectorAll('video')].map((video) => [video.hidden, video.paused, video.ended, Number(video.currentTime.toFixed(1)), video.duration, video.readyState, video.error?.code ?? 0, video.error?.message ?? '', video.src.split('%5C').pop()]))`)
+  report(moved && gap < 150, 'the next song starts without a noticeable pause', `${await page(nowTitle)} after ${gap} ms${moved ? '' : ` ${players}`}`)
 }
 
 async function checkRepeat(page) {
@@ -2918,7 +2941,7 @@ async function timed(page, expression, timeout = LIVE_WAIT) {
 }
 
 // Step 3 (0.5): music videos in the library and the player. The generated clips are copied in, played, and taken out again.
-const picture = `(() => { const video = document.querySelector('.video-area video'); return video !== null && video.readyState >= 2 && video.videoWidth > 0 })()`
+const picture = `(() => { const video = document.querySelector('.video-area video:not([hidden])'); return video !== null && video.readyState >= 2 && video.videoWidth > 0 })()`
 const playingNow = `document.querySelector('.play').getAttribute('aria-label') === 'Pause'`
 
 async function checkMusicVideos(page) {
@@ -2978,7 +3001,7 @@ const videosLink = `[...document.querySelectorAll('.top-link')].find((item) => i
 const tileNames = `[...document.querySelectorAll('.tiles .tile-name')].map((item) => item.textContent)`
 const clickTile = (name) => `[...document.querySelectorAll('.tiles .tile')].find((item) => item.querySelector('.tile-name').textContent === ${JSON.stringify(name)}).click()`
 const trailText = `[...document.querySelectorAll('.trail .trail-step')].map((item) => item.textContent).join(' > ')`
-const stagePicture = `(() => { const video = document.querySelector('.stage video'); return video !== null && video.readyState >= 2 && video.videoWidth > 0 })()`
+const stagePicture = `(() => { const video = document.querySelector('.stage video:not([hidden])'); return video !== null && video.readyState >= 2 && video.videoWidth > 0 })()`
 
 async function checkVideoFolders(page) {
   const clips = fs.existsSync(videoSamples) ? fs.readdirSync(videoSamples).sort() : []
@@ -4168,6 +4191,7 @@ async function firstStart(page) {
   await guard('next and previous', () => checkNextPrevious(page))
   await guard('autoplay', () => checkAutoplay(page))
   await guard('repeat', () => checkRepeat(page))
+  await guard('no pause between songs', () => checkNoPause(page))
   await guard('shuffle', () => checkShuffle(page))
   await guard('play list buttons', () => checkPlayList(page))
   await guard('queue', () => checkQueue(page))
