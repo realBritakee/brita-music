@@ -1,6 +1,6 @@
 // The rows around the browser view: tabs, bookmarks and the history list.
 import { Pencil, Pin, Plus, Trash2, X } from 'lucide-react'
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent,type MouseEvent } from 'react'
 import type { BrowserState, SavedPage, Visit } from '../../shared/types'
 
 const MIDDLE_BUTTON = 1
@@ -92,6 +92,34 @@ function BookmarkName({ page, onDone }: { page: SavedPage; onDone(): void }) {
 export function BookmarkBar({ bookmarks, onOpen }: { bookmarks: SavedPage[]; onOpen(url: string): void }) {
   const [editing, setEditing] = useState<string | null>(null)
   useEffect(() => window.brita.onBookmarkEdit(setEditing), [])
+  // The bookmark being dragged, and the one the mouse is over with it.
+  const [dragged, setDragged] = useState<string | null>(null)
+  const [over, setOver] = useState<string | null>(null)
+  const endDrag = () => {
+    setDragged(null)
+    setOver(null)
+  }
+
+  const dragging = (url: string, index: number) => ({
+    draggable: editing !== url,
+    onDragStart: (event: DragEvent) => {
+      event.dataTransfer.effectAllowed = 'move'
+      event.dataTransfer.setData('text/plain', url)
+      setDragged(url)
+    },
+    onDragOver: (event: DragEvent) => {
+      if (dragged === null) return
+      event.preventDefault()
+      setOver(url)
+    },
+    onDrop: (event: DragEvent) => {
+      if (dragged === null) return
+      event.preventDefault()
+      window.brita.bookmarkBrowser({ type: 'move', url: dragged, to: index })
+      endDrag()
+    },
+    onDragEnd: endDrag,
+  })
 
   const menu = (url: string) => (event: MouseEvent) => {
     event.preventDefault()
@@ -101,8 +129,8 @@ export function BookmarkBar({ bookmarks, onOpen }: { bookmarks: SavedPage[]; onO
   if (bookmarks.length === 0) return null
   return (
     <div className="bm-bar" role="group" aria-label="Bookmarks">
-      {bookmarks.map((page) => (
-        <div key={page.url} className={`bm${editing === page.url ? ' editing' : ''}`} onContextMenu={editing === page.url ? undefined : menu(page.url)}>
+      {bookmarks.map((page, index) => (
+        <div key={page.url} {...dragging(page.url, index)} className={`bm${editing === page.url ? ' editing' : ''}${over === page.url && dragged !== page.url ? ' drop-on' : ''}`}onContextMenu={editing === page.url ? undefined : menu(page.url)}>
           {editing === page.url ? (
             <BookmarkName page={page} onDone={() => setEditing(null)} />
           ) : (

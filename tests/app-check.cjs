@@ -854,6 +854,21 @@ async function checkSavedPages(page, window) {
     await waitFor(page, `document.querySelector('.tab.on .tab-title').textContent === 'Test site /two'`, 5000)
     await page(press('Bookmark this page'))
     await waitFor(page, `document.querySelectorAll('.bm').length === 2`, 3000)
+    // Dragging: the events a mouse drag sends, a moment apart so the bar can follow.
+    const dragFirstToLast = `(async () => {
+      const [from, to] = [document.querySelector('.bm'), document.querySelector('.bm:last-child')]
+      const data = new DataTransfer()
+      for (const [target, type] of [[from, 'dragstart'], [to, 'dragover'], [to, 'drop'], [from, 'dragend']]) {
+        target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data }))
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+    })()`
+    await page(dragFirstToLast)
+    report(await waitFor(page, `JSON.stringify(${bookmarkTitles}) === '["Test site /two","Test site /"]'`, 3000), 'a dragged bookmark takes its new place', String(await page(bookmarkTitles)))
+    report(await savedBecomes(browserFile, (data) => data.bookmarks[0].url === `${root}/two`), 'the new order is saved')
+    await page(dragFirstToLast)
+    await waitFor(page, `JSON.stringify(${bookmarkTitles}) === '["Test site /","Test site /two"]'`, 3000)
+
     await page(`document.querySelector('.bm-open').click()`)
     report(await waitFor(page, addressIs(`${root}/`), 5000), 'a click on a bookmark opens its page')
     await page(press('Remove bookmark Test site /two'))

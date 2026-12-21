@@ -67,6 +67,15 @@ export function renameBookmark(list: SavedPage[], url: string, name: string): Sa
   return list.map((page, index) => (index === at ? { ...page, title } : page))
 }
 
+/** Takes a bookmark to another place; the others close the gap. No change returns the same list. */
+export function moveBookmark(list: SavedPage[], url: string, to: number): SavedPage[] {
+  const from = list.findIndex((page) => page.url === url)
+  if (from === -1 || from === to || !Number.isInteger(to) || to < 0 || to >= list.length) return list
+  const next = list.filter((_, index) => index !== from)
+  next.splice(to, 0, list[from])
+  return next
+}
+
 /** Puts the page at the top of the history; each address is listed once. */
 export function addVisit(list: Visit[], url: string, title: string, at: number): Visit[] {
   if (!usableAddress(url)) return list
@@ -86,10 +95,11 @@ export function retitleVisit(list: Visit[], url: string, title: string): Visit[]
 /** Reads a bookmark request from the screen's message; null when it is not usable. */
 export function sanitizeBookmarkAction(value: unknown): BookmarkAction | null {
   if (typeof value !== 'object' || value === null) return null
-  const { type, url, title } = value as Record<string, unknown>
+  const { type, url, title, to } = value as Record<string, unknown>
   if (type === 'toggle') return { type }
   if (typeof url !== 'string') return null
   if (type === 'remove' || type === 'menu') return { type, url }
   if (type === 'rename' && typeof title === 'string') return { type, url, title }
+  if (type === 'move' && typeof to === 'number' && Number.isInteger(to)) return { type, url, to }
   return null
 }

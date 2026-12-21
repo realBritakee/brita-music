@@ -406,6 +406,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     const contents = shown()?.view.webContents
     if (action.type === 'remove') options.pages.remove(action.url)
     else if (action.type === 'rename') options.pages.rename(action.url, action.title)
+    else if (action.type === 'move') options.pages.move(action.url, action.to)
     else if (contents !== undefined) options.pages.toggle(contents.getURL(), contents.getTitle())
     publish()
   }

@@ -225,6 +225,8 @@ export type BookmarkAction =
   | { type: 'toggle' }
   | { type: 'remove' | 'menu'; url: string }
   | { type: 'rename'; url: string; title: string }
+  /** Dragged to another place in the bar; `to` counts from 0. */
+  | { type: 'move'; url: string; to: number }
 
 /** What the Browser page's view shows right now. `url` is empty before the view has started. */
 export interface BrowserState {

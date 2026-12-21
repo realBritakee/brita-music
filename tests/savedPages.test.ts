@@ -6,7 +6,7 @@ import test from 'node:test'
 import { sanitizeTabAction } from '../src/main/browserModel.ts'
 import { sanitizeSettings } from '../src/main/persist.ts'
 import { openSavedPages } from '../src/main/savedPages.ts'
-import { addVisit, MAX_BOOKMARKS, MAX_PINNED, MAX_VISITS, renameBookmark, retitleVisit, sanitizeBookmarkAction, sanitizePages, sanitizeVisits, toggleBookmark } from '../src/main/savedPagesModel.ts'
+import { addVisit, MAX_BOOKMARKS, MAX_PINNED, MAX_VISITS, moveBookmark, renameBookmark,retitleVisit, sanitizeBookmarkAction, sanitizePages, sanitizeVisits, toggleBookmark } from '../src/main/savedPagesModel.ts'
 import { startPageFrom } from '../src/shared/address.ts'
 
 const A = 'https://example.com/a'
@@ -59,7 +59,19 @@ test('damaged saved files give only usable entries', () => {
   assert.deepEqual(sanitizeVisits([{ url: A, at: 'yesterday' }, { url: B, at: 5, title: 'B' }]), [{ url: B, title: 'B', at: 5 }])
 })
 
+test('a dragged bookmark takes its new place, the others close the gap', () => {
+  const list = ['a', 'b', 'c'].map((name) => ({ url: `https://example.com/${name}`, title: name }))
+  const order = (next: typeof list) => next.map((page) => page.title).join('')
+  assert.equal(order(moveBookmark(list, list[0].url, 2)), 'bca')
+  assert.equal(order(moveBookmark(list, list[2].url, 0)), 'cab')
+  assert.equal(moveBookmark(list, list[1].url, 1), list)
+  assert.equal(moveBookmark(list, list[1].url, 3), list)
+  assert.equal(moveBookmark(list, 'https://example.com/x', 0), list)
+})
+
 test('only well-formed bookmark and pin requests are accepted', () => {
+  assert.deepEqual(sanitizeBookmarkAction({ type: 'move', url: A, to: 1 }), { type: 'move', url: A, to: 1 })
+  assert.equal(sanitizeBookmarkAction({ type: 'move', url: A, to: '1' }), null)
   assert.deepEqual(sanitizeBookmarkAction({ type: 'toggle', url: 'file:///x' }), { type: 'toggle' })
   assert.deepEqual(sanitizeBookmarkAction({ type: 'remove', url: A }), { type: 'remove', url: A })
   assert.equal(sanitizeBookmarkAction({ type: 'remove' }), null)
