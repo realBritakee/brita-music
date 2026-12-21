@@ -14,6 +14,8 @@ const home = args.find((arg) => arg.startsWith('home:'))?.slice('home:'.length)
 // The video the check normally saves keeps its title; any other video gets its own, so several downloads write different files.
 const id = (args[args.length - 1] ?? '').split('v=')[1] ?? ''
 const title = id === 'jNQXAC9IVRw' ? 'Fake Tune ÄÖ 日本' : `Fake Tune ${id}`
+// The check waits for a cancelled helper's process to be gone.
+fs.appendFileSync(`${process.env.BRITA_FAKE_YTDLP_LOG}.pids`, `${id} ${process.pid}\n`)
 
 async function main() {
   // The link collector reads a playlist: three songs, the second one gone (as YouTube lists a private video).

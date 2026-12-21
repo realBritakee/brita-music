@@ -1113,6 +1113,23 @@ const songTitle = 'Fake Tune ÄÖ 日本'
 
 const loggedStarts = () => (fs.existsSync(songLog) ? fs.readFileSync(songLog, 'utf8').split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line)) : [])
 
+/** The process number of the helper last started for this video, or null. */
+function helperPid(video) {
+  const lines = fs.existsSync(`${songLog}.pids`) ? fs.readFileSync(`${songLog}.pids`, 'utf8').split(/\r?\n/) : []
+  const last = lines.filter((line) => line.startsWith(`${video} `)).at(-1)
+  return last === undefined ? null : Number(last.split(' ')[1])
+}
+
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // Anything but "no such process" means it is still there.
+    return error.code !== 'ESRCH'
+  }
+}
+
 async function checkSongDownload(mainPage) {
   const page = withMenu(mainPage)
   const downloads = path.join(fs.realpathSync.native(music), 'Downloads')
@@ -1237,7 +1254,12 @@ async function checkDownloadsPage(mainPage) {
     report((await page(totalLine)) === '3 downloading · 1 waiting · 600 B/s · 40% · 0:03 left', 'the total line adds them up', await page(totalLine))
 
     // Cancel a running one: its helper ends, the waiting one takes its place.
+    const cancelledPid = helperPid('bbbbbbbbbb2')
+    const cancelledAt = Date.now()
     await page(cancelEntry(1))
+    // Windows needs 0.2 to about 2 s to end a process tree; the gate must not open before that (2026-12-21).
+    const helperGone = cancelledPid !== null && (await until(() => !isRunning(cancelledPid), 10000))
+    report(helperGone, 'a cancelled download ends its helper', `process ${cancelledPid}, after ${Date.now() - cancelledAt} ms`)
     report(await waitFor(page, `document.querySelectorAll('.transfer').length === 3`, 5000), 'a cancelled download leaves the list')
     report(await until(() => loggedStarts().filter((args) => args[args.length - 1].includes('bbbbbbbbbb')).length === 4, 10000), 'the waiting one starts in its place')
 
@@ -1786,6 +1808,36 @@ async function showMenu(page, title, x, y) {
   return waitFor(page, menuOpen, 3000)
 }
 
+// Notes what could close the menu (the events App.tsx listens to), in order.
+const noteClosers = `(() => {
+  window.menuClosers = []
+  if (window.menuClosersOn) return
+  window.menuClosersOn = true
+  for (const type of ['pointerdown', 'wheel', 'scroll', 'resize', 'blur']) {
+    window.addEventListener(type, (event) => {
+      if (type === 'blur' && event.target !== window) return
+      window.menuClosers.push(type + (event.target instanceof Element ? ' ' + event.target.className : ''))
+    }, true)
+  }
+})()`
+
+/**
+ * Opens the menu far outside the window and measures it. The menu closes when the window loses the focus, which
+ * another program can cause at any time, so only then it is opened again; any other closing is a fault of the app.
+ */
+async function cornerMenu(page, title) {
+  const closedBy = []
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page(noteClosers)
+    await showMenu(page, title, 100000, 100000)
+    const seen = await page(`(() => { const r = document.querySelector('.ctx-menu')?.getBoundingClientRect(); return { closers: window.menuClosers, box: r === undefined ? null : { right: r.right, bottom: r.bottom, left: r.left, top: r.top, w: innerWidth, h: innerHeight } } })()`)
+    if (seen.box !== null) return { box: seen.box, closedBy }
+    closedBy.push(seen.closers.join(', ') || 'unknown')
+    if (seen.closers[0] !== 'blur') break
+  }
+  return { box: null, closedBy }
+}
+
 async function until(test, timeout = 3000) {
   for (let end = Date.now() + timeout; Date.now() < end; await sleep(100)) {
     if (await test()) return true
@@ -1921,9 +1973,8 @@ async function songMenuChecks(page, clipboard) {
   report(await waitFor(page, menuGone, 3000), 'resizing the window closes the menu')
 
   // Near the corner the menu stays on screen.
-  await showMenu(page, 'Wild Hunt', 100000, 100000)
-  const box = await page(`(() => { const r = document.querySelector('.ctx-menu').getBoundingClientRect(); return { right: r.right, bottom: r.bottom, left: r.left, top: r.top, w: innerWidth, h: innerHeight } })()`)
-  report(box.right <= box.w && box.bottom <= box.h && box.left >= 0 && box.top >= 0, 'a menu opened at the edge of the window stays inside it', JSON.stringify(box))
+  const { box, closedBy } = await cornerMenu(page, 'Wild Hunt')
+  report(box !== null && box.right <= box.w && box.bottom <= box.h && box.left >= 0 && box.top >= 0, 'a menu opened at the edge of the window stays inside it', `${JSON.stringify(box)}, closed before by: ${closedBy.join(' / ') || 'nothing'}`)
   await page(keyOnFocused({ key: 'Escape' }))
   await waitFor(page, menuGone, 3000)
 }
