@@ -1,5 +1,5 @@
-import { ClipboardPaste, FolderInput, Image, ListMusic, ListPlus, Play, Trash2, X } from 'lucide-react'
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { ClipboardPaste, FolderInput, Image, ListMusic, ListPlus, Pencil, Play, Trash2, WandSparkles, X } from 'lucide-react'
+import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { ownFolderName } from '../../shared/folderName'
 import type { CollectorAction, CollectorEntry, DownloadFormat } from '../../shared/types'
 import { collectorBlocks, collectorTotal, entryInfo, groupInfo, isPlaylistEntry, sharedFolder } from './collectorText'
@@ -22,20 +22,69 @@ function Picture({ entry }: { entry: CollectorEntry }) {
   return <span className="collect-pic">{isPlaylistEntry(entry) ? <ListMusic className="i" aria-hidden /> : <Image className="i" aria-hidden />}</span>
 }
 
+/** An entry's name as a field. Enter or leaving the field keeps the new name; Escape keeps the old one. */
+function NameField({ title, onDone }: { title: string; onDone: (name: string | null) => void }) {
+  const [name, setName] = useState(title)
+  const finished = useRef(false)
+  const finish = (keep: boolean) => {
+    if (finished.current) return
+    finished.current = true
+    onDone(keep ? name : null)
+  }
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key !== 'Enter' && event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    finish(event.key === 'Enter')
+  }
+  return (
+    <input
+      className="collect-name"
+      type="text"
+      aria-label={`New name for ${title}`}
+      value={name}
+      maxLength={150}
+      spellCheck={false}
+      autoFocus
+      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => setName(event.target.value)}
+      onKeyDown={onKey}
+      onBlur={() => finish(true)}
+    />
+  )
+}
+
 function Row({ entry, chosen, onChoose, run }: { entry: CollectorEntry; chosen: boolean; onChoose: (on: boolean) => void; run: (action: CollectorAction) => void }) {
   const name = entry.file === undefined ? entry.title ?? entry.link : `${entry.title ?? entry.file.kind}.${entry.file.ext}`
   const inList = entry.list !== undefined
+  const [renaming, setRenaming] = useState(false)
+  // A name that is still being read, or a playlist that makes way for its songs, cannot be renamed.
+  const canRename = entry.title !== null && !isPlaylistEntry(entry)
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key !== 'F2' || !canRename) return
+    event.preventDefault()
+    setRenaming(true)
+  }
+  const renamed = (title: string | null) => {
+    setRenaming(false)
+    if (title !== null) run({ type: 'rename', links: [entry.link], name: title })
+  }
   return (
-    <li className={`transfer collect${inList ? ' in-list' : ''}${chosen ? ' chosen' : ''}`}>
+    <li className={`transfer collect${inList ? ' in-list' : ''}${chosen ? ' chosen' : ''}`} onKeyDown={onKey}>
       <input type="checkbox" className="collect-check" checked={chosen} aria-label={`Choose ${name}`} onChange={(event) => onChoose(event.target.checked)} />
       {inList ? <span className="collect-place">{entry.list?.position}</span> : <Picture entry={entry} />}
       <div className="transfer-text">
-        <span className="transfer-name" title={`${name}\n${entry.link}`}>{name}</span>
+        {renaming
+          ? <NameField title={entry.title ?? ''} onDone={renamed} />
+          : <span className="transfer-name" title={`${name}\n${entry.link}`}>{name}</span>}
         <span className={`transfer-info${entry.state === 'problem' ? ' warn' : ''}`}>{entryInfo(entry)}</span>
       </div>
       {entry.file === undefined
         ? <FormatSelect value={entry.format} label={`Save ${name} as`} onPick={(format) => run({ type: 'format', links: [entry.link], format })} />
         : <span className="collect-fixed" title={entry.file.stream === undefined ? 'A found file is saved as it is.' : 'A stream in pieces is saved as one MP4.'}>{entry.file.ext.toUpperCase()}</span>}
+      <button type="button" className="icon-btn collect-rename" aria-label={`Rename ${name}`} title="Rename (F2)" disabled={!canRename} onClick={() => setRenaming(true)}>
+        <Pencil className="i" aria-hidden />
+      </button>
       <button type="button" className="icon-btn collect-remove" aria-label={`Remove ${name}`} title="Remove" onClick={() => run({ type: 'remove', links: [entry.link] })}>
         <X className="i" aria-hidden />
       </button>
@@ -189,6 +238,10 @@ export function CollectorPage() {
           <span className="collect-label">{chosen.length > 0 ? 'Save chosen as' : 'Save all as'}</span>
           <FormatSelect value={scopeFormat} label={chosen.length > 0 ? 'Save chosen as' : 'Save all as'} onPick={(format) => run({ type: 'format', links: scope, format })} />
           <span className="collect-gap" />
+          <button type="button" className="btn btn-secondary collect-tidy" title="Turns release names of series and films into “Title S01E05” or “Title (2024)”. Episodes go into a folder for their season." onClick={() => run({ type: 'tidy', links: scope })}>
+            <WandSparkles className="i" aria-hidden />
+            Fix names
+          </button>
           <button type="button" className="btn btn-secondary collect-folder-open" aria-expanded={folderOpen} onClick={() => setFolderOpen(!folderOpen)}>
             <FolderInput className="i" aria-hidden />
             Save into folder…

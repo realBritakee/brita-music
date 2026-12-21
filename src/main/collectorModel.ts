@@ -1,10 +1,11 @@
 // Rules of the link collector. Plain functions, so they can be tested without Electron or the helper.
-import type { CollectorAction, CollectorEntry, DownloadFormat, FoundFile, MediaKind, PlaylistPlace, StreamKind } from '../shared/types.ts'
+import type { SeriesPlace, CollectorAction, CollectorEntry, DownloadFormat, FoundFile, MediaKind, PlaylistPlace, StreamKind } from '../shared/types.ts'
 import { isAllowedAddress } from '../shared/address.ts'
 import { DEFAULT_FORMAT, isFormat } from '../shared/formats.ts'
 import { safeFileName } from './mediaModel.ts'
 import { lastError, playlistId, playlistLink, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
 import { ownFolderName } from '../shared/folderName.ts'
+import { kindOf } from '../shared/formats.ts'
 
 /** The most entries the collector keeps; links beyond that are not added. */
 export const MAX_ENTRIES = 500
@@ -225,11 +226,36 @@ function sanitizeFile(raw: Record<string, unknown>): CollectorEntry | null {
   return fileEntry(raw.link, name, typeof raw.picture === 'string' ? raw.picture : null, { referer: file.referer as string, ext: file.ext, kind: file.kind, size, ...stream })
 }
 
-/** One stored entry with its own folder, if it had one. */
+/** A stored season place, checked; null if it is not one. */
+function sanitizeSeries(value: unknown): SeriesPlace | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { show, season } = value as Record<string, unknown>
+  const clean = ownFolderName(show)
+  return clean === null || !isWhole(season, 0) || season > 99 ? null : { show: clean, season }
+}
+
+/** One stored entry with its own folder, season and name, if it had them. */
 function sanitizeEntry(value: unknown): CollectorEntry | null {
   const entry = sanitizeKind(value)
-  const folder = entry === null ? null : ownFolderName((value as Record<string, unknown>).folder)
-  return entry === null || folder === null ? entry : { ...entry, folder }
+  if (entry === null) return null
+  const raw = value as Record<string, unknown>
+  const folder = ownFolderName(raw.folder)
+  const series = sanitizeSeries(raw.series)
+  const named = raw.named === true && entry.title !== null
+  return { ...entry, ...(folder === null ? {} : { folder }), ...(series === null ? {} : { series }), ...(named ? { named: true as const } : {}) }
+}
+
+/** Entries "Fix names" looks at: single videos with a title. A playlist's songs keep the playlist's order and names. */
+export function canTidy(entry: CollectorEntry): boolean {
+  const kind = entry.file === undefined ? kindOf(entry.format) : entry.file.kind
+  return kind === 'video' && entry.title !== null && entry.list === undefined && !isPlaylist(entry.link)
+}
+
+/** What the page says when some names were not clear; null when all were. */
+export function tidyMessage(unclear: number, asked: number): string | null {
+  if (asked > 0 && unclear === 0) return null
+  if (unclear === asked) return 'No series or film name was recognised. Use the pencil to name them yourself.'
+  return `Not clear, so left as they are: ${unclear} of ${asked} names. Use the pencil to name them yourself.`
 }
 
 /** One stored entry, checked; null if it is not one. An entry that was being read is read again. */
@@ -290,7 +316,8 @@ export function sanitizeCollectorAction(value: unknown): CollectorAction | null 
   const raw = value as Record<string, unknown>
   if (raw.type === 'paste') return { type: 'paste' }
   const links = sanitizeLinks(raw.links)
-  if (raw.type === 'remove' || raw.type === 'start') return { type: raw.type, links }
+  if (raw.type === 'remove' || raw.type === 'start' || raw.type === 'tidy') return { type: raw.type, links }
+  if (raw.type === 'rename' && typeof raw.name === 'string') return { type: 'rename', links: links.slice(0, 1), name: raw.name.slice(0, 300) }
   if (raw.type === 'format' && isFormat(raw.format)) return { type: 'format', links, format: raw.format }
   // The name is made safe when it is set; an empty one takes the folder off.
   if (raw.type === 'folder' && typeof raw.name === 'string') return { type: 'folder', links, name: raw.name.slice(0, 300) }

@@ -4,7 +4,7 @@ import type { DownloadFormat, DownloadItem, DownloadKind, PlaylistPlace, SongDow
 import type { FileProgress, FileRequest, FileTransfer } from './fileDownload.ts'
 import { DEFAULT_DOWNLOADS_AT_ONCE } from '../shared/choices.ts'
 import { DEFAULT_FORMAT, formatOfFile, kindOf, needsFfmpeg } from '../shared/formats.ts'
-import { DOWNLOADS_FOLDER, folderNameFor, formatArgs, videoFolderWhere, failureMessage, idle, nameFromPageTitle, type OwnPlace, parseOutputLine, percentOf, placePrefix, RETRY_DELAYS, retryMessage, SONG_MESSAGES, songName, streamArgs, streamFailureMessage, videoLink, VIDEOS_FOLDER } from './songDownloadModel.ts'
+import { DOWNLOADS_FOLDER, folderNameFor, formatArgs, videoFolderWhere, failureMessage, idle, nameFromPageTitle, type OwnPlace, parseOutputLine, percentOf, placePrefix, RETRY_DELAYS, retryMessage, SONG_MESSAGES, songName, streamArgs, streamFailureMessage, videoLink, VIDEOS_FOLDER, withFileName } from './songDownloadModel.ts'
 
 /** A started helper: how it ended, and a way to end it early. */
 export interface RunningHelper {
@@ -81,7 +81,7 @@ export interface SongDownload {
    * Adds a clean video link to the list without waiting for it (the link collector); a playlist song goes into its
    * playlist's folder. Plain words if it cannot start, else null.
    */
-  downloadLink(link: string, format: DownloadFormat, name: string | null, list?: PlaylistPlace | null, own?: OwnPlace | null): string | null
+  downloadLink(link: string, format: DownloadFormat, name: string | null, list?: PlaylistPlace | null, own?: OwnPlace | null, fileName?: string | null): string | null
   /**
    * "Download again": a failed entry is tried again; a finished one, or a file the app once saved, is fetched again and
    * replaces the old file only when the new one is complete. Plain words if it cannot start, else null.
@@ -114,6 +114,8 @@ interface Place {
   where?: string
   /** A playlist song's number in front of its file name (`07 - `), so the app lists it in the playlist's order. */
   prefix?: string
+  /** The person's own name for the file, in place of the video's title. */
+  fileName?: string
 }
 
 interface Job extends Place {
@@ -247,7 +249,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
       const prefix = job.replace === null ? job.prefix ?? '' : ''
       const args = job.stream !== null && ffmpeg !== null
         ? streamArgs(job.home, temp, job.link, ffmpeg, job.stream.name, job.stream.referer)
-        : formatArgs(job.format, job.home, temp, job.link, ffmpeg, prefix)
+        : linkArgs(job, temp, ffmpeg, prefix)
       const helper = deps.start(exe, args, (line) => read(job, line))
       job.running = helper
       ended = await helper.ended
@@ -267,6 +269,12 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     const stayed = job.file.toLowerCase().startsWith(`${temp.toLowerCase()}${path.sep}`)
     const file = path.join(job.home, name)
     return { status: 'done', file, already: stayed || before.has(name.toLowerCase()), size: await sizeOf(file) }
+  }
+
+  /** The arguments of a video link; "Download again" needs no own name, since the new file takes the old one's. */
+  function linkArgs(job: Job, temp: string, ffmpeg: string | null, prefix: string): string[] {
+    const args = formatArgs(job.format, job.home, temp, job.link, ffmpeg, prefix)
+    return job.fileName === undefined || job.replace !== null ? args : withFileName(args, prefix, job.fileName)
   }
 
   /** "Download again": the complete new file takes the place (and the name) of the old one, so hearts and plays stay. */
@@ -293,7 +301,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     if (event.kind === 'title') {
       job.title = event.title
       // A stream's own title is its list's file name ("master"); it keeps the name of its page.
-      if (event.title !== '' && job.stream === null) job.item.name = event.title
+      if (event.title !== '' && job.stream === null && job.fileName === undefined) job.item.name = event.title
     } else {
       Object.assign(job.item, { received: event.received, total: event.total, speed: event.speed, eta: event.eta })
     }
@@ -472,12 +480,12 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     return queue(link, format, nameFromPageTitle(deps.pageTitle()), place, null)
   }
 
-  function downloadLink(link: string, format: DownloadFormat, name: string | null, list: PlaylistPlace | null = null, own: OwnPlace | null = null): string | null {
+  function downloadLink(link: string, format: DownloadFormat, name: string | null, list: PlaylistPlace | null = null, own: OwnPlace | null = null, fileName: string | null = null): string | null {
     const problem = helperProblem(format)
     if (problem !== null) return problem
     const place = placeFor(kindOf(format), list, own)
     if (place === null) return SONG_MESSAGES.noMusicFolder
-    if (!busy(link, format)) void queue(link, format, name ?? 'YouTube video', place, null)
+    if (!busy(link, format)) void queue(link, format, name ?? 'YouTube video', fileName === null ? place : { ...place, fileName }, null)
     return null
   }
 
@@ -496,7 +504,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     const job = jobs.find((entry) => entry.item.id === target.id)
     if (job === undefined || !fromLink(job) || isActive(job.item)) return SONG_MESSAGES.notAgain
     const replace = job.item.status === 'done' ? job.file : job.replace
-    const place = replace === null ? { place: { home: job.home, root: job.root, where: job.where, prefix: job.prefix } } : {}
+    const place = replace === null ? { place: { home: job.home, root: job.root, where: job.where, prefix: job.prefix, fileName: job.fileName } } : {}
     return { link: job.link, format: job.format, name: job.item.name, replace, ...place }
   }
 

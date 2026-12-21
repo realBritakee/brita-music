@@ -1,6 +1,7 @@
 // The words of the link collector page. Plain functions, so they can be tested without a window.
 import type { CollectorEntry } from '../../shared/types.ts'
 import { formatName, foundTypeName, kindOf } from '../../shared/formats.ts'
+import { seasonFolder } from '../../shared/episodeName.ts'
 import { formatTime } from './time.ts'
 import { formatBytes } from './downloadsText.ts'
 
@@ -17,7 +18,10 @@ export function folderInfo(folder: string): string {
 /** The line under an entry's title: its length and what it is saved as, or why it waits, and its own folder. */
 export function entryInfo(entry: CollectorEntry): string {
   const info = kindInfo(entry)
-  return entry.folder === undefined ? info : `${info} · ${folderInfo(entry.folder)}`
+  if (entry.folder !== undefined) return `${info} · ${folderInfo(entry.folder)}`
+  // A video saved as sound goes to the music, not into a season.
+  if (entry.series === undefined || kindOf(entry.format) !== 'video') return info
+  return `${info} · ${folderInfo(`${entry.series.show}\\${seasonFolder(entry.series.season)}`)}`
 }
 
 function kindInfo(entry: CollectorEntry): string {

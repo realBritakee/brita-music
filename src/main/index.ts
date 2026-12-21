@@ -34,12 +34,13 @@ import { isMiniKey } from './miniModel.ts'
 import { createMiniPlayer } from './miniPlayer.ts'
 import { loadCache, loadCollector, loadFavorites, loadFolders, loadHistory, loadSettings, loadSources, sanitizeFavorites, sanitizePlays, saveCache, saveCollector, saveFavorites, saveFolders, saveHistory, saveSettings, saveSources, sanitizeSettings, type Stamp } from './persist.ts'
 import { createCollector, type Collector } from './collector.ts'
+import { safeFileName } from './mediaModel.ts'
 import { DEFAULT_FORMAT, isFormat, kindOf } from '../shared/formats.ts'
 import { COLLECTOR_MESSAGES, linksIn, sanitizeCollectorAction } from './collectorModel.ts'
 import { createAutoCollect } from './autoCollect.ts'
 import { createSources } from './sources.ts'
 import { replaceFile } from './replaceFile.ts'
-import { BRITA_VIDEOS, DOWNLOADS_FOLDER, nameFromPageTitle, type OwnRoots, ownFolderPlace, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
+import { askedPlace, BRITA_VIDEOS, DOWNLOADS_FOLDER, nameFromPageTitle, type OwnRoots, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
 import { createPlaylist } from './playlist.ts'
 import { buildLibrary, scanFolder, withoutVideoFolders } from './scan.ts'
 import { findSong, isSongPath } from './songActions.ts'
@@ -827,17 +828,18 @@ app.whenReady().then(async () => {
     picture: fetchPicture,
     report: (entries) => toUi('collector:list', entries),
     // null from the queue means "started", so it must not fall through to a message.
-    start: (link, format, title, list, folder) => {
+    start: (entry) => {
       if (songs === null) return SONG_MESSAGES.noStart
-      const own = folder === null ? null : ownFolderPlace(kindOf(format), folder, ownRoots())
-      if (folder !== null && own === null) return SONG_MESSAGES.noMusicFolder
-      return songs.downloadLink(link, format, title, list, own)
+      const own = askedPlace(entry, kindOf(entry.format), ownRoots())
+      if (own === 'missing') return SONG_MESSAGES.noMusicFolder
+      const fileName = entry.named === true && entry.title !== null ? safeFileName(entry.title) || null : null
+      return songs.downloadLink(entry.link, entry.format, entry.title, entry.list ?? null, own, fileName)
     },
     startFile: (entry) => {
       if (songs === null || entry.file === undefined) return SONG_MESSAGES.noStart
       const kind = entry.file.stream === undefined ? entry.file.kind : 'video'
-      const own = entry.folder === undefined ? null : ownFolderPlace(kind, entry.folder, ownRoots())
-      if (entry.folder !== undefined && own === null) return SONG_MESSAGES.noMusicFolder
+      const own = askedPlace(entry, kind, ownRoots())
+      if (own === 'missing') return SONG_MESSAGES.noMusicFolder
       // Videos go into Downloads of the first video folder (else the Windows Videos folder), sound into the playlist Downloads.
       const folder = own?.home ?? (kind === 'video' ? videosFolder() : null)
       if (entry.file.stream !== undefined) return songs.addStream({ url: entry.link, referer: entry.file.referer, name: entry.title ?? 'Video', folder: folder ?? videosFolder(), ...(own === null ? {} : { root: own.root }) })
@@ -857,6 +859,8 @@ app.whenReady().then(async () => {
     if (action.type === 'remove') collector.remove(action.links)
     else if (action.type === 'format') collector.setFormat(action.links, action.format)
     else if (action.type === 'folder') collector.setFolder(action.links, action.name)
+    else if (action.type === 'tidy') return collector.tidy(action.links)
+    else if (action.type === 'rename') collector.rename(action.links[0] ?? '', action.name)
     else return collector.start(action.links)
     return null
   })

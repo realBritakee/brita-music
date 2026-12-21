@@ -344,6 +344,16 @@ export interface CollectorEntry {
    * `<first video folder>\<folder>` (a video) or `<first music folder>\<folder>` (sound), in place of the usual folder.
    */
   folder?: string
+  /** Set by "Fix names" for an episode: it is saved into `Downloads\<show>\Season NN`. A `folder` of its own wins. */
+  series?: SeriesPlace
+  /** The person or "Fix names" named it: the title is then also the file name, and reading does not replace it. */
+  named?: true
+}
+
+/** The show and season an episode belongs to; `show` is a clean Windows folder name. */
+export interface SeriesPlace {
+  show: string
+  season: number
 }
 
 /** What the collector keeps of a media file found in the Browser. */
@@ -373,6 +383,9 @@ export type CollectorAction =
   /** Every video link on the clipboard. */
   | { type: 'paste' }
   | { type: 'remove' | 'start'; links: string[] }
+  /** "Fix names": series and films get their proper names. */
+  | { type: 'tidy'; links: string[] }
+  | { type: 'rename'; links: string[]; name: string }
   | { type: 'format'; links: string[]; format: DownloadFormat }
   /** Gives the entries a folder of their own; an empty name takes it off. */
   | { type: 'folder'; links: string[]; name: string }

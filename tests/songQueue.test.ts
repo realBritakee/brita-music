@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { createSongDownload, type SongDownloadDeps } from '../src/main/songDownload.ts'
-import { downloadArgs, FILE_TAG, formatArgs, PROGRESS_TAG, SONG_MESSAGES, TITLE_TAG, videoDownloadArgs } from '../src/main/songDownloadModel.ts'
+import { askedPlace, downloadArgs, FILE_TAG, formatArgs, withFileName, PROGRESS_TAG, SONG_MESSAGES, TITLE_TAG, videoDownloadArgs } from '../src/main/songDownloadModel.ts'
 import { replaceFile } from '../src/main/replaceFile.ts'
 import type { DownloadItem, DownloadKind, SongDownloadState } from '../src/shared/types.ts'
 
@@ -662,4 +662,37 @@ test('an entry with its own folder goes there, a playlist song keeps its number,
   await until(() => songs.list()[0].status === 'done', 'it is saved')
   assert.equal(songs.list()[0].where, 'the playlist “Show”')
   assert.ok(existsSync(own.home), 'the folder was made inside the music folder')
+})
+
+test('an episode goes into Downloads, its show and its season; a folder of its own wins; sound has no season', () => {
+  const roots = { music: 'M:\\Music', videos: 'V:\\Videos', windowsVideos: 'C:\\Me\\Videos' }
+  const series = { show: 'Show', season: 1 }
+  assert.deepEqual(askedPlace({ series }, 'video', roots), { home: 'V:\\Videos\\Downloads\\Show\\Season 01', root: 'V:\\Videos', where: 'the folder “Videos\\Downloads\\Show\\Season 01”' })
+  assert.deepEqual(askedPlace({ series }, 'video', { ...roots, videos: null }), { home: 'C:\\Me\\Videos\\Brita Music\\Show\\Season 01', root: 'C:\\Me\\Videos', where: 'the folder “Videos\\Brita Music\\Show\\Season 01”' })
+  assert.equal(askedPlace({ series }, 'audio', roots), null)
+  assert.equal(askedPlace({}, 'video', roots), null)
+  const own = askedPlace({ series, folder: 'Mine' }, 'video', roots)
+  assert.equal(own !== null && own !== 'missing' && own.home, 'V:\\Videos\\Mine')
+  assert.equal(askedPlace({ folder: 'Mine' }, 'audio', { ...roots, music: null }), 'missing')
+})
+
+test('the person\'s own name replaces the video\'s title in the file name, with no template sign left in it', () => {
+  const plain = formatArgs('mp4', 'h', 't', link(1), 'ffmpeg', '07 - ')
+  const named = withFileName(plain, '07 - ', '100% Show S01E01')
+  assert.equal(named[named.indexOf('-o') + 1], '07 - 100%% Show S01E01.%(ext)s')
+  assert.deepEqual(named.filter((_, at) => at !== named.indexOf('-o') + 1), plain.filter((_, at) => at !== plain.indexOf('-o') + 1))
+})
+
+test('a link with the person\'s own name is saved under it, also when a failed one is tried again', async () => {
+  const r = await rig()
+  r.script.lines = [`${TITLE_TAG}|Uploader's long title`]
+  r.script.code = 1
+  r.script.stderr = 'ERROR: something'
+  const songs = createSongDownload(r.deps)
+  assert.equal(songs.downloadLink(link(1), 'mp4', 'Show S01E01', null, null, 'Show S01E01'), null)
+  await until(() => songs.list()[0].status === 'failed', 'the first try fails')
+  assert.equal(songs.list()[0].name, 'Show S01E01', 'the video\'s title does not replace it')
+  assert.equal(songs.redownload({ id: songs.list()[0].id }), null)
+  await until(() => r.starts.length === 2, 'the second try starts')
+  for (const { args } of r.starts) assert.equal(args[args.indexOf('-o') + 1], 'Show S01E01.%(ext)s')
 })

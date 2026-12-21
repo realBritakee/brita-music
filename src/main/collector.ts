@@ -1,6 +1,8 @@
 // The link collector: links wait here with title, length and picture until the person starts them into the queue.
-import type { CollectorEntry, DownloadFormat, PlaylistPlace } from '../shared/types.ts'
-import { COLLECTOR_MESSAGES, fileEntry, infoArgs, infoProblem, isPlaylist, listArgs, MAX_ENTRIES, newEntry, parseInfoLine, parseListOutput, pictureAddress, placeIn, type PlaylistInfo } from './collectorModel.ts'
+import type { CollectorEntry, DownloadFormat } from '../shared/types.ts'
+import { canTidy, COLLECTOR_MESSAGES, fileEntry, infoArgs, infoProblem, isPlaylist, listArgs, MAX_ENTRIES, newEntry, parseInfoLine, parseListOutput, pictureAddress, placeIn, tidyMessage, type PlaylistInfo } from './collectorModel.ts'
+import { safeFileName } from './mediaModel.ts'
+import { tidyName } from '../shared/episodeName.ts'
 import { SONG_MESSAGES } from './songDownloadModel.ts'
 import { ownFolderName } from '../shared/folderName.ts'
 
@@ -17,12 +19,9 @@ export interface CollectorDeps {
   /** Fetches a picture and gives it back as a data address, or null. */
   picture(address: string): Promise<string | null>
   report(entries: CollectorEntry[]): void
-  /**
-   * Puts a link into the download queue; a playlist song names its playlist, an entry with a folder of its own that
-   * folder. Plain words if it cannot start, else null.
-   */
-  start(link: string, format: DownloadFormat, title: string | null, list: PlaylistPlace | null, folder: string | null): string | null
-  /** Puts a found file into the download queue, saved as it is (into `entry.folder` when set). Plain words if it cannot start, else null. */
+  /** Puts a link into the download queue, into the folder and under the name the entry asks for. Plain words if it cannot start, else null. */
+  start(entry: CollectorEntry): string | null
+  /** The same for a found file, which is saved as it is. */
   startFile(entry: CollectorEntry): string | null
 }
 
@@ -46,6 +45,10 @@ export interface Collector {
   setFormat(links: string[], format: DownloadFormat): void
   /** Gives the entries a folder of their own (a name `ownFolderName` accepts), or takes it off when the name leaves nothing. */
   setFolder(links: string[], name: string): void
+  /** "Fix names": episodes and films get their proper name, episodes also their season's folder. Plain words if some names were not clear, else null. */
+  tidy(links: string[]): string | null
+  /** Gives one entry the person's own name; an empty one changes nothing. */
+  rename(link: string, name: string): void
   /** Puts the entries into the queue, in the collector's order; started ones leave the collector. Plain words if some could not start, else null. */
   start(links: string[]): string | null
   /** The downloader became ready: entries without a title are read now. */
@@ -164,7 +167,8 @@ export function createCollector(deps: CollectorDeps): Collector {
     const entry = entries.find((item) => item.link === link)
     // The person may have removed or started it meanwhile.
     if (entry !== undefined) {
-      Object.assign(entry, info, { picture })
+      // A name given meanwhile stays.
+      Object.assign(entry, info, { picture }, entry.named === true ? { title: entry.title } : {})
       // Without a real title the page's title stays.
       if (entry.title === null) entry.title = before?.title ?? null
       changed()
@@ -270,6 +274,36 @@ export function createCollector(deps: CollectorDeps): Collector {
       }
       if (any) changed()
     },
+    tidy(links) {
+      const chosen = pick(links)
+      const asked = entries.filter((entry) => chosen.has(entry.link) && canTidy(entry))
+      let unclear = 0
+      let any = false
+      for (const entry of asked) {
+        const tidy = tidyName(entry.title ?? '')
+        if (tidy === null) {
+          unclear += 1
+          continue
+        }
+        Object.assign(entry, { title: tidy.name, named: true })
+        if (tidy.series === null) delete entry.series
+        else entry.series = tidy.series
+        any = true
+      }
+      if (any) changed()
+      return tidyMessage(unclear, asked.length)
+    },
+    rename(link, name) {
+      const entry = entries.find((item) => item.link === link)
+      const title = safeFileName(name)
+      if (entry === undefined || isPlaylist(link) || title === '' || title === entry.title) return
+      Object.assign(entry, { title, named: true })
+      // An episode's folder follows its new name; a name that is no episode has none.
+      const series = entry.series === undefined ? null : tidyName(title)?.series ?? null
+      if (series === null) delete entry.series
+      else entry.series = series
+      changed()
+    },
     start(links) {
       const chosen = pick(links)
       let refusal: string | null = null
@@ -281,7 +315,7 @@ export function createCollector(deps: CollectorDeps): Collector {
           if (entry.state === 'reading') refusal ??= COLLECTOR_MESSAGES.listWaits
           continue
         }
-        const message = entry.file === undefined ? deps.start(entry.link, entry.format, entry.title, entry.list ?? null, entry.folder ?? null) : deps.startFile(entry)
+        const message = entry.file === undefined ? deps.start(entry) : deps.startFile(entry)
         if (message === null) started.add(entry.link)
         else refusal ??= message
       }

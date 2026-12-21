@@ -9,7 +9,7 @@ import path from 'node:path'
 import { createAutoCollect } from '../src/main/autoCollect.ts'
 import { createSources } from '../src/main/sources.ts'
 import { collectorBlocks, collectorTotal, entryInfo, groupInfo } from '../src/renderer/src/collectorText.ts'
-import type { CollectorEntry, DownloadFormat, PlaylistPlace } from '../src/shared/types.ts'
+import type { CollectorEntry, DownloadFormat, PlaylistPlace, SeriesPlace } from '../src/shared/types.ts'
 
 const link = (n: number) => `https://www.youtube.com/watch?v=bbbbbbbbbb${n}`
 const PICTURE = 'data:image/jpeg;base64,AAAA'
@@ -62,7 +62,7 @@ interface Rig {
   saved: CollectorEntry[][]
   reports: CollectorEntry[][]
   runs: string[]
-  started: Array<{ link: string; format: DownloadFormat; title: string | null; list?: PlaylistPlace; folder?: string }>
+  started: Array<{ link: string; format: DownloadFormat; title: string | null; list?: PlaylistPlace; folder?: string; series?: SeriesPlace; named?: true }>
   files: CollectorEntry[]
   over: { helper: string | null; refuse: string | null; answer: (link: string) => { code: number; stdout: string; stderr: string } }
 }
@@ -86,9 +86,9 @@ function rig(stored: CollectorEntry[] = []): Rig {
       },
       picture: async () => PICTURE,
       report: (entries) => r.reports.push(entries),
-      start: (target, format, title, list, folder) => {
+      start: ({ link: target, format, title, list, folder, series, named }) => {
         if (r.over.refuse !== null) return r.over.refuse
-        r.started.push({ link: target, format, title, ...(list === null ? {} : { list }), ...(folder === null ? {} : { folder }) })
+        r.started.push({ link: target, format, title, ...(list === undefined ? {} : { list }), ...(folder === undefined ? {} : { folder }), ...(series === undefined ? {} : { series }), ...(named === undefined ? {} : { named }) })
         return null
       },
       startFile: (entry) => {
@@ -420,6 +420,64 @@ test('a folder action from the page is checked; set on chosen entries it is kept
   assert.equal(collector.list()[1].folder, undefined, 'an empty name takes it off')
   assert.equal(collector.start([link(1), link(2), link(4)]), null)
   assert.deepEqual(r.started.map((item) => [item.link, item.folder, item.list?.position]), [[link(1), 'Dragonball Z Kai', undefined], [link(2), undefined, undefined], [link(4), 'Dragonball Z Kai', 1]])
+})
+
+test('"Fix names" names episodes and films, says what was not clear, and is kept over a restart', async () => {
+  assert.deepEqual(sanitizeCollectorAction({ type: 'tidy', links: [link(1)] }), { type: 'tidy', links: [link(1)] })
+  const r = rig()
+  const collector = createCollector(r.deps)
+  await collector.ready
+  const found = (n: number, name: string) => ({ url: `https://cdn.example.com/${n}/master.m3u8`, name, picture: null, file: { referer: 'https://example.com/', ext: 'mp4', kind: 'video' as const, size: null, stream: 'hls' as const } })
+  const files = [
+    found(1, 'Dragonball.Z.Kai.Ep.078.German.AC3.720p.BluRay.x264-AST4u.mp4 ansehen - VOE Content Delivery Network (CDN) & Video Cloud'),
+    found(2, 'Alien.Romulus.2024.German.1080p.BluRay.x264-GRP'), found(3, 'Birthday party'),
+  ]
+  collector.addFiles(files)
+  const urls = files.map((file) => file.url)
+  assert.equal(collector.tidy(urls), 'Not clear, so left as they are: 1 of 3 names. Use the pencil to name them yourself.')
+  const list = collector.list()
+  assert.deepEqual(list.map((entry) => entry.title), ['Dragonball Z Kai S01E078', 'Alien Romulus (2024)', 'Birthday party'])
+  assert.deepEqual(list.map((entry) => entry.series), [{ show: 'Dragonball Z Kai', season: 1 }, undefined, undefined])
+  assert.match(entryInfo(list[0]), /into “Dragonball Z Kai\\Season 01”$/)
+  assert.deepEqual(sanitizeCollector({ entries: list }), list, 'kept over a restart')
+  assert.equal(sanitizeCollector({ entries: [{ ...list[0], series: { show: '..\\x', season: 1.5 } }] })[0].series, undefined, 'a stored season that is none is dropped')
+  assert.equal(collector.tidy([urls[0]]), null, 'a second click changes nothing')
+  assert.equal(collector.tidy([urls[2]]), 'No series or film name was recognised. Use the pencil to name them yourself.')
+  collector.setFolder([urls[0]], 'Mine')
+  assert.match(entryInfo(collector.list()[0]), /into “Mine”$/, 'a folder of its own wins')
+})
+
+test('an entry can be renamed; an episode\'s folder follows its name, and a late title does not replace it', async () => {
+  assert.deepEqual(sanitizeCollectorAction({ type: 'rename', links: [link(1), link(2)], name: 'New' }), { type: 'rename', links: [link(1)], name: 'New' })
+  assert.equal(sanitizeCollectorAction({ type: 'rename', links: [link(1)] }), null)
+  const r = rig()
+  const collector = createCollector(r.deps)
+  await collector.ready
+  collector.add([link(1)], 'Show Folge 7')
+  collector.rename(link(1), ' My: name ')
+  await until(() => collector.list()[0].state === 'ready', 'the title is read')
+  assert.equal(collector.list()[0].title, 'My name')
+  collector.rename(link(1), '  ')
+  assert.equal(collector.list()[0].title, 'My name', 'an empty name keeps the old one')
+  collector.setFormat([link(1)], 'mp4')
+  collector.rename(link(1), 'Show Folge 7')
+  assert.equal(collector.list()[0].series, undefined, 'renaming alone gives no folder')
+  collector.tidy([link(1)])
+  collector.rename(link(1), 'Show S02E01')
+  assert.deepEqual(collector.list()[0].series, { show: 'Show', season: 2 })
+  assert.equal(collector.start([link(1)]), null)
+  assert.deepEqual(r.started, [{ link: link(1), format: 'mp4', title: 'Show S02E01', series: { show: 'Show', season: 2 }, named: true }])
+})
+
+test('songs and playlist songs are not touched by "Fix names"', async () => {
+  const song: CollectorEntry = { link: link(1), title: 'Show Folge 7', duration: 1, picture: null, format: 'm4a', state: 'ready', message: null }
+  const r = rig([song, { ...song, link: link(2), format: 'mp4', list: { id: 'PLabcdefghijk', title: 'L', position: 1, total: 1 } }])
+  const collector = createCollector(r.deps)
+  await collector.ready
+  assert.equal(collector.tidy([link(1), link(2)]), 'No series or film name was recognised. Use the pencil to name them yourself.')
+  assert.deepEqual(collector.list().map((entry) => entry.title), ['Show Folge 7', 'Show Folge 7'])
+  collector.addFiles([{ url: 'https://cdn.example.com/7.mp4', name: 'Show Folge 8', picture: null, file: { referer: 'https://example.com/', ext: 'mp4', kind: 'video', size: null } }])
+  assert.equal(collector.tidy(collector.list().map((entry) => entry.link)), null, 'songs do not count as unclear')
 })
 
 test('a found file with its own folder starts with it', async () => {

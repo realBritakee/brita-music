@@ -1,6 +1,7 @@
 // Rules for saving a song with the downloader. Plain functions, so they can be tested without Electron or the helper.
 import path from 'node:path'
-import type { DownloadFormat, SongDownloadState } from '../shared/types.ts'
+import type { CollectorEntry, DownloadFormat, SeriesPlace, SongDownloadState } from '../shared/types.ts'
+import { seasonFolder } from '../shared/episodeName.ts'
 import { ownFolderName } from '../shared/folderName.ts'
 
 export const DOWNLOADS_FOLDER = 'Downloads'
@@ -94,6 +95,25 @@ export function ownFolderPlace(kind: 'audio' | 'video', name: string, roots: Own
   if (kind === 'video') return { home: path.join(roots.windowsVideos, BRITA_VIDEOS, name), root: roots.windowsVideos, where: `the folder “Videos\\${BRITA_VIDEOS}\\${name}”` }
   if (roots.music === null) return null
   return { home: path.join(roots.music, name), root: roots.music, where: `the playlist “${name}”` }
+}
+
+/**
+ * Where an episode named by "Fix names" goes (0.5.1): `Downloads\<show>\Season 01` of the first video folder, without
+ * one `Videos\Brita Music\<show>\Season 01`.
+ */
+export function seriesPlace(series: SeriesPlace, roots: OwnRoots): OwnPlace {
+  const inside = path.join(series.show, seasonFolder(series.season))
+  if (roots.videos !== null) {
+    const home = path.join(DOWNLOADS_FOLDER, inside)
+    return { home: path.join(roots.videos, home), root: roots.videos, where: videoFolderWhere(roots.videos, home) }
+  }
+  return { home: path.join(roots.windowsVideos, BRITA_VIDEOS, inside), root: roots.windowsVideos, where: `the folder “Videos\\${BRITA_VIDEOS}\\${inside}”` }
+}
+
+/** The place an entry asks for: a folder of its own, else its season's folder. Null: the usual one. `missing` when it needs a music folder that is not there. */
+export function askedPlace(entry: Pick<CollectorEntry, 'folder' | 'series'>, kind: 'audio' | 'video', roots: OwnRoots): OwnPlace | null | 'missing' {
+  if (entry.folder !== undefined) return ownFolderPlace(kind, entry.folder, roots) ?? 'missing'
+  return entry.series === undefined || kind !== 'video' ? null : seriesPlace(entry.series, roots)
 }
 
 /** The number in front of a playlist song's file name, so the app lists the songs in the playlist's order: `07 - `. */
@@ -190,6 +210,12 @@ function baseArgs(home: string, temp: string, link: string, choice: string[], pr
     '--print', `after_move:${FILE_TAG}|%(filepath)s`,
     '--', link,
   ]
+}
+
+/** The same arguments, saving under the person's own name (safe for Windows) in place of the video's title; the number in front stays. */
+export function withFileName(args: string[], prefix: string, name: string): string[] {
+  const at = args.indexOf('-o') + 1
+  return args.with(at, `${prefix}${name.replace(/%/g, '%%')}.%(ext)s`)
 }
 
 /** Sizes in bytes, `speed` in bytes per second, `eta` in seconds; null while the helper does not know. */
