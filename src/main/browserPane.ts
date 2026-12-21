@@ -194,6 +194,8 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
 
   async function takeOver(tab: Tab): Promise<void> {
     if (tab.muted || !(await tab.view.webContents.executeJavaScript(IS_HEARD))) return
+    // Muted while the page was asked: it must not take the bar.
+    if (tab.muted) return
     heard = tab.id
     // Two tabs never sound together, like music and video.
     for (const other of tabs) {

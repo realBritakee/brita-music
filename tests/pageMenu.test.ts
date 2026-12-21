@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { pageMenuItems, type PageMenuActions, type PageMenuTarget } from '../src/main/pageMenu.ts'
 
 const nothing: PageMenuTarget = {
-  linkURL: '', srcURL: '', mediaType: 'none', selectionText: '', isEditable: false,
+  linkURL: '', srcURL: '', mediaType: 'none', selectionText: '', isEditable: false, formControlType: 'none',
   editFlags: { canCut: false, canCopy: false, canPaste: false, canSelectAll: false },
 }
 
@@ -52,6 +52,11 @@ test('a text field offers the edit commands Chromium allows', () => {
   assert.deepEqual(shown.items.slice(0, 4).map((item) => item.enabled), [false, false, true, true])
   shown.press('Paste')
   assert.deepEqual(shown.done, ['edit paste'])
+})
+
+test('marked text of a password field is never offered to the search', () => {
+  const shown = menu({ isEditable: true, formControlType: 'input-password', selectionText: 'secret' })
+  assert.equal(shown.labels.some((label) => label.startsWith('Search')), false)
 })
 
 test('a picture gives its address, a picture held inside the page does not', () => {

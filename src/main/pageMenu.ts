@@ -9,6 +9,7 @@ export interface PageMenuTarget {
   mediaType: string
   selectionText: string
   isEditable: boolean
+  formControlType: string
   editFlags: { canCut: boolean; canCopy: boolean; canPaste: boolean; canSelectAll: boolean }
 }
 
@@ -55,7 +56,8 @@ function linkItems(url: string, actions: PageMenuActions): PageMenuItem[] {
 
 function textItems(target: PageMenuTarget, actions: PageMenuActions): PageMenuItem[] {
   const marked = target.selectionText.trim()
-  const search: PageMenuItem[] = marked === '' ? [] : [{ label: `Search for “${inLabel(marked)}”`, enabled: actions.canOpenTab, click: () => actions.search(marked) }]
+  // A password is never shown in the menu or sent to a search.
+  const search: PageMenuItem[] = marked === '' || target.formControlType === 'input-password' ? [] : [{ label: `Search for “${inLabel(marked)}”`, enabled: actions.canOpenTab, click: () => actions.search(marked) }]
   if (!target.isEditable) return marked === '' ? [] : [{ label: 'Copy', click: () => actions.edit('copy') }, ...search]
   const { canCut, canCopy, canPaste, canSelectAll } = target.editFlags
   return [
