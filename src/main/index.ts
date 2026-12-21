@@ -10,6 +10,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import path from 'node:path'
 import { HOME_URL, sanitizeBounds, sanitizeTabAction } from './browserModel.ts'
+import { createAppKeys } from './appKeys.ts'
 import { BROWSER_PARTITION, createBrowserPane, type BrowserPane } from './browserPane.ts'
 import { openSavedPages } from './savedPages.ts'
 import { startFileDownload } from './fileDownload.ts'
@@ -120,6 +121,9 @@ function stopProcessTree(child: ChildProcess): void {
   if (child.pid === undefined || child.exitCode !== null) return
   spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
 }
+/** True while the screen shows the Browser page: only then its keys work. */
+let browserPageOpen = false
+
 /** Set once the program is really leaving, so closing the window no longer hides it in the tray. */
 let quitting = false
 
@@ -425,7 +429,8 @@ function rememberWindow(window: BrowserWindow): void {
   let timer: ReturnType<typeof setTimeout> | undefined
   const save = () => {
     clearTimeout(timer)
-    if (window.isDestroyed()) return
+    // Full screen is only for the moment; the state before it is saved already.
+    if (window.isDestroyed() || window.isFullScreen()) return
     const { x, y, width, height } = window.getNormalBounds()
     try {
       saveWindowState(windowFile(), { x, y, width, height, maximized: window.isMaximized() })
@@ -672,6 +677,9 @@ app.whenReady().then(async () => {
     mediaMenu?.close()
     browser?.hide()
   })
+  ipcMain.on('browser:page-open', (event, open: unknown) => {
+    if (fromMainWindow(event.sender)) browserPageOpen = open === true
+  })
   ipcMain.on('browser:move', (event, move: unknown) => {
     if (!fromMainWindow(event.sender)) return
     if (move === 'back') browser?.back()
@@ -867,7 +875,9 @@ app.whenReady().then(async () => {
   const savedPages = await openSavedPages(browserFile(), visitsFile())
   ipcMain.handle('browser:history', (event) => (fromMainWindow(event.sender) ? savedPages.history() : []))
   ipcMain.handle('browser:history-clear', (event) => {
-    if (fromMainWindow(event.sender)) savedPages.clearHistory()
+    if (!fromMainWindow(event.sender)) return
+    savedPages.clearHistory()
+    browser?.forgetClosed()
   })
   ipcMain.handle('browser:state', () => browser?.state() ?? { url: '', canGoBack: false, canGoForward: false, loading: false, tabs: [], activeTab: 0, bookmarks: savedPages.bookmarks() })
   ipcMain.handle('app:version', () => app.getVersion())
@@ -918,13 +928,24 @@ app.whenReady().then(async () => {
   function openApp(): void {
     const window = createWindow()
     mainWindow = window
+    const keys = createAppKeys({
+      window,
+      browser: () => browser,
+      onBrowserPage: () => browserPageOpen,
+      tell: (command) => window.webContents.send('browser:command', command),
+      closeMenu: () => mediaMenu?.close(),
+    })
+    keys.listen(window.webContents)
     // Only the app check may change the start page (and only in a development run, never in the installed program).
     const testHome = app.isPackaged ? undefined : process.env['BRITA_TEST_BROWSER_HOME']
     browser = createBrowserPane(window, {
       home: () => homePage || (testHome ?? HOME_URL),
       pages: savedPages,
       media,
-      onTab: ublock.watchTab,
+      onTab: (contents) => {
+        ublock.watchTab(contents)
+        keys.listen(contents)
+      },
       onState: (state) => {
         songs?.pageChanged()
         autoCollect.pageShown(shownAddress())
@@ -939,6 +960,7 @@ app.whenReady().then(async () => {
         const devUrl = process.env['ELECTRON_RENDERER_URL']
         if (devUrl) void contents.loadURL(`${devUrl}/media.html`)
         else void contents.loadFile(path.join(__dirname, '../renderer/media.html'))
+        keys.listen(contents)
       },
       onClose: () => undefined,
     })

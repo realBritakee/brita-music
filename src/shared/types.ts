@@ -246,6 +246,12 @@ export interface BrowserBounds {
 
 export type BrowserMove = 'back' | 'forward' | 'reload'
 
+/**
+ * What a key press asks of the screen: `page` shows the web page again (the history list goes), `address` and
+ * `new-tab` put the cursor into the address bar, `history` opens or closes the list, `downloads` opens that page.
+ */
+export type BrowserCommand = 'page' | 'address' | 'new-tab' | 'history' | 'downloads'
+
 /** `menu` opens the right-click menu of a tab (pin or unpin, close). */
 export type BrowserTabAction = { type: 'new' } | { type: 'select' | 'close' | 'pin' | 'unpin' | 'menu'; id: number }
 
@@ -457,6 +463,10 @@ export interface BritaApi {
   placeBrowser(bounds: BrowserBounds): void
   /** Hides the browser view and pauses its video. */
   hideBrowser(): void
+  /** Says whether the Browser page is open, so its keys only work there. */
+  browserPageOpen(open: boolean): void
+  /** A key pressed anywhere in the window asks for something on the screen. */
+  onBrowserCommand(listener: (command: BrowserCommand) => void): () => void
   /** Back, forward or reload in the browser view. */
   moveBrowser(move: BrowserMove): void
   /** Opens, shows, closes, pins or unpins a tab of the Browser page. */

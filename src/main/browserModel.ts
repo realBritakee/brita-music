@@ -50,6 +50,19 @@ export function newTabPlace(tabs: readonly TabPlace[], opener: number | null): n
   return Math.max(place, tabs.filter((tab) => tab.pinned).length)
 }
 
+/** So many closed tabs can be brought back (Ctrl+Shift+T), until the app ends. */
+export const MAX_CLOSED_TABS = 10
+
+/** Where a closed tab comes back: at its old place, but never among the pinned tabs. */
+export function reopenPlace(tabs: readonly TabPlace[], at: number): number {
+  return Math.min(Math.max(at, tabs.filter((tab) => tab.pinned).length), tabs.length)
+}
+
+/** The tab Ctrl+1 to Ctrl+9 shows, as in Chrome: 9 is the last one, however many there are. */
+export function tabAtPlace(ids: readonly number[], place: number): number | null {
+  return (place === 9 ? ids.at(-1) : ids[place - 1]) ?? null
+}
+
 /** The tab that is shown after `closing` is gone: the one that was shown, else the right neighbour, else the left one. */
 export function activeAfterClose(ids: readonly number[], closing: number, active: number): number | null {
   const left = ids.filter((id) => id !== closing)

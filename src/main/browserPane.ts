@@ -1,5 +1,5 @@
 import { Menu, session, WebContentsView, type BrowserWindow, type Session } from 'electron'
-import { activeAfterClose, isAllowedAddress, MAX_TABS, neighbourTab, newTabPlace, resolveTypedAddress, type Bounds } from './browserModel.ts'
+import { activeAfterClose, isAllowedAddress, MAX_CLOSED_TABS, MAX_TABS, neighbourTab, newTabPlace, reopenPlace, resolveTypedAddress, tabAtPlace, type Bounds } from './browserModel.ts'
 import type { MediaList } from './mediaList.ts'
 import { watchMedia } from './mediaWatch.ts'
 import type { SavedPages } from './savedPages.ts'
@@ -13,13 +13,26 @@ export interface BrowserPane {
   hide(): void
   back(): void
   forward(): void
-  reload(): void
+  /** `fresh` loads everything from the site again instead of from the memory. */
+  reload(fresh?: boolean): void
   /** Opens a typed address (or searches YouTube for typed words) in the shown tab. False when the text cannot be opened. */
   go(text: string): boolean
   /** Opens, shows, closes, pins or unpins a tab. Closing the last one opens a fresh start page; a pinned tab stays. */
   tab(action: BrowserTabAction): void
+  /** Closes the shown tab; a pinned one stays. */
+  closeShown(): void
+  /** Brings back the tab closed last, with its earlier pages, where it was. */
+  reopen(): void
+  /** Forgets the closed tabs. */
+  forgetClosed(): void
+  /** Shows the next or the previous tab. */
+  step(step: 1 | -1): void
+  /** Shows the tab at this place, counted from 1; 9 is the last one. */
+  showPlace(place: number): void
   /** Adds or removes a bookmark. */
   bookmark(action: BookmarkAction): void
+  /** Bookmarks the shown page; one that is a bookmark already stays. */
+  saveBookmark(): void
   /** The shown tab's page, the list of tabs and the bookmarks. */
   state(): BrowserState
   isVisible(): boolean
@@ -54,6 +67,13 @@ interface Tab {
   opener: number | null
 }
 
+/** A closed tab: its pages, the one it showed, and its place among the tabs. */
+interface ClosedTab {
+  entries: Electron.NavigationEntry[]
+  index: number
+  at: number
+}
+
 /** The browser's own session (the name is from the first version, which only showed YouTube). */
 export const BROWSER_PARTITION = 'persist:youtube'
 
@@ -78,6 +98,9 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
   let bounds: Bounds | null = null
   let visible = false
   let locked = false
+  /** Set while the web page should get the keyboard as soon as it shows again. */
+  let focusWhenShown = false
+  let closed: ClosedTab[] = []
 
   const find = (id: number): Tab | undefined => tabs.find((tab) => tab.id === id && !tab.view.webContents.isDestroyed())
   const shown = (): Tab | undefined => find(active)
@@ -95,12 +118,27 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     if (!window.isDestroyed()) options.onState(state())
   }
 
+  /** Where the shown page goes: into its box, or over the whole window in full screen (F11). */
+  function shownBounds(): Bounds | null {
+    if (!window.isFullScreen()) return bounds
+    const [width, height] = window.getContentSize()
+    return { x: 0, y: 0, width, height }
+  }
+
   function showActive(): void {
+    if (window.isDestroyed()) return
+    const place = shownBounds()
     for (const tab of tabs) {
       const on = visible && tab.id === active
-      if (on && bounds !== null) tab.view.setBounds(bounds)
+      if (on && place !== null) tab.view.setBounds(place)
       tab.view.setVisible(on)
     }
+  }
+
+  /** Gives the shown page the keyboard, but never takes it from another program. */
+  function focusPage(): void {
+    focusWhenShown = !visible
+    if (visible && window.isFocused()) shown()?.view.webContents.focus()
   }
 
   async function takeOver(tab: Tab): Promise<void> {
@@ -153,33 +191,26 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     contents.on('media-started-playing', () => {
       takeOver(tab).catch((error: unknown) => console.error('Could not hand the player bar to a tab', error))
     })
-    contents.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown' || !input.control || input.alt) return
-      const key = input.key.toLowerCase()
-      if (key === 't') openTab(options.home(), true)
-      else if (key === 'w') closeTab(tab.id)
-      else if (key === 'tab') selectTab(neighbourTab(tabs.map((t) => t.id), active, input.shift ? -1 : 1))
-      else return
-      event.preventDefault()
-    })
   }
 
   function load(contents: Electron.WebContents, url: string): void {
     contents.loadURL(url).catch((error: unknown) => console.error('Could not open a page in the browser', error))
   }
 
-  /** A new view in the tab list (at the end, or beside the tab that opened it); it loads nothing yet. */
-  function createTab(title: string, pinned: SavedPage | null, opener: number | null = null): Tab {
+  const tabPlaces = () => tabs.map((t) => ({ id: t.id, opener: t.opener, pinned: t.pinned !== null }))
+
+  /** A new view in the tab list (at the end, beside the tab that opened it, or at `at`); it loads nothing yet. */
+  function createTab(title: string, pinned: SavedPage | null, opener: number | null = null, at = newTabPlace(tabPlaces(), opener)): Tab {
     if (!locked) {
       lockSession(session.fromPartition(BROWSER_PARTITION))
       locked = true
     }
     const view = new WebContentsView({
-      webPreferences: { partition: BROWSER_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
+      // A page that loads must not take the keyboard from the address bar or a search box; focusPage hands it over.
+      webPreferences: { partition: BROWSER_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true, focusOnNavigation: false },
     })
     const tab: Tab = { id: nextId++, view, title, loading: false, pinned, pending: pinned?.url ?? null, opener }
-    const places = tabs.map((t) => ({ id: t.id, opener: t.opener, pinned: t.pinned !== null }))
-    tabs.splice(newTabPlace(places, opener), 0, tab)
+    tabs.splice(at, 0, tab)
     watchMedia(view.webContents, tab.id, options.media)
     options.onTab(view.webContents)
     wire(tab)
@@ -195,6 +226,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     if (show) active = tab.id
     showActive()
     load(tab.view.webContents, url)
+    if (show) focusPage()
     publish()
   }
 
@@ -213,6 +245,31 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
       load(tab.view.webContents, tab.pending)
       tab.pending = null
     }
+    focusPage()
+    publish()
+  }
+
+  /** Notes a tab that is about to close, so it can come back. */
+  function rememberClosed(tab: Tab): void {
+    const history = tab.view.webContents.navigationHistory
+    const url = addressOf(tab)
+    if (!isAllowedAddress(url)) return
+    const entries = history.getAllEntries()
+    const known = entries.length > 0
+    closed.push({ entries: known ? entries : [{ url, title: tab.title }], index: known ? history.getActiveIndex() : 0, at: tabs.indexOf(tab) })
+    closed = closed.slice(-MAX_CLOSED_TABS)
+  }
+
+  function reopen(): void {
+    if (tabs.length >= MAX_TABS || window.isDestroyed()) return
+    const last = closed.pop()
+    if (last === undefined) return
+    const tab = createTab(last.entries[last.index]?.title || 'New tab', null, null, reopenPlace(tabPlaces(), last.at))
+    active = tab.id
+    showActive()
+    tab.view.webContents.navigationHistory.restore({ entries: last.entries, index: last.index })
+      .catch((error: unknown) => console.error('Could not bring back a closed tab', error))
+    focusPage()
     publish()
   }
 
@@ -220,6 +277,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     const tab = find(id)
     if (tab === undefined || tab.pinned !== null) return
     const next = activeAfterClose(tabs.map((t) => t.id), id, active)
+    rememberClosed(tab)
     tabs = tabs.filter((t) => t !== tab)
     window.contentView.removeChildView(tab.view)
     tab.view.webContents.close()
@@ -283,6 +341,9 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     publish()
   }
 
+  window.on('enter-full-screen', showActive)
+  window.on('leave-full-screen', showActive)
+  window.on('resize', () => { if (window.isFullScreen()) showActive() })
   window.once('closed', () => {
     for (const tab of tabs) {
       if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
@@ -296,33 +357,55 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
       visible = true
       if (tabs.length === 0) openFirstTabs()
       showActive()
+      if (focusWhenShown) focusPage()
       publish()
     },
     hide() {
       // A video keeps playing: the player bar controls it from every page.
       visible = false
+      focusWhenShown = false
       showActive()
     },
     back() {
       const history = shown()?.view.webContents.navigationHistory
       if (history?.canGoBack()) history.goBack()
+      focusPage()
     },
     forward() {
       const history = shown()?.view.webContents.navigationHistory
       if (history?.canGoForward()) history.goForward()
+      focusPage()
     },
-    reload() {
-      shown()?.view.webContents.reload()
+    reload(fresh = false) {
+      const contents = shown()?.view.webContents
+      if (fresh) contents?.reloadIgnoringCache()
+      else contents?.reload()
+      focusPage()
     },
     go(text) {
       const address = resolveTypedAddress(text)
       const tab = shown()
       if (address === null || tab === undefined) return false
       load(tab.view.webContents, address)
+      focusPage()
       return true
     },
     tab: runTabAction,
+    closeShown: () => closeTab(active),
+    reopen,
+    forgetClosed() {
+      closed = []
+    },
+    step: (step) => selectTab(neighbourTab(tabs.map((tab) => tab.id), active, step)),
+    showPlace(place) {
+      const id = tabAtPlace(tabs.map((tab) => tab.id), place)
+      if (id !== null) selectTab(id)
+    },
     bookmark: runBookmarkAction,
+    saveBookmark() {
+      const url = shown()?.view.webContents.getURL()
+      if (url !== undefined && !options.pages.bookmarks().some((page) => page.url === url)) runBookmarkAction({ type: 'toggle' })
+    },
     state,
     isVisible: () => visible && shown() !== undefined,
     contents: () => (find(heard) ?? shown())?.view.webContents ?? null,

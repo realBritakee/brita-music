@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowRight, Download, History as HistoryIcon, ListPlus, RotateCw, Star } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
-import type { BrowserState, MediaGroup } from '../../shared/types'
+import type { BrowserCommand, BrowserState, MediaGroup } from '../../shared/types'
 import { BookmarkBar, HistoryList, TabBar } from './BrowserBars'
 import { useSong } from './SongStrips'
 import { useMusic } from './store'
@@ -75,12 +75,18 @@ function ViewBox() {
   return <div className="browse-box" ref={box} />
 }
 
+/** The mouse's back and forward buttons over the app's own bars; a web page takes them by itself. */
+function moveByMouse(event: MouseEvent) {
+  if (event.button === 3) window.brita.moveBrowser('back')
+  else if (event.button === 4) window.brita.moveBrowser('forward')
+}
+
 /** The star beside the address: filled while the shown page is a bookmark. */
 function StarButton({ state }: { state: BrowserState }) {
   const saved = state.bookmarks.some((page) => page.url === state.url)
   const label = saved ? 'Remove bookmark' : 'Bookmark this page'
   return (
-    <button type="button" className={`browse-btn star${saved ? ' on' : ''}`} aria-label={label} aria-pressed={saved} title={label} disabled={!/^https?:/.test(state.url)} onClick={() => window.brita.bookmarkBrowser({ type: 'toggle' })}>
+    <button type="button" className={`browse-btn star${saved ? ' on' : ''}`} aria-label={label} aria-pressed={saved} title={saved ? label : `${label} (Ctrl+D)`} disabled={!/^https?:/.test(state.url)} onClick={() => window.brita.bookmarkBrowser({ type: 'toggle' })}>
       <Star className="i" aria-hidden />
     </button>
   )
@@ -93,6 +99,15 @@ export function DownloadPage() {
   // What the person is typing; null while the bar just shows the page the view is on.
   const [typed, setTyped] = useState<string | null>(null)
   const [refused, setRefused] = useState(false)
+  const address = useRef<HTMLInputElement>(null)
+  /** A new tab starts with an empty address bar; its start page must not write over what is being typed. */
+  const keepTyped = useRef(false)
+
+  const showPageAddress = () => {
+    keepTyped.current = false
+    setTyped(null)
+    setRefused(false)
+  }
 
   const open = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -100,16 +115,40 @@ export function DownloadPage() {
     window.brita.goBrowser(text).then((ok) => {
       setRefused(!ok)
       if (!ok) return
-      setTyped(null)
+      showPageAddress()
       setHistory(false)
     }).catch((error: unknown) => console.error('Could not open the address', error))
   }
 
   // A new page replaces what was typed: the bar shows the page the view is on.
   useEffect(() => {
-    setTyped(null)
-    setRefused(false)
+    if (!keepTyped.current) showPageAddress()
   }, [state.url])
+
+  // The keys work only while this page is open; what they need from the screen arrives here.
+  useEffect(() => {
+    const run = (command: BrowserCommand) => {
+      if (command === 'downloads') return useMusic.getState().setPage('transfers')
+      if (command === 'history') return setHistory((shown) => !shown)
+      if (command !== 'address') {
+        setHistory(false)
+        showPageAddress()
+      }
+      if (command === 'page') return
+      if (command === 'new-tab') {
+        keepTyped.current = true
+        setTyped('')
+      }
+      address.current?.focus()
+      address.current?.select()
+    }
+    window.brita.browserPageOpen(true)
+    const stop = window.brita.onBrowserCommand(run)
+    return () => {
+      stop()
+      window.brita.browserPageOpen(false)
+    }
+  }, [])
 
   // A bookmark or a history entry opens in the shown tab, and the web page comes back.
   const openSaved = (url: string) => {
@@ -128,20 +167,21 @@ export function DownloadPage() {
   }, [])
 
   return (
-    <section className="browse" aria-label="Browser" onMouseDown={closeMenuOutside}>
+    <section className="browse" aria-label="Browser" onMouseDown={closeMenuOutside} onMouseUp={moveByMouse}>
       <TabBar state={state} onPick={() => setHistory(false)} />
       <div className="browse-bar">
-        <button type="button" className="browse-btn" aria-label="Back" title="Back" disabled={!state.canGoBack} onClick={() => window.brita.moveBrowser('back')}>
+        <button type="button" className="browse-btn" aria-label="Back" title="Back (Alt+Left)" disabled={!state.canGoBack} onClick={() => window.brita.moveBrowser('back')}>
           <ArrowLeft className="i" aria-hidden />
         </button>
-        <button type="button" className="browse-btn" aria-label="Forward" title="Forward" disabled={!state.canGoForward} onClick={() => window.brita.moveBrowser('forward')}>
+        <button type="button" className="browse-btn" aria-label="Forward" title="Forward (Alt+Right)" disabled={!state.canGoForward} onClick={() => window.brita.moveBrowser('forward')}>
           <ArrowRight className="i" aria-hidden />
         </button>
-        <button type="button" className="browse-btn" aria-label="Reload" title="Reload" onClick={() => window.brita.moveBrowser('reload')}>
+        <button type="button" className="browse-btn" aria-label="Reload" title="Reload (F5)" onClick={() => window.brita.moveBrowser('reload')}>
           <RotateCw className={`i${state.loading ? ' spin' : ''}`} aria-hidden />
         </button>
         <form className="browse-form" onSubmit={open}>
           <input
+            ref={address}
             className="browse-address"
             type="text"
             aria-label="Address"
@@ -151,11 +191,11 @@ export function DownloadPage() {
             spellCheck={false}
             onFocus={(event) => event.currentTarget.select()}
             onChange={(event) => { setTyped(event.target.value); setRefused(false) }}
-            onBlur={() => { setTyped(null); setRefused(false) }}
+            onBlur={showPageAddress}
           />
         </form>
         <StarButton state={state} />
-        <button type="button" className={`browse-btn${history ? ' on' : ''}`} aria-label="History" aria-pressed={history} title="History" onClick={() => setHistory(!history)}>
+        <button type="button" className={`browse-btn${history ? ' on' : ''}`} aria-label="History" aria-pressed={history} title="History (Ctrl+H)" onClick={() => setHistory(!history)}>
           <HistoryIcon className="i" aria-hidden />
         </button>
         <AutoCollectButton />

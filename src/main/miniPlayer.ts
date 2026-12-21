@@ -1,4 +1,5 @@
 import { BrowserWindow, screen } from 'electron'
+import { keyAction } from './keys.ts'
 import { defaultMiniPosition, loadMiniPosition, MINI_SIZE, saveMiniPosition } from './miniModel.ts'
 import { NO_SONG } from './trayMenu.ts'
 import type { PlaybackReport } from '../shared/types.ts'
@@ -91,6 +92,12 @@ export function createMiniPlayer(options: MiniPlayerOptions): MiniPlayerControll
     })
     mini.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     mini.webContents.on('will-navigate', (event) => event.preventDefault())
+    // Ctrl+W and Ctrl+F4 close the window in front, also this one.
+    mini.webContents.on('before-input-event', (event, input) => {
+      if (keyAction(input)?.type !== 'close') return
+      event.preventDefault()
+      setImmediate(() => { if (!mini.isDestroyed()) mini.close() })
+    })
     rememberPosition(mini)
     // It appears without taking the keyboard focus away from whatever the person is doing.
     mini.once('ready-to-show', () => { if (!mini.isDestroyed()) mini.showInactive() })

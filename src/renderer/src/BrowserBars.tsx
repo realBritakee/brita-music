@@ -3,19 +3,29 @@ import { Pencil, Pin, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import type { BrowserState, SavedPage, Visit } from '../../shared/types'
 
+const MIDDLE_BUTTON = 1
+
+/** Without this a middle press would start scrolling with the mouse. */
+function stopMiddleScroll(event: MouseEvent) {
+  if (event.button === MIDDLE_BUTTON) event.preventDefault()
+}
+
 /**
  * The open tabs and a button for a new one. Pinned tabs are small, come first and have no close button.
- * A right-click opens the menu with "Pin tab" or "Unpin tab".
+ * A middle click closes a tab (a pinned one stays); a right-click opens the menu with "Pin tab" or "Unpin tab".
  */
 export function TabBar({ state, onPick }: { state: BrowserState; onPick(): void }) {
   const menu = (id: number) => (event: MouseEvent) => {
     event.preventDefault()
     window.brita.tabBrowser({ type: 'menu', id })
   }
+  const middleClick = (id: number) => (event: MouseEvent) => {
+    if (event.button === MIDDLE_BUTTON) window.brita.tabBrowser({ type: 'close', id })
+  }
   return (
     <div className="tab-bar">
       {state.tabs.map((tab) => (
-        <div key={tab.id} className={`tab${tab.pinned ? ' pinned' : ''}${tab.id === state.activeTab ? ' on' : ''}`} onContextMenu={menu(tab.id)}>
+        <div key={tab.id} className={`tab${tab.pinned ? ' pinned' : ''}${tab.id === state.activeTab ? ' on' : ''}`} onContextMenu={menu(tab.id)} onMouseDown={stopMiddleScroll} onAuxClick={middleClick(tab.id)}>
           <button
             type="button"
             className="tab-title"
