@@ -2579,6 +2579,40 @@ async function checkSpaceBar(page, window) {
   await sleep(1000)
   state = await audioState(window)
   report(!state.paused && state.time >= before, 'the space bar plays again from the same place', `${state.time.toFixed(1)} s`)
+  await checkPlayerKeys(page, window)
+}
+
+async function checkPlayerKeys(page, window) {
+  const press = async (keyCode, modifiers = []) => {
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+    await sleep(400)
+  }
+  const title = `document.querySelector('.now-title').textContent`
+  const heart = `document.querySelector('.now-heart').getAttribute('aria-pressed')`
+  await page(`document.activeElement.blur()`)
+  const loved = await page(heart)
+  await press('F')
+  report((await page(heart)) !== loved, 'F sets the heart of the playing song')
+  await press('F')
+  report((await page(heart)) === loved, 'F again takes it back')
+  const at = (await audioState(window)).time
+  await press('Left')
+  report((await audioState(window)).time < at, 'Left goes back', `from ${at.toFixed(1)} s`)
+  const volume = (await audioState(window)).volume
+  await press('Down', ['control'])
+  const lower = (await audioState(window)).volume
+  report(lower < volume, 'Ctrl+Down turns the volume down', `${volume} then ${lower}`)
+  await press('Up', ['control'])
+  report(Math.abs((await audioState(window)).volume - volume) < 0.01, 'Ctrl+Up turns it up again')
+  await press('M')
+  report((await audioState(window)).muted, 'M mutes')
+  await press('M')
+  report(!(await audioState(window)).muted, 'M again unmutes')
+  const before = await page(title)
+  await press('Right', ['control'])
+  const after = await page(title)
+  report(after !== before, 'Ctrl+Right goes to the next song', `${before} then ${after}`)
 }
 
 async function checkMediaKeys(page, window) {

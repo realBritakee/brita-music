@@ -8,6 +8,7 @@ import logo from '../../../build/icon.png'
 import type { Song } from '../../shared/types'
 import { FAVORITES_VIEW } from './favorites'
 import { MOST_VIEW, RECENT_VIEW } from './history'
+import { playerKey, SEEK_SECONDS, VOLUME_STEP, type PlayerKey } from './playerKeys'
 import { folderLabels } from './queue'
 import type { SortKey } from './search'
 import { SLEEP_MINUTES, sleepLabel, sleepTitle } from './sleep'
@@ -28,6 +29,43 @@ const AUTOMATIC_LISTS: Array<{ view: string; title: string; Icon: LucideIcon; em
   { view: RECENT_VIEW, title: 'Recently played', Icon: History, empty: 'Nothing played yet. Songs you listen to appear here.' },
   { view: MOST_VIEW, title: 'Most played', Icon: TrendingUp, empty: 'Nothing played yet. Your most played songs appear here.' },
 ]
+
+/** Fields and controls that use the arrows and letters themselves. */
+const OWN_KEYS = 'input:not([type="range"]):not([type="checkbox"]), textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"], .ctx-menu, .out-menu, .settings'
+
+function runPlayerKey(action: PlayerKey): void {
+  const state = useMusic.getState()
+  const video = state.source === 'video' ? state.video : null
+  const volume = video === null ? state.volume : video.volume
+  const time = video === null ? state.time : video.time
+  if (action === 'next') state.next()
+  else if (action === 'previous') state.previous()
+  else if (action === 'mute') state.toggleMute()
+  else if (action === 'louder') state.setVolume(Math.min(volume + VOLUME_STEP, 1))
+  else if (action === 'quieter') state.setVolume(Math.max(volume - VOLUME_STEP, 0))
+  else if (state.current === null && video === null) return
+  else if (action === 'forward') state.seek(time + SEEK_SECONDS)
+  else if (action === 'back') state.seek(Math.max(time - SEEK_SECONDS, 0))
+  else if (state.current !== null && video === null) state.toggleFavorite(state.current.path)
+}
+
+/** Keys for the song, volume, position and heart. The Browser page keeps its keys for the web page. */
+function usePlayerKeys(): void {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || useMusic.getState().page === 'download') return
+      if (event.target instanceof HTMLElement && event.target.closest(OWN_KEYS) !== null) return
+      // A focused slider keeps the arrows for itself.
+      if (event.target instanceof HTMLInputElement && event.target.type === 'range' && event.key.startsWith('Arrow')) return
+      const action = playerKey(event)
+      if (action === null) return
+      event.preventDefault()
+      runPlayerKey(action)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+}
 
 /** The space bar plays and pauses, except while typing in a text field. */
 function useSpaceBar(): void {
@@ -163,6 +201,7 @@ function useFileDrag(): boolean {
 
 export function App() {
   useSpaceBar()
+  usePlayerKeys()
   useSearchShortcut()
   const hasFolder = useMusic((state) => state.library.folders.length > 0)
   const loading = useMusic((state) => state.loading)
