@@ -991,6 +991,10 @@ app.whenReady().then(async () => {
       },
       onFind: (state) => window.webContents.send('browser:find-state', state),
       onPageClick: () => mediaMenu?.close(),
+      onCollect: (link) => {
+        const refusal = collector?.add([link])
+        if (refusal) console.warn(refusal)
+      },
     })
     mediaMenu = createMediaMenu(window, {
       preload: path.join(__dirname, '../preload/index.js'),

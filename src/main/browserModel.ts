@@ -25,7 +25,12 @@ export function resolveTypedAddress(text: unknown): string | null {
   const typed = text.trim()
   if (typed === '') return null
   const address = typedWebAddress(typed)
-  return address === undefined ? `${HOME_URL}results?search_query=${encodeURIComponent(typed)}` : address
+  return address === undefined ? searchAddress(typed) : address
+}
+
+/** The page that searches YouTube for these words. */
+export function searchAddress(words: string): string {
+  return `${HOME_URL}results?search_query=${encodeURIComponent(words)}`
 }
 
 /** More tabs than this cost too much memory; further pop-ups open in the tab at hand. Was 12 until Chris needed more (2026-12-19). */

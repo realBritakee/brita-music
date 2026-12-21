@@ -787,6 +787,42 @@ async function setStartPage(page, text) {
   await page(`document.getElementById('setting-home-page').form.requestSubmit()`)
 }
 
+// Step 16: the right-click menu of a web page, opened by a real right click into the view.
+async function rightClickInPage(contents, id) {
+  const { x, y } = await contents.executeJavaScript(`(() => { const r = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return { x: Math.round(r.left + 5), y: Math.round(r.top + r.height / 2) } })()`)
+  popups.length = 0
+  for (const type of ['mouseDown', 'mouseUp']) contents.sendInputEvent({ type, x, y, button: 'right', clickCount: 1 })
+  return (await until(() => popups.length === 1, 3000)) ? popups[0].items : []
+}
+
+async function checkPageMenu(window, contents, root) {
+  const { clipboard } = require('electron')
+  const copiedBefore = await clipboard.readText()
+  const labels = (items) => items.filter((item) => item.type !== 'separator').map((item) => item.label).join(', ')
+  const item = (items, label) => items.find((entry) => entry.label === label)
+
+  const onLink = await rightClickInPage(contents, 'two')
+  report(labels(onLink).startsWith('Open in new tab, Copy link address'), 'a right click on a link offers to open and copy it', labels(onLink))
+  item(onLink, 'Copy link address')?.click()
+  report(await until(async () => (await clipboard.readText()) === `${root}/two`, 3000), '"Copy link address" copies the link')
+  item(onLink, 'Open in new tab')?.click()
+  report(await until(() => tabViews(window).length === 2, 3000), '"Open in new tab" opens a second tab')
+  report(contents.getURL() === `${root}/`, 'the page at hand stays')
+
+  // "Paste" is not pressed: Chromium would take it from the person's clipboard, not from the check's own.
+  await contents.executeJavaScript(`document.body.insertAdjacentHTML('afterbegin', '<input id="field" value="some words">'); document.getElementById('field').focus()`)
+  await sleep(200)
+  const onField = await rightClickInPage(contents, 'field')
+  report(labels(onField).startsWith('Cut, Copy, Paste, Select all'), 'a right click in a text field offers the edit commands', labels(onField))
+  item(onField, 'Select all')?.click()
+  report(await until(async () => (await contents.executeJavaScript(`(() => { const f = document.getElementById('field'); return f.selectionEnd - f.selectionStart })()`)) === 10, 3000), '"Select all" marks the field')
+
+  await clipboard.writeText(copiedBefore)
+  const tab = tabViews(window)[1]
+  if (tab !== undefined) await window.webContents.executeJavaScript(`[...document.querySelectorAll('.tab-close')].at(-1).click()`)
+  await until(() => tabViews(window).length === 1, 3000)
+}
+
 async function checkSavedPages(page, window) {
   const site = await startTestSite(PAGES_PORT)
   const root = `http://127.0.0.1:${PAGES_PORT}`
@@ -804,6 +840,7 @@ async function checkSavedPages(page, window) {
     await first.loadURL(`${root}/`)
     await waitFor(page, `${addressIs(`${root}/`)} && document.querySelector('.tab.on .tab-title').textContent === 'Test site /'`, 5000)
     report(await page(`document.querySelector('.bm-bar') === null`), 'there is no bookmark bar while there are no bookmarks')
+    await checkPageMenu(window, first, root)
     const areaBefore = tabViews(window)[0].getBounds()
 
     await page(press('Bookmark this page'))

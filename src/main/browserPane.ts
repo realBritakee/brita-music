@@ -1,8 +1,9 @@
-import { Menu, session, WebContentsView, type BrowserWindow, type Session } from 'electron'
-import { activeAfterClose, isAllowedAddress, MAX_CLOSED_TABS, MAX_TABS, neighbourTab, newTabPlace, nextZoom, reopenPlace, resolveTypedAddress, tabAtPlace, type Bounds, type ZoomStep } from './browserModel.ts'
+import { clipboard, Menu, session,WebContentsView, type BrowserWindow, type Session } from 'electron'
+import { activeAfterClose, isAllowedAddress, MAX_CLOSED_TABS, MAX_TABS, neighbourTab, newTabPlace, nextZoom, reopenPlace, resolveTypedAddress, searchAddress, tabAtPlace,type Bounds, type ZoomStep } from './browserModel.ts'
 import type { MediaList } from './mediaList.ts'
 import { watchMedia } from './mediaWatch.ts'
 import { createPageFind } from './pageFind.ts'
+import { pageMenuItems } from './pageMenu.ts'
 import type { SavedPages } from './savedPages.ts'
 import { MAX_PINNED, pageTitle } from './savedPagesModel.ts'
 import type { BookmarkAction, BrowserState, BrowserTabAction, FindAction, FindState, SavedPage } from '../shared/types.ts'
@@ -63,6 +64,8 @@ export interface BrowserPaneOptions {
   onFind(state: FindState | null): void
   /** The person clicked into a web page. */
   onPageClick(): void
+  /** "Collect link" of the right-click menu. */
+  onCollect(link: string): void
 }
 
 interface Tab {
@@ -183,6 +186,26 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     publish()
   }
 
+  function showPageMenu(tab: Tab, params: Electron.ContextMenuParams): void {
+    const contents = tab.view.webContents
+    const history = contents.navigationHistory
+    const items = pageMenuItems(params, {
+      canOpenTab: tabs.length < MAX_TABS,
+      canGoBack: history.canGoBack(),
+      canGoForward: history.canGoForward(),
+      // In the background, as in every browser: the page at hand stays.
+      openTab: (url) => openTab(url, false, tab.id),
+      collect: options.onCollect,
+      copyText: (text) => { clipboard.writeText(text).catch((error: unknown) => console.error('Could not copy from the page', error)) },
+      search: (words) => openTab(searchAddress(words), true, tab.id),
+      edit: (command) => contents[command](),
+      back: () => history.goBack(),
+      forward: () => history.goForward(),
+      reload: () => contents.reload(),
+    })
+    Menu.buildFromTemplate(items).popup({ window })
+  }
+
   function wire(tab: Tab): void {
     const contents = tab.view.webContents
     pageFind.watch(contents)
@@ -223,7 +246,8 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     contents.on('input-event', (_event, input) => {
       if (input.type === 'mouseDown') options.onPageClick()
     })
-    contents.on('enter-html-full-screen', () => { pageFull = tab.id })
+    contents.on('context-menu', (_event, params) => showPageMenu(tab, params))
+    contents.on('enter-html-full-screen',() => { pageFull = tab.id })
     contents.on('leave-html-full-screen', () => { if (pageFull === tab.id) pageFull = 0 })
     contents.on('media-started-playing', () => {
       takeOver(tab).catch((error: unknown) => console.error('Could not hand the player bar to a tab', error))
