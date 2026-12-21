@@ -80,10 +80,11 @@ export const BROWSER_PARTITION = 'persist:youtube'
 // Muted previews do not count: only a video or sound that can be heard takes over the player bar.
 const IS_HEARD = "[...document.querySelectorAll('video, audio')].some((m) => !m.paused && !m.muted && m.volume > 0)"
 const PAUSE_ALL = "document.querySelectorAll('video, audio').forEach((m) => m.pause())"
+const LEAVE_FULL_SCREEN = 'document.fullscreenElement === null ? undefined : document.exitFullscreen()'
 
-/** The views live in their own session: no cookies or storage are shared with the app, and no permission is ever granted. */
+/** The views live in their own session: no cookies or storage are shared with the app, and the only permission granted is full screen (a video's own button). */
 function lockSession(ses: Session): void {
-  ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  ses.setPermissionRequestHandler((_contents, permission, callback) => callback(permission === 'fullscreen'))
   ses.setPermissionCheckHandler(() => false)
   // These pages only browse. Downloads are done by the app itself, never by a page.
   ses.on('will-download', (event) => event.preventDefault())
@@ -101,6 +102,8 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
   /** Set while the web page should get the keyboard as soon as it shows again. */
   let focusWhenShown = false
   let closed: ClosedTab[] = []
+  /** The tab whose page fills the screen by itself (a video's own button), or 0. */
+  let pageFull = 0
 
   const find = (id: number): Tab | undefined => tabs.find((tab) => tab.id === id && !tab.view.webContents.isDestroyed())
   const shown = (): Tab | undefined => find(active)
@@ -133,6 +136,16 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
       if (on && place !== null) tab.view.setBounds(place)
       tab.view.setVisible(on)
     }
+    // Another tab or another page of the app is shown now: the page that filled the screen does not any more.
+    if (pageFull !== 0 && !(visible && pageFull === active)) window.setFullScreen(false)
+  }
+
+  /** The window is no longer full (Escape, F11, another tab), so the page must not think it still is. */
+  function leftFullScreen(): void {
+    const tab = find(pageFull)
+    pageFull = 0
+    showActive()
+    tab?.view.webContents.executeJavaScript(LEAVE_FULL_SCREEN).catch((error: unknown) => console.error('Could not end the full screen of a page', error))
   }
 
   /** Gives the shown page the keyboard, but never takes it from another program. */
@@ -188,6 +201,8 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     contents.on('input-event', (_event, input) => {
       if (input.type === 'mouseDown') options.onPageClick()
     })
+    contents.on('enter-html-full-screen', () => { pageFull = tab.id })
+    contents.on('leave-html-full-screen', () => { if (pageFull === tab.id) pageFull = 0 })
     contents.on('media-started-playing', () => {
       takeOver(tab).catch((error: unknown) => console.error('Could not hand the player bar to a tab', error))
     })
@@ -342,7 +357,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
   }
 
   window.on('enter-full-screen', showActive)
-  window.on('leave-full-screen', showActive)
+  window.on('leave-full-screen', leftFullScreen)
   window.on('resize', () => { if (window.isFullScreen()) showActive() })
   window.once('closed', () => {
     for (const tab of tabs) {
