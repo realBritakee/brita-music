@@ -1,4 +1,5 @@
 // Drives the real built app with test songs, muted. Run with: npm run test:app
+// Its windows are invisible and never take the keyboard, so the PC stays free (quiet.cjs; BRITA_VISIBLE=1 shows them).
 // Step 4 checks (live folders, missing folder, new playlist) change the test folders from outside the
 // app, the way Windows Explorer would, and wait for the app to notice.
 // Run it against the packed program with: BRITA_MAIN=<path to app.asar>/out/main/index.js electron tests/app-check.cjs (then again with --again).
@@ -14,6 +15,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { makeFlac, makeMp3, makeOpus, makePng, makeWav } = require('./make-audio.cjs')
 const { startFakeUblock } = require('./fake-ublock.cjs')
+const { AppWindow, useStandIns, visible } = require('./quiet.cjs')
 
 const again = process.argv.includes('--again')
 // Step 15: a second copy of the program, started by the check itself, must hand over to the first one and quit.
@@ -62,7 +64,10 @@ class WatchedTray extends electron.Tray {
 
 // Step 16: the same for the taskbar thumbnail buttons. Every call of the app is kept, with whether Windows took it.
 const thumbCalls = []
-class WatchedWindow extends electron.BrowserWindow {
+class WatchedWindow extends AppWindow {
+  // Electron's getAllWindows only counts windows whose class has this name.
+  static name = 'BrowserWindow'
+
   constructor(...args) {
     super(...args)
     const setButtons = this.setThumbarButtons.bind(this)
@@ -74,9 +79,6 @@ class WatchedWindow extends electron.BrowserWindow {
   }
 }
 
-// Electron's own module cannot be changed, so the app is handed a copy of it whose Tray and BrowserWindow are the watched ones.
-const Module = require('node:module')
-const loadModule = Module._load
 // Step 28: a native right-click menu would stay open and block the check, so it is only noted, with its entries.
 const popups = []
 const WatchedMenu = new Proxy(electron.Menu, {
@@ -90,16 +92,12 @@ const WatchedMenu = new Proxy(electron.Menu, {
   },
 })
 
-const watched = { Tray: WatchedTray, BrowserWindow: WatchedWindow, Menu: WatchedMenu }
-const watchedElectron = new Proxy(electron, { get: (target, name) => (name in watched ? watched[name] : target[name]) })
-Module._load = function (request, ...rest) {
-  const loaded = loadModule.call(this, request, ...rest)
-  return request === 'electron' && loaded === electron ? watchedElectron : loaded
-}
+useStandIns({ Tray: WatchedTray, BrowserWindow: WatchedWindow, Menu: WatchedMenu })
 
 // The check window may lie behind other windows. Chromium then calls the page "hidden" and never loads lazy
 // pictures (the covers), so the check turns that detection off. Only this test run is affected, not the app.
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
+// The media keys of the keyboard stay with the person's own player.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,HardwareMediaKeyHandling')
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 app.commandLine.appendSwitch('disable-renderer-backgrounding')
 
@@ -4352,7 +4350,7 @@ app.whenReady().then(async () => {
   const { screen } = require('electron')
   const primary = screen.getPrimaryDisplay()
   const other = screen.getAllDisplays().find((display) => display.id !== primary.id)
-  if (other) {
+  if (visible && other) {
     const { x, y, width, height } = other.workArea
     window.setBounds({ x, y, width: Math.min(1280, width), height: Math.min(800, height) })
     window.blur()

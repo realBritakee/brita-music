@@ -7,6 +7,10 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { makeMp3, makePng } = require('./make-audio.cjs')
+const { useStandIns } = require('./quiet.cjs')
+
+// Invisible windows that never take the keyboard, so the PC stays free (BRITA_VISIBLE=1 shows them).
+useStandIns()
 
 const out = path.resolve(process.argv.find((arg, index) => index > 1 && !arg.startsWith('-') && !arg.endsWith('.cjs')) ?? 'page-shots')
 const base = path.join(os.tmpdir(), 'kira-page-shots')

@@ -7,7 +7,7 @@ Brita Music: a Windows desktop player (Electron, React, TypeScript, Zustand, pla
 - `npm run dev`: run in development.
 - `npm run build`: `tsc --noEmit` and `electron-vite build` into `out/`.
 - `npm test`: unit tests (`node --test tests/*.test.ts`). Run files one by one with a `timeout` if it seems to hang.
-- `npm run test:app`: build, then the self-driving Electron check `tests/app-check.cjs` (two starts). It drives a real window on generated songs; do not run it while the user needs the screen.
+- `npm run test:app`: build, then the self-driving Electron check `tests/app-check.cjs` (two starts). It drives the real app on generated songs in invisible windows that never take the keyboard, mouse or clipboard (`tests/quiet.cjs`, also for `test:updates` and `page-shots.cjs`), so it may run while Chris uses the PC (Chris, 2026-12-21: always test like this). `BRITA_VISIBLE=1` shows the windows; ask him before using it.
 - `npm run test:updates`: update check against a fake local server.
 - `npm run dist`: build the installer into `dist/` (never publishes). Never build it from a folder whose `node_modules` is a link (junction): 0.4.19 shipped without the packages `electron-updater` needs and did not start (2026-12-19). Packed checks must run on a copy of `app.asar` outside the project, or Node finds missing packages in the project's `node_modules`. Raise `version` in `package.json` first. Releases: `/release <version>`; Claude uploads the installer, `.blockmap` and `latest.yml` to the GitHub release `v<version>` after the tests pass.
 

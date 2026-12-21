@@ -15,6 +15,10 @@ const fs = require('node:fs')
 const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
+const { useStandIns } = require('./quiet.cjs')
+
+// Invisible windows that never take the keyboard, so the PC stays free (BRITA_VISIBLE=1 shows them).
+useStandIns()
 
 const SCENARIOS = ['newer', 'same', 'offline', 'startnone', 'start', 'startcross']
 const scenario = process.argv.find((arg) => SCENARIOS.includes(arg))
