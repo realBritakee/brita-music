@@ -160,6 +160,7 @@ export const DEFAULT_SETTINGS: Settings = {
   closeToTray: false,
   adBlock: true,
   downloadsAtOnce: DEFAULT_DOWNLOADS_AT_ONCE,
+  downloadMessage: true,
   homePage: '',
   autoCollect: false,
   autoUpdate: false,
@@ -194,6 +195,8 @@ export function sanitizeSettings(data: unknown): Settings {
     // On unless it was switched off, so a file from an older version gets it too.
     adBlock: raw.adBlock !== false,
     downloadsAtOnce: DOWNLOADS_AT_ONCE_CHOICES.find((count) => count === raw.downloadsAtOnce) ?? DEFAULT_DOWNLOADS_AT_ONCE,
+    // On unless it was switched off, as the ad blocker.
+    downloadMessage: raw.downloadMessage !== false,
     homePage: (typeof raw.homePage === 'string' ? startPageFrom(raw.homePage) : null) ?? '',
     autoCollect: raw.autoCollect === true,
     autoUpdate: raw.autoUpdate === true,

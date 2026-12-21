@@ -344,6 +344,22 @@ export function videoFolderWhere(folder: string, inside: string = DOWNLOADS_FOLD
   return `the folder “${name}\\${inside}”`
 }
 
+/** How the downloads of one queue ended; cancelled ones are not counted. */
+export interface QueueResult {
+  saved: number
+  already: number
+  failed: number
+}
+
+/** The text of the "downloads are done" message: `4 downloads saved, 1 failed`. */
+export function queueDoneText({ saved, already, failed }: QueueResult): string {
+  const counts: [number, string][] = [[saved, 'saved'], [already, 'already there'], [failed, 'failed']]
+  return counts
+    .filter(([count]) => count > 0)
+    .map(([count, what], index) => (index === 0 ? `${count} ${count === 1 ? 'download' : 'downloads'} ${what}` : `${count} ${what}`))
+    .join(', ')
+}
+
 export function idle(canSave: boolean): SongDownloadState {
   return { kind: 'idle', canSave }
 }

@@ -255,10 +255,12 @@ const AT_ONCE_OPTIONS: Option[] = DOWNLOADS_AT_ONCE_CHOICES.map((count) => ({ va
 
 function DownloadsSection() {
   const atOnce = useMusic((state) => state.prefs.downloadsAtOnce)
+  const message = useMusic((state) => state.prefs.downloadMessage)
   const setPreference = useMusic((state) => state.setPreference)
   return (
     <Group title="Queue">
       <ChoiceRow id="setting-at-once" name="Downloads at the same time" line="The others wait on the Downloads page until one is done." value={String(atOnce)} options={AT_ONCE_OPTIONS} onChange={(value) => setPreference('downloadsAtOnce', Number(value))} />
+      <SwitchRow id="setting-download-message" name="Tell me when downloads are done" line="One Windows message when the whole queue has finished. A click on it opens the Downloads page." on={message} onChange={(on) => setPreference('downloadMessage', on)} />
     </Group>
   )
 }

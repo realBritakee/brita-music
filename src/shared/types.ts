@@ -89,6 +89,8 @@ export interface Preferences {
   adBlock: boolean
   /** How many downloads may run at the same time. */
   downloadsAtOnce: number
+  /** A Windows message when the whole download queue has finished. */
+  downloadMessage: boolean
   /** The address a new tab of the Browser page opens, or '' for YouTube. */
   homePage: string
   /** Every video opened in the Browser page goes into the link collector (nothing is downloaded until it is started). */
@@ -486,6 +488,8 @@ export interface BritaApi {
   browserPageOpen(open: boolean): void
   /** A key pressed anywhere in the window asks for something on the screen. */
   onBrowserCommand(listener: (command: BrowserCommand) => void): () => void
+  /** A click on the "downloads are done" message asks for the Downloads page. */
+  onOpenDownloads(listener: () => void): () => void
   /** Back, forward, reload or the normal size in the browser view. */
   moveBrowser(move: BrowserMove): void
   /** Searches in the shown page. The count arrives through onFind. */

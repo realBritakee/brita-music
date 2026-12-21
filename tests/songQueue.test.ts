@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { createSongDownload, type SongDownloadDeps } from '../src/main/songDownload.ts'
-import { askedPlace, downloadArgs, FILE_TAG, formatArgs, withFileName, PROGRESS_TAG, SONG_MESSAGES, TITLE_TAG, videoDownloadArgs } from '../src/main/songDownloadModel.ts'
+import { askedPlace, downloadArgs, FILE_TAG, formatArgs, withFileName, PROGRESS_TAG, queueDoneText, type QueueResult, SONG_MESSAGES, TITLE_TAG, videoDownloadArgs } from '../src/main/songDownloadModel.ts'
 import { replaceFile } from '../src/main/replaceFile.ts'
 import type { DownloadItem, DownloadKind, SongDownloadState } from '../src/shared/types.ts'
 
@@ -31,6 +31,8 @@ interface Rig {
   lists: DownloadItem[][]
   starts: Started[]
   saved: { count: number }
+  /** Every "the queue has finished" the runner reported. */
+  done: QueueResult[]
   /** What the stand-in helper does when started; with `hold` it waits for the test to end it. */
   script: { lines: string[]; code: number; stderr: string; throws: boolean; hold: boolean }
   over: { url: string; title: string; helper: string | null; ffmpeg: string | null; folder: string | null; videos: string | null }
@@ -46,6 +48,7 @@ async function rig(): Promise<Rig> {
   const lists: DownloadItem[][] = []
   const starts: Started[] = []
   const saved = { count: 0 }
+  const done: QueueResult[] = []
   const sources: Rig['sources'] = new Map()
   const script: Rig['script'] = { lines: [], code: 0, stderr: '', throws: false, hold: false }
   const over: Rig['over'] = { url: LINK, title: 'Page title - YouTube', helper: 'C:\\data\\yt-dlp.exe', ffmpeg: 'C:\\data\\ffmpeg.exe', folder: music, videos: null }
@@ -77,13 +80,14 @@ async function rig(): Promise<Rig> {
     report: (state) => states.push(state),
     reportList: (items) => lists.push(items),
     saved: () => { saved.count += 1 },
+    queueDone: (result) => done.push(result),
     startFile: () => ({ ended: Promise.resolve(null), stop: () => undefined }),
     remember: (file, link, kind) => sources.set(file, { link, kind }),
     sourceOf: (file) => sources.get(file) ?? null,
     replaceFile,
     retryDelays: [],
   }
-  return { music, downloads: path.join(music, 'Downloads'), deps, states, lists, starts, saved, script, over, sources }
+  return { music, downloads: path.join(music, 'Downloads'), deps, states, lists, starts, saved, done, script, over, sources }
 }
 
 const last = (r: Rig) => r.states[r.states.length - 1]
@@ -221,6 +225,44 @@ test('a helper that cannot start, or ends fine without a file, gives a message',
   const b = await rig()
   await createSongDownload(b.deps).download()
   assert.deepEqual(last(b), { kind: 'error', message: SONG_MESSAGES.noFile })
+})
+
+test('the finished queue is reported once, without the cancelled downloads', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const all = [1, 2, 3].map((n) => add(r, songs, n))
+  await until(() => r.starts.length === 3, 'three helpers start')
+  const run = (n: number) => r.starts.find((entry) => entry.args[entry.args.length - 1] === link(n))!
+
+  run(1).print(`${FILE_TAG}|${path.join(r.downloads, 'One.m4a')}`)
+  run(1).end(0)
+  await all[0]
+  assert.deepEqual(r.done, [], 'others still run')
+  run(2).end(1, 'ERROR: Video unavailable')
+  await all[1]
+  songs.cancel(3)
+  await all[2]
+  assert.deepEqual(r.done, [{ saved: 1, already: 0, failed: 1 }])
+  songs.clearFinished()
+  assert.equal(r.done.length, 1, 'nothing new ended, so nothing is told again')
+})
+
+test('a queue that was only cancelled is not reported', async () => {
+  const r = await rig()
+  r.script.hold = true
+  const songs = createSongDownload(r.deps)
+  const only = add(r, songs, 1)
+  await until(() => r.starts.length === 1, 'the helper starts')
+  songs.cancel(1)
+  await only
+  assert.deepEqual(r.done, [])
+})
+
+test('the text of the message counts what was saved, already there and failed', () => {
+  assert.equal(queueDoneText({ saved: 5, already: 0, failed: 0 }), '5 downloads saved')
+  assert.equal(queueDoneText({ saved: 1, already: 2, failed: 1 }), '1 download saved, 2 already there, 1 failed')
+  assert.equal(queueDoneText({ saved: 0, already: 0, failed: 1 }), '1 download failed')
 })
 
 test('three run at once, the others wait in order, and each has its own unfinished-files folder', async () => {

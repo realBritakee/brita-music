@@ -43,6 +43,7 @@ const api: BritaApi = {
   hideBrowser: () => ipcRenderer.send('browser:hide'),
   browserPageOpen: (open) => ipcRenderer.send('browser:page-open', open),
   onBrowserCommand: (listener) => listen('browser:command', listener),
+  onOpenDownloads: (listener) => listen('downloads:open', () => listener()),
   moveBrowser: (move) => ipcRenderer.send('browser:move', move),
   findBrowser: (action) => ipcRenderer.send('browser:find', action),
   onFind: (listener) => listen('browser:find-state', listener),

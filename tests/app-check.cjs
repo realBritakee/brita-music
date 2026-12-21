@@ -15,7 +15,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { makeFlac, makeMp3, makeOpus, makePng, makeWav } = require('./make-audio.cjs')
 const { startFakeUblock } = require('./fake-ublock.cjs')
-const { AppWindow, useStandIns, visible } = require('./quiet.cjs')
+const { AppWindow, notices, useStandIns, visible } = require('./quiet.cjs')
 
 const again = process.argv.includes('--again')
 // Step 15: a second copy of the program, started by the check itself, must hand over to the first one and quit.
@@ -1362,6 +1362,7 @@ async function checkDownloadsPage(mainPage) {
     await page(`${browserLink}.click()`)
     await waitFor(page, `document.querySelector('.dl-song') !== null`, 5000)
     process.env.BRITA_FAKE_YTDLP = 'slow'
+    const noticesBefore = notices.length
     for (const id of videos) {
       process.env.BRITA_TEST_VIDEO_URL = `https://www.youtube.com/watch?v=${id}`
       await page(`window.brita.moveBrowser('reload')`)
@@ -1400,6 +1401,12 @@ async function checkDownloadsPage(mainPage) {
     report(added.join('|') === ['Fake Tune bbbbbbbbbb1.m4a', 'Fake Tune bbbbbbbbbb3.m4a', 'Fake Tune bbbbbbbbbb4.m4a'].join('|'), 'exactly their files were saved, nothing of the cancelled one', `${added.join(', ')} / starts: ${loggedStarts().map((args) => args[args.length - 1].slice(-11)).join(' ')}`)
     report(await until(() => !fs.existsSync(tempFolder) || fs.readdirSync(tempFolder).length === 0, 10000), 'no unfinished files are left')
     report((await page(totalLine)) === 'Nothing is downloading.', 'the total line says nothing runs')
+
+    const told = notices.slice(noticesBefore)
+    report(told.length === 1 && told[0].options.body === '3 downloads saved', 'one Windows message when the whole queue has finished, without the cancelled one', told.map((notice) => notice.options.body).join(' | '))
+    await page(clickNav('All songs'))
+    told[0]?.click()
+    report(await waitFor(page, `document.querySelectorAll('.transfer').length === 3`, 5000), 'a click on the message opens the Downloads page')
 
     await page(`document.querySelector('.transfer-open').click()`)
     report(await until(() => shown.length === 1, 5000), '"Open folder" asks Windows to show the file')
@@ -3564,7 +3571,7 @@ async function checkSettingsPage(page, window) {
   report(top.gearOn && top.listsOn === 0, 'the gear is lit and no playlist is selected while the settings are open')
 
   // Every choice of 0.4.25 is in its section, in Kira Classic with its name above it.
-  const expected = { General: ['setting-theme', 'setting-close'], Player: ['setting-start', 'setting-shuffle', 'setting-repeat', 'setting-loudness', 'setting-restart'], Downloads: ['setting-at-once'], Browser: ['setting-home-page', 'setting-adblock'], Updates: ['setting-auto-update'] }
+  const expected = { General: ['setting-theme', 'setting-close'], Player: ['setting-start', 'setting-shuffle', 'setting-repeat', 'setting-loudness', 'setting-restart'], Downloads: ['setting-at-once', 'setting-download-message'], Browser: ['setting-home-page', 'setting-adblock'], Updates: ['setting-auto-update'] }
   const found = {}
   for (const section of Object.keys(expected)) {
     await openSettings(page, section)

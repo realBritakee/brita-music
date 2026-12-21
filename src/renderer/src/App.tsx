@@ -209,6 +209,8 @@ export function App() {
   const queueOpen = useMusic((state) => state.queueOpen)
   const sideFolded = useMusic((state) => state.sideFolded)
   const dragging = useFileDrag()
+  // A click on the "downloads are done" message.
+  useEffect(() => window.brita.onOpenDownloads(() => useMusic.getState().setPage('transfers')), [])
   return (
     <div className={`app${queueOpen ? ' with-queue' : ''}${sideFolded ? ' side-folded' : ''}`}>
       <Sidebar dragging={dragging} />

@@ -4,7 +4,7 @@ import type { DownloadFormat, DownloadItem, DownloadKind, PlaylistPlace, SongDow
 import type { FileProgress, FileRequest, FileTransfer } from './fileDownload.ts'
 import { DEFAULT_DOWNLOADS_AT_ONCE } from '../shared/choices.ts'
 import { DEFAULT_FORMAT, formatOfFile, kindOf, needsFfmpeg } from '../shared/formats.ts'
-import { DOWNLOADS_FOLDER, folderNameFor, formatArgs, videoFolderWhere, failureMessage, idle, nameFromPageTitle, type OwnPlace, parseOutputLine, percentOf, placePrefix, RETRY_DELAYS, retryMessage, SONG_MESSAGES, songName, streamArgs, streamFailureMessage, videoLink, VIDEOS_FOLDER, withFileName } from './songDownloadModel.ts'
+import { DOWNLOADS_FOLDER, folderNameFor, formatArgs, videoFolderWhere, failureMessage, idle, nameFromPageTitle, type OwnPlace, parseOutputLine, percentOf, placePrefix, type QueueResult, RETRY_DELAYS, retryMessage, SONG_MESSAGES, songName, streamArgs, streamFailureMessage, videoLink, VIDEOS_FOLDER, withFileName } from './songDownloadModel.ts'
 
 /** A started helper: how it ended, and a way to end it early. */
 export interface RunningHelper {
@@ -36,6 +36,8 @@ export interface SongDownloadDeps {
   reportList(items: DownloadItem[]): void
   /** A new song was written; the library should look again. */
   saved(): void
+  /** Nothing is waiting or running any more, and at least one download ended since the last call. */
+  queueDone(result: QueueResult): void
   /** Starts saving a found media file. */
   startFile(request: FileRequest, report: (progress: FileProgress) => void): FileTransfer
   /** Notes the link a file was saved from, for "Download again". */
@@ -212,11 +214,28 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
   const fromLink = (job: Job): boolean => job.source === null && job.stream === null
   const list = (): DownloadItem[] => jobs.map((job) => ({ ...job.item, ...(fromLink(job) && !isActive(job.item) ? { again: true as const } : {}) }))
 
+  /** How the downloads ended since the queue was last empty. */
+  let ended: QueueResult = { saved: 0, already: 0, failed: 0 }
+
+  function count(item: DownloadItem): void {
+    if (item.status === 'failed') ended.failed += 1
+    else if (item.already) ended.already += 1
+    else ended.saved += 1
+  }
+
+  function reportWhenOver(): void {
+    if (ended.saved + ended.already + ended.failed === 0 || jobs.some((job) => isActive(job.item))) return
+    const result = ended
+    ended = { saved: 0, already: 0, failed: 0 }
+    deps.queueDone(result)
+  }
+
   function publish(): void {
     // While the program leaves, the window and its browser view may be gone already.
     if (closed) return
     deps.report(state())
     deps.reportList(list())
+    reportWhenOver()
   }
 
   function refuse(message: string): Promise<void> {
@@ -326,6 +345,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
       job.item.name = job.stream === null ? songName(outcome.file) : path.basename(outcome.file)
       shown = { kind: 'done', name: job.item.name, already: outcome.already, ...(job.kind === 'video' ? { video: true as const } : {}), ...(job.where === undefined ? {} : { where: job.where }) }
     }
+    count(job.item)
     const address = deps.currentUrl()
     if (videoLink(address) === job.link) result = { address, state: shown }
     if (outcome.status === 'done' && !outcome.already) deps.saved()
@@ -349,10 +369,12 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
     Object.assign(job.item, { status: outcome.status, speed: null, eta: null })
     if (outcome.status === 'failed') {
       job.item.message = outcome.message
+      count(job.item)
       return
     }
     job.file = outcome.file
     job.item.already = outcome.already
+    count(job.item)
     job.item.name = path.basename(outcome.file)
     if (job.item.total !== null) job.item.received = job.item.total
     if (!outcome.already) deps.saved()
@@ -550,6 +572,7 @@ export function createSongDownload(deps: SongDownloadDeps): SongDownload {
       if (folder === null) {
         // An audio file has nowhere to go without a music folder.
         Object.assign(job.item, { status: 'failed', message: SONG_MESSAGES.noMusicFolder })
+        count(job.item)
         resolve()
       }
       pump()

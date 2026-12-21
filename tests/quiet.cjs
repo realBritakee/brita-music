@@ -33,6 +33,22 @@ function createClipboard() {
   }
 }
 
+/** The Windows messages the app asked for; a check never shows one on the person's screen. */
+const notices = []
+class QuietNotification {
+  static isSupported() { return true }
+  constructor(options) {
+    this.options = options
+    this.listeners = {}
+  }
+  on(event, listener) {
+    this.listeners[event] = listener
+    return this
+  }
+  show() { notices.push(this) }
+  click() { this.listeners.click?.() }
+}
+
 const AppWindow = visible ? electron.BrowserWindow : QuietWindow
 
 /**
@@ -41,7 +57,7 @@ const AppWindow = visible ? electron.BrowserWindow : QuietWindow
  */
 function useStandIns(parts = {}) {
   const quiet = visible ? {} : { BrowserWindow: QuietWindow, clipboard: createClipboard() }
-  const all = { ...quiet, ...parts }
+  const all = { ...quiet, Notification: QuietNotification, ...parts }
   const copy = new Proxy(electron, { get: (target, name) => (name in all ? all[name] : target[name]) })
   const load = Module._load
   Module._load = function (request, ...rest) {
@@ -50,4 +66,4 @@ function useStandIns(parts = {}) {
   }
 }
 
-module.exports = { AppWindow, useStandIns, visible }
+module.exports = { AppWindow, notices, useStandIns, visible }

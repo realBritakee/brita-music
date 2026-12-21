@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, net, protocol, screen, session, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, net, Notification, protocol, screen, session, shell, type WebContents } from 'electron'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import type { Blocker } from './ublock.ts'
 import { startUblock } from './ublockSetup.ts'
@@ -43,7 +43,7 @@ import { COLLECTOR_MESSAGES, linksIn, sanitizeCollectorAction } from './collecto
 import { createAutoCollect } from './autoCollect.ts'
 import { createSources } from './sources.ts'
 import { replaceFile } from './replaceFile.ts'
-import { askedPlace, BRITA_VIDEOS, DOWNLOADS_FOLDER, nameFromPageTitle, type OwnRoots, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
+import { askedPlace, BRITA_VIDEOS, DOWNLOADS_FOLDER, nameFromPageTitle, type OwnRoots, queueDoneText, type QueueResult, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
 import { createPlaylist } from './playlist.ts'
 import { buildLibrary, scanFolder, withoutVideoFolders } from './scan.ts'
 import { findSong, isSongPath } from './songActions.ts'
@@ -151,6 +151,21 @@ const mini = createMiniPlayer({
   },
   anchor: () => mainWindow,
 })
+
+/** "Tell me when downloads are done", from the settings. */
+let downloadMessage = true
+/** The last message, kept so it can still be clicked later (an unused one would be thrown away). */
+let doneNotice: Notification | null = null
+
+function tellDownloadsDone(result: QueueResult): void {
+  if (!downloadMessage || !Notification.isSupported()) return
+  doneNotice = new Notification({ title: 'Downloads finished', body: queueDoneText(result) })
+  doneNotice.on('click', () => {
+    showWindow()
+    if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send('downloads:open')
+  })
+  doneNotice.show()
+}
 
 const tray = createTrayController(trayIcon, {
   open: showWindow,
@@ -378,6 +393,7 @@ function storeSettings(data: unknown): void {
   applyTraySetting(settings.closeToTray)
   void adblock?.setEnabled(settings.adBlock)
   songs?.setLimit(settings.downloadsAtOnce)
+  downloadMessage = settings.downloadMessage
   homePage = settings.homePage
   autoUpdate = settings.autoUpdate
   setTheme(settings.theme)
@@ -511,6 +527,8 @@ app.on('before-quit', () => { quitting = true })
 app.whenReady().then(async () => {
   if (!gotLock) return
   Menu.setApplicationMenu(null)
+  // Windows shows a message under the name and icon of the Start menu shortcut with this id (the installer's appId).
+  app.setAppUserModelId('com.britakee.music')
   await restoreState()
   protocol.handle(MEDIA_SCHEME, (request) => {
     const isCover = new URL(request.url).host === 'cover'
@@ -833,6 +851,7 @@ app.whenReady().then(async () => {
     saved: () => {
       if (mainWindow !== null && !mainWindow.isDestroyed()) void refresh(mainWindow.webContents)
     },
+    queueDone: tellDownloadsDone,
   })
   ipcMain.handle('song-download:state', () => songs?.state() ?? { kind: 'idle', canSave: false })
   ipcMain.handle('song-download:start', (event, format: unknown) => (fromUi(event.sender) ? songs?.download(isFormat(format) ? format : DEFAULT_FORMAT) : undefined))
@@ -932,6 +951,7 @@ app.whenReady().then(async () => {
     const settings = await loadSettings(settingsFile())
     applyTraySetting(settings.closeToTray)
     songs.setLimit(settings.downloadsAtOnce)
+    downloadMessage = settings.downloadMessage
     homePage = settings.homePage
     autoUpdate = settings.autoUpdate
     theme = settings.theme
