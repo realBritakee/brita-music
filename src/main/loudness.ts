@@ -36,8 +36,11 @@ export interface LoudnessDeps {
 }
 
 export interface Loudness {
-  /** The factor for the player's volume, 0 to 1; 1 when the song's loudness is not known. */
-  gain(file: string): Promise<number>
+  /**
+   * The factor for the player's volume, 0 to 1; 1 when the song's loudness is not known. Asked for the playing song, or
+   * with `ahead` for the one after it. A song that was skipped before its turn to be measured gets 1.
+   */
+  gain(file: string, ahead?: boolean): Promise<number>
   /** While on, every song not yet known is measured in the background, one at a time. */
   setEnabled(on: boolean): void
   /** The library changed or ffmpeg arrived: look for songs to measure again. */
@@ -72,7 +75,47 @@ export function sanitizeLoudness(data: unknown): LoudMap {
   return map
 }
 
+/** Lets one song at a time be measured: the playing song first, then the next one, then the rest of the library. */
+function createTurns() {
+  /** The songs somebody still wants to know about, the most urgent first. */
+  const wanted = { playing: '', next: '', library: '' }
+  const waiting = new Map<string, (go: boolean) => void>()
+  let busy = false
+
+  const order = (): string[] => [wanted.playing, wanted.next, wanted.library]
+
+  return {
+    want(who: keyof typeof wanted, key: string): void {
+      wanted[who] = key
+      for (const [song, answer] of waiting) {
+        if (order().includes(song)) continue
+        waiting.delete(song)
+        answer(false)
+      }
+    },
+    /** Waits for this song's turn. False when nobody wants it any more. */
+    take(key: string): Promise<boolean> {
+      if (!order().includes(key)) return Promise.resolve(false)
+      if (busy) return new Promise((resolve) => waiting.set(key, resolve))
+      busy = true
+      return Promise.resolve(true)
+    },
+    /** Ends a turn and gives it to the most urgent song that waits. */
+    pass(): void {
+      const key = order().find((song) => waiting.has(song))
+      const answer = key === undefined ? undefined : waiting.get(key)
+      if (key === undefined || answer === undefined) {
+        busy = false
+        return
+      }
+      waiting.delete(key)
+      answer(true)
+    },
+  }
+}
+
 export function createLoudness(deps: LoudnessDeps): Loudness {
+  const turns = createTurns()
   let known: Promise<LoudMap> | null = null
   const working = new Map<string, Promise<number | null>>()
   /** Songs ffmpeg could not measure; not tried again until the next start. */
@@ -107,12 +150,15 @@ export function createLoudness(deps: LoudnessDeps): Loudness {
     const exe = deps.ffmpeg()
     const key = file.toLowerCase()
     if (exe === null || failed.has(key)) return null
+    if (!(await turns.take(key))) return null
     try {
       const lufs = parseLoudness(await deps.run(exe, loudnessArgs(file)))
       if (lufs !== null) return lufs
       console.error('ffmpeg told no loudness', file)
     } catch (error) {
       console.error('ffmpeg could not measure a song', file, error)
+    } finally {
+      turns.pass()
     }
     failed.add(key)
     return null
@@ -157,9 +203,11 @@ export function createLoudness(deps: LoudnessDeps): Loudness {
       again = false
       for (const file of deps.songs()) {
         if (!enabled || again) break
+        turns.want('library', file.toLowerCase())
         await lufsOf(file)
       }
     } while (enabled && again)
+    turns.want('library', '')
     filling = false
   }
 
@@ -168,7 +216,8 @@ export function createLoudness(deps: LoudnessDeps): Loudness {
   }
 
   return {
-    async gain(file) {
+    async gain(file, ahead = false) {
+      turns.want(ahead ? 'next' : 'playing', file.toLowerCase())
       const lufs = await lufsOf(file)
       return lufs === null ? 1 : gainFor(lufs)
     },

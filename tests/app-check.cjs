@@ -1532,6 +1532,7 @@ async function checkCollector(mainPage) {
     report(fs.readFileSync(saved, 'utf8') !== 'old content' && !filesNow().some((name) => name.includes('kira-new')), 'the file has the new content under its old name, and nothing is left over')
 
     await checkCollectorPlaylist(page)
+    await checkFullCollector(page, showPage)
   } finally {
     delete process.env.BRITA_TEST_VIDEO_URL
     delete process.env.BRITA_FAKE_YTDLP
@@ -1542,6 +1543,22 @@ async function checkCollector(mainPage) {
     // The app watches the folder it showed, so Windows may hold it for a moment.
     fs.rmSync(path.join(fs.realpathSync.native(music), 'Fake Road trip'), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
+}
+
+// Step 20: a link from the Browser that no longer fits is told in the player bar. A playlist of 500 songs fills the list.
+async function checkFullCollector(page, showPage) {
+  const { clipboard } = require('electron')
+  const before = await page(`${collectList()}.then((list) => list.map((entry) => entry.link))`)
+  const fullNotice = `(document.querySelector('.now-notice')?.textContent ?? '').includes('holds 500 links at most')`
+  await clipboard.writeText('https://www.youtube.com/playlist?list=PLffffffffffffffff')
+  await page(`window.brita.collect({ type: 'paste' })`)
+  report(await waitFor(page, `${collectList()}.then((list) => list.length === 500)`, 15000), 'a long playlist fills the collector up to its 500 links', String(await page(`${collectList()}.then((list) => list.length)`)))
+  await page(`${browserLink}.click()`)
+  await showPage(ytLink('eeeeeeeeee1'))
+  await page(`document.querySelector('.dl-song-collect').click()`)
+  report(await waitFor(page, fullNotice, 3000), 'collecting one more video says in the player bar that the collector is full', await page(`document.querySelector('.now-notice')?.textContent ?? 'no message'`))
+  await page(`${collectList()}.then((list) => window.brita.collect({ type: 'remove', links: list.map((entry) => entry.link).filter((link) => !${JSON.stringify(before)}.includes(link)) }))`)
+  report(await waitFor(page, `${collectList()}.then((list) => list.length === ${before.length})`, 5000), 'the long playlist is removed again for the next checks')
 }
 
 // Step 5: a pasted playlist link becomes a group of its songs (the stand-in lists three, one of them private); the
@@ -2649,6 +2666,21 @@ async function checkSleepTimer(page, window) {
   const gone = await waitFor(page, `${sleepText} === ''`, 3000)
   await page(restoreClock)
   report(gone && (await audioState(window)).paused && (await page(noticeText)) === '', 'a timer that ends while paused just switches off, with no message', await page(noticeText))
+
+  // The time runs out 1.5 s before the song ends, so the song is over before the fade is.
+  // Not tone-wav: it is the last of the list, so nothing would play on after it.
+  const list = await page(titles)
+  const afterwards = list[list.indexOf('tone-mp3') + 1]
+  await playAndWait(page, 'tone-mp3')
+  await chooseSleep(page, 'Stop after 15 minutes')
+  await seekNearEnd(page)
+  await page(shiftClock(16))
+  await waitFor(page, `${nowTitle} !== 'tone-mp3' || ${noticeText} !== ''`, 6000)
+  await sleep(500)
+  const ended = await audioState(window)
+  await page(restoreClock)
+  report(ended.paused && (await page(noticeText)) === 'Sleep timer: playback stopped.', 'a timer that runs out in the last seconds of a song stops the music; the next song does not start', `${await page(nowTitle)}, paused ${ended.paused}, "${await page(noticeText)}"`)
+  report((await page(nowTitle)) === afterwards && Math.abs(ended.volume - before) < 0.01, 'the next song waits at the set volume', `${await page(nowTitle)}, volume ${ended.volume}`)
 }
 
 // "After this song": the timer waits for the song to end, then the next song is ready but does not start.
@@ -3283,6 +3315,32 @@ async function checkLoudness(page, window) {
   // The tray check before this one turned the tray off behind the page's back; the clicks above saved the page's own
   // choice again, so it is turned off once more for the checks that follow.
   await page(`window.brita.loadSettings().then((settings) => window.brita.saveSettings({ ...settings, closeToTray: false }))`)
+}
+
+/**
+ * "Get ffmpeg" while a song plays: the song is levelled at once. The app's own answer is replaced (nothing is fetched
+ * here), so no later check of this start may need a real level; those run in the second start.
+ */
+async function checkLoudnessWhenFfmpegArrives(page, window) {
+  const { ipcMain } = require('electron')
+  let level = 1
+  ipcMain.removeHandler('song:loudness')
+  ipcMain.handle('song:loudness', () => level)
+  const flip = async () => {
+    await openSettings(page, 'Player')
+    await page(`document.getElementById('setting-loudness').click()`)
+    await closeSettings(page)
+  }
+  await page(clickNav('All songs'))
+  await flip()
+  await playAndWait(page, 'tone-mp3')
+  const slider = Number(await page(`document.querySelector('.volume-slider').value`))
+  await waitVolume(window, slider)
+  level = 0.5
+  window.webContents.send('ffmpeg:state', { kind: 'ready', version: 'test' })
+  const state = await waitVolume(window, slider / 2)
+  report(Math.abs(state.volume - slider / 2) < 0.01 && !state.paused && (await page(nowTitle)) === 'tone-mp3', 'when ffmpeg arrives the playing song is levelled without a song change', `${slider} to ${state.volume}`)
+  await flip()
 }
 
 async function checkLiveFolders(page, window) {
@@ -4313,6 +4371,7 @@ async function firstStart(page) {
   await guard('sound output', () => checkOutput(page, window0))
   await guard('sleep timer', () => checkSleepTimer(page, window0))
   await guard('sleep after song', () => checkSleepAfterSong(page, window0))
+  await guard('equal loudness when ffmpeg arrives', () => checkLoudnessWhenFfmpegArrives(page, window0))
   await guard('space bar', () => checkSpaceBar(page, window0))
   await guard('media keys', () => checkMediaKeys(page, window0))
   await guard('playlist header', () => checkPlaylistHeader(page))

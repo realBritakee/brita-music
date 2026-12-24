@@ -92,9 +92,14 @@ let mediaMenu: MediaMenu | null = null
 /** Links that wait until the person starts them. */
 let collector: Collector | null = null
 /** "Auto collect": every video the Browser opens goes into the collector while it is on. */
-const autoCollect = createAutoCollect((link) => {
-  collector?.add([link])
-})
+const autoCollect = createAutoCollect((link) => collector?.add([link]) ?? null, tellPerson)
+
+/** Shows a short message in the player bar; without one nothing happens. */
+function tellPerson(message: string | null | undefined): void {
+  if (!message || mainWindow === null || mainWindow.isDestroyed()) return
+  mainWindow.webContents.send('app:notice', message)
+}
+
 /** The address the Browser shows (the app check may name it in a development run). */
 function shownAddress(): string {
   return (app.isPackaged ? undefined : process.env['BRITA_TEST_VIDEO_URL']) || browser?.state().url || ''
@@ -661,13 +666,13 @@ app.whenReady().then(async () => {
         ...(entry.stream === undefined ? {} : { stream: entry.stream }),
       },
     })))
-    if (message) console.warn(message)
+    tellPerson(message)
   }
   /** The YouTube video the Browser shows goes into the link collector, named by its page until its title is read. */
   const collectShownVideo = (): void => {
     const page = shownPage()
     const link = videoLink(page?.url)
-    if (page !== null && link !== null) collector?.add([link], nameFromPageTitle(page.title))
+    if (page !== null && link !== null) tellPerson(collector?.add([link], nameFromPageTitle(page.title)))
   }
   ipcMain.handle('media:list', (event) => (fromUi(event.sender) ? media.groups() : []))
   ipcMain.handle('media:page', (event) => (fromUi(event.sender) ? pageCard.card() : { title: '', picture: null }))
@@ -794,7 +799,7 @@ app.whenReady().then(async () => {
     songs: () => remembered?.songs.map((song) => song.path) ?? [],
   })
   loudness = loud
-  ipcMain.handle('song:loudness', (event, file: unknown) => (fromMainWindow(event.sender) && isSongPath(file, folders) ? loud.gain(file) : 1))
+  ipcMain.handle('song:loudness', (event, file: unknown, ahead: unknown) => (fromMainWindow(event.sender) && isSongPath(file, folders) ? loud.gain(file, ahead === true) : 1))
   const stills = createStills({
     folder: path.join(app.getPath('userData'), 'stills'),
     ffmpeg: () => ffmpeg.exePath(),
@@ -1012,10 +1017,7 @@ app.whenReady().then(async () => {
       },
       onFind: (state) => window.webContents.send('browser:find-state', state),
       onPageClick: () => mediaMenu?.close(),
-      onCollect: (link) => {
-        const refusal = collector?.add([link])
-        if (refusal) console.warn(refusal)
-      },
+      onCollect: (link) => tellPerson(collector?.add([link])),
     })
     mediaMenu = createMediaMenu(window, {
       preload: path.join(__dirname, '../preload/index.js'),

@@ -452,8 +452,8 @@ export interface BritaApi {
   copyPath(path: string): Promise<boolean>
   loadSettings(): Promise<Settings>
   saveSettings(settings: Settings): void
-  /** "Equal loudness": the factor for the player's volume for this song, 0 to 1. Measures the song first if needed. */
-  loudness(path: string): Promise<number>
+  /** "Equal loudness": the factor for the player's volume for this song, 0 to 1. Measures the song first if needed; `ahead` marks the song after the playing one, which waits its turn. */
+  loudness(path: string, ahead?: boolean): Promise<number>
   /** The paths of the songs the person gave a heart. They are kept in the app's own data folder. */
   loadFavorites(): Promise<string[]>
   saveFavorites(songs: string[]): void
@@ -490,6 +490,8 @@ export interface BritaApi {
   onBrowserCommand(listener: (command: BrowserCommand) => void): () => void
   /** A click on the "downloads are done" message asks for the Downloads page. */
   onOpenDownloads(listener: () => void): () => void
+  /** The main process has something to say in the player bar, for example that the link collector is full. */
+  onNotice(listener: (message: string) => void): () => void
   /** Back, forward, reload or the normal size in the browser view. */
   moveBrowser(move: BrowserMove): void
   /** Searches in the shown page. The count arrives through onFind. */

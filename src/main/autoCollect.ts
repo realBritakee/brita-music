@@ -15,8 +15,10 @@ export interface AutoCollect {
   pageShown(address: string): void
 }
 
-export function createAutoCollect(add: (link: string) => void): AutoCollect {
+/** `add` gives plain words when a link did not fit; `tell` shows them, once until a link fits again. */
+export function createAutoCollect(add: (link: string) => string | null, tell: (message: string) => void): AutoCollect {
   let on = false
+  let told = false
   /** The video collected last, so a page that reports itself again is not collected again (also after it was started). */
   let last: string | null = null
 
@@ -25,7 +27,10 @@ export function createAutoCollect(add: (link: string) => void): AutoCollect {
     const link = linkOf(address)
     if (link === last) return
     last = link
-    if (link !== null) add(link)
+    if (link === null) return
+    const refusal = add(link)
+    if (refusal !== null && !told) tell(refusal)
+    told = refusal !== null
   }
 
   return {
@@ -33,6 +38,7 @@ export function createAutoCollect(add: (link: string) => void): AutoCollect {
       if (next === on) return
       on = next
       last = null
+      told = false
       pageShown(address)
     },
     pageShown,

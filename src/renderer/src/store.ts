@@ -285,6 +285,11 @@ export const useMusic = create<MusicState>((set, get) => ({
     window.brita.updateState().then((update) => set((state) => (state.update.kind === 'idle' ? { update } : {}))).catch((error: unknown) => console.error('Could not read the update state', error))
     window.brita.onMediaKey(handleMediaKey)
     window.brita.onVideo(handleVideo)
+    window.brita.onNotice(showNotice)
+    // A song that could not be measured before gets its level as soon as ffmpeg is there.
+    window.brita.onFfmpeg((ffmpeg) => {
+      if (ffmpeg.kind === 'ready') void levelSong()
+    })
     window.brita.onLibrary((library) => {
       gotFreshLibrary = true
       set((state) => ({ library, loading: false, current: refreshed(state.current, library) }))
@@ -819,11 +824,11 @@ function applyVolume(fade = 1): void {
   audio.volume = useMusic.getState().volume * songGain * fade
 }
 
-/** The factor of a song of the library. Videos of video folders are left as they are. */
-async function askGain(path: string): Promise<number> {
+/** The factor of a song of the library, `ahead` for the one after the playing song. Videos of video folders are left as they are. */
+async function askGain(path: string, ahead = false): Promise<number> {
   if (!useMusic.getState().prefs.equalLoudness || extraSongs.has(path)) return 1
   try {
-    const gain = await window.brita.loudness(path)
+    const gain = await window.brita.loudness(path, ahead)
     gains.set(path, gain)
     return gain
   } catch (error) {
@@ -839,9 +844,10 @@ async function levelSong(): Promise<void> {
   // A running fade sets the volume itself, step by step.
   if (!fading) applyVolume()
   if (current === null || !prefs.equalLoudness) return
+  const asked = askGain(current.path)
   const next = upcoming[0]
-  if (next !== undefined) void askGain(next.path)
-  const gain = await askGain(current.path)
+  if (next !== undefined && next.path !== current.path) void askGain(next.path, true)
+  const gain = await asked
   if (useMusic.getState().current?.path !== current.path) return // another song was loaded meanwhile
   songGain = useMusic.getState().prefs.equalLoudness ? gain : 1
   if (!fading) applyVolume()
@@ -851,6 +857,7 @@ async function levelSong(): Promise<void> {
 
 const SLEEP_TICK_MS = 250
 const FADE_STEP_MS = 50
+const SLEEP_STOPPED = 'Sleep timer: playback stopped.'
 let sleepTick: ReturnType<typeof setInterval> | undefined
 let fadeTimer: ReturnType<typeof setInterval> | undefined
 /** True while the sound fades out, so only then the volume is put back. */
@@ -890,7 +897,7 @@ function startFade(): void {
     clearInterval(fadeTimer)
     fadeTimer = undefined
     audio.pause() // the "pause" event puts the volume back
-    showNotice('Sleep timer: playback stopped.')
+    showNotice(SLEEP_STOPPED)
   }, FADE_STEP_MS)
 }
 
@@ -903,14 +910,14 @@ function cancelFade(): void {
   applyVolume()
 }
 
-/** "After this song": the song just ended, so nothing new starts. The next song waits, ready for the next press of Play. */
-function stopAfterSong(): void {
+/** The song just ended and the sleep timer is due, so nothing new starts. The next song waits, ready for the next press of Play. */
+function stopAfterSong(message: string): void {
   clearSleep()
   if (useMusic.getState().repeat !== 'one') {
     const song = step(1)
     if (song !== null) load(song, false, false)
   }
-  showNotice('Sleep timer: playback stopped after the song.')
+  showNotice(message)
 }
 
 // ---------- queue and playback ----------
@@ -999,7 +1006,7 @@ function readyNext(): void {
   const url = window.brita.songUrl(path)
   if (deck.holds(url)) return
   deck.prepare(url)
-  void askGain(path)
+  void askGain(path, true)
 }
 
 function startPlayback(): void {
@@ -1094,7 +1101,8 @@ deck.on('play', () => {
 })
 deck.on('playing', () => { skips = 0 })
 deck.on('pause', () => {
-  cancelFade()
+  // A song that ends also reports a pause first; a fade that still runs then is finished by "ended".
+  if (!audio.ended) cancelFade()
   useMusic.setState({ playing: false })
 })
 deck.on('timeupdate', () => {
@@ -1109,7 +1117,13 @@ deck.on('durationchange', () => {
 deck.on('ended', () => {
   useMusic.setState({ playing: false })
   if (useMusic.getState().sleep.kind === 'song') {
-    stopAfterSong()
+    stopAfterSong('Sleep timer: playback stopped after the song.')
+    return
+  }
+  // The timer ran out in the last seconds: the song was over before the fade.
+  if (fading) {
+    cancelFade()
+    stopAfterSong(SLEEP_STOPPED)
     return
   }
   if (useMusic.getState().repeat === 'one') {

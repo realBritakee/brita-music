@@ -182,7 +182,7 @@ test('the collector holds at most its limit and says so', async () => {
 
 test('auto collect takes every video the Browser opens while it is on, each visit once', () => {
   const got: string[] = []
-  const auto = createAutoCollect((one) => got.push(one))
+  const auto = createAutoCollect((one) => { got.push(one); return null }, () => assert.fail('nothing to tell'))
   auto.pageShown(link(1))
   assert.deepEqual(got, [], 'off: nothing happens')
   auto.setEnabled(true, `${link(1)}&t=5s`)
@@ -197,6 +197,23 @@ test('auto collect takes every video the Browser opens while it is on, each visi
   auto.setEnabled(false, link(3))
   auto.pageShown(link(3))
   assert.equal(got.length, 3, 'off again: nothing more')
+})
+
+test('auto collect tells once that the collector is full, and again only after a link fitted in', () => {
+  const told: string[] = []
+  let refusal: string | null = COLLECTOR_MESSAGES.full
+  const auto = createAutoCollect(() => refusal, (message) => told.push(message))
+  auto.setEnabled(true, link(1))
+  auto.pageShown(link(2))
+  assert.deepEqual(told, [COLLECTOR_MESSAGES.full], 'not for every page')
+  refusal = null
+  auto.pageShown(link(3))
+  refusal = COLLECTOR_MESSAGES.full
+  auto.pageShown(link(4))
+  assert.equal(told.length, 2)
+  auto.setEnabled(false, link(4))
+  auto.setEnabled(true, link(4))
+  assert.equal(told.length, 3, 'switching it on is a new start')
 })
 
 test('saved links are found by file in any letter case, and the newest wins', async () => {
@@ -297,7 +314,7 @@ test('a playlist that cannot be read says so and stays; one being read cannot st
 
 test('auto collect takes a playlist page, but a video played inside a playlist only as the video', () => {
   const got: string[] = []
-  const auto = createAutoCollect((one) => got.push(one))
+  const auto = createAutoCollect((one) => { got.push(one); return null }, () => assert.fail('nothing to tell'))
   auto.setEnabled(true, 'https://www.youtube.com/playlist?list=PLbbbbbbbbbbbbbbbb&si=1')
   auto.pageShown('https://www.youtube.com/watch?v=bbbbbbbbbb1&list=PLbbbbbbbbbbbbbbbb')
   assert.deepEqual(got, [LIST, link(1)])
