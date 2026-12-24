@@ -714,7 +714,7 @@ test('an episode goes into Downloads, its show and its season; a folder of its o
   assert.equal(askedPlace({ series }, 'audio', roots), null)
   assert.equal(askedPlace({}, 'video', roots), null)
   const own = askedPlace({ series, folder: 'Mine' }, 'video', roots)
-  assert.equal(own !== null && own !== 'missing' && own.home, 'V:\\Videos\\Mine')
+  assert.equal(own !== null && own !== 'missing' && own.home, 'V:\\Videos\\Downloads\\Mine')
   assert.equal(askedPlace({ folder: 'Mine' }, 'audio', { ...roots, music: null }), 'missing')
 })
 

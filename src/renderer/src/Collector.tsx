@@ -171,7 +171,7 @@ function FolderForm({ count, chosen, start, onSet, onClose }: FolderFormProps) {
       </div>
       {wrong
         ? <p id="collect-folder-note" className="field-error" role="alert">Windows does not allow that name. Try another one.</p>
-        : <p id="collect-folder-note" className="muted collect-folder-note">{whom} saved into this folder when started: videos in your first video folder, songs in your first music folder (as a playlist). Leave it empty to use the usual folders.</p>}
+        : <p id="collect-folder-note" className="muted collect-folder-note">{whom} saved into this folder when started: videos in Downloads of your first video folder, songs in your first music folder (as a playlist). Leave it empty to use the usual folders.</p>}
       <div className="folder-buttons">
         <button type="submit" className="btn btn-primary btn-small" disabled={wrong}>Set folder</button>
         <button type="button" className="btn btn-secondary btn-small" onClick={onClose}>Cancel</button>

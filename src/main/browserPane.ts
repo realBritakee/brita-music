@@ -252,6 +252,7 @@ export function createBrowserPane(window: BrowserWindow, options: BrowserPaneOpt
     contents.on('did-stop-loading', () => { tab.loading = false; publish() })
     // The title of a new page is not known yet; page-title-updated brings it.
     contents.on('did-navigate', (_event, url) => {
+      options.media.visited(tab.id)
       options.pages.visit(url, '')
       publish()
     })

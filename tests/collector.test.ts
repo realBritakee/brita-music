@@ -404,9 +404,9 @@ test('own folder names are made safe for Windows; unusable ones leave nothing', 
   assert.equal(ownFolderName('a'.repeat(150))?.length, 100)
 })
 
-test('own folders go into the first video folder, else Videos\\Brita Music, and sound into the first music folder', () => {
+test('own folders go into Downloads of the first video folder, else Videos\\Brita Music, and sound into the first music folder', () => {
   const roots = { music: 'C:\\Music', videos: 'D:\\Videos', windowsVideos: 'C:\\Users\\me\\Videos' }
-  assert.deepEqual(ownFolderPlace('video', 'Show', roots), { home: path.join('D:\\Videos', 'Show'), root: 'D:\\Videos', where: 'the folder “Videos\\Show”' })
+  assert.deepEqual(ownFolderPlace('video', 'Show', roots), { home: path.join('D:\\Videos', 'Downloads', 'Show'), root: 'D:\\Videos', where: 'the folder “Videos\\Downloads\\Show”' })
   assert.deepEqual(ownFolderPlace('video', 'Show', { ...roots, videos: null }), { home: path.join('C:\\Users\\me\\Videos', 'Brita Music', 'Show'), root: 'C:\\Users\\me\\Videos', where: 'the folder “Videos\\Brita Music\\Show”' })
   assert.deepEqual(ownFolderPlace('audio', 'Show', roots), { home: path.join('C:\\Music', 'Show'), root: 'C:\\Music', where: 'the playlist “Show”' })
   assert.equal(ownFolderPlace('audio', 'Show', { ...roots, music: null }), null)

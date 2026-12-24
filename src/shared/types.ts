@@ -366,7 +366,7 @@ export interface CollectorEntry {
   file?: FoundFile
   /**
    * A folder of its own, chosen with "Save into folder…": a clean Windows folder name. Started, it is saved into
-   * `<first video folder>\<folder>` (a video) or `<first music folder>\<folder>` (sound), in place of the usual folder.
+   * `<first video folder>\Downloads\<folder>` (a video) or `<first music folder>\<folder>` (sound), in place of the usual folder.
    */
   folder?: string
   /** Set by "Fix names" for an episode: it is saved into `Downloads\<show>\Season NN`. A `folder` of its own wins. */

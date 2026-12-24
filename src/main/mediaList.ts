@@ -22,6 +22,11 @@ export interface MediaEntry extends MediaItem {
   fixedName: boolean
 }
 
+/** A file that went into the link collector. `again`: its tab went to a page since, so the file is listed when it loads again. */
+interface CollectedEntry extends MediaEntry {
+  again: boolean
+}
+
 export interface MediaList {
   /** Adds a file, or refreshes the address of one that is listed already. Returns the new entry's id, or null. */
   add(found: FoundMedia, page: MediaPage): number | null
@@ -40,6 +45,10 @@ export interface MediaList {
   get(id: number): MediaEntry | undefined
   all(): MediaEntry[]
   count(): number
+  /** Takes files off the list that went into the link collector; the page still playing them does not list them again. */
+  collect(ids: number[]): void
+  /** A tab went to a page (or loaded it anew): files collected from it before are listed when they load again. */
+  visited(tabId: number): void
   clear(): void
   /** The entries grouped by tab, in the order the tabs first delivered something. */
   groups(): MediaGroup[]
@@ -47,6 +56,7 @@ export interface MediaList {
 
 export function createMediaList(onChange: () => void): MediaList {
   let entries: MediaEntry[] = []
+  let collected: CollectedEntry[] = []
   let titles = new Map<number, string>()
   let nextId = 1
   const protectedPages = new Set<string>()
@@ -54,7 +64,7 @@ export function createMediaList(onChange: () => void): MediaList {
 
   /** The wanted name, or with a number behind it when another entry has it already. */
   function freeName(wanted: string, ext: string, except: number): string {
-    const taken = new Set(entries.filter((entry) => entry.ext === ext && entry.id !== except).map((entry) => entry.name.toLowerCase()))
+    const taken = new Set([...entries, ...collected].filter((entry) => entry.ext === ext && entry.id !== except).map((entry) => entry.name.toLowerCase()))
     let name = wanted
     for (let number = 2; taken.has(name.toLowerCase()); number++) name = `${wanted} (${number})`
     return name
@@ -67,7 +77,8 @@ export function createMediaList(onChange: () => void): MediaList {
    * A page's stream is listed once: its first list names all qualities (HLS), and the lists of single qualities the
    * player fetches after it are parts of the same video.
    */
-  const hasStream = (page: MediaPage): boolean => entries.some((entry) => entry.stream !== undefined && entry.tabId === page.tabId && entry.pageUrl === page.url)
+  const hasStream = (page: MediaPage): boolean =>
+    [...entries, ...collected.filter((entry) => !entry.again)].some((entry) => entry.stream !== undefined && entry.tabId === page.tabId && entry.pageUrl === page.url)
 
   function add(found: FoundMedia, page: MediaPage): number | null {
     const key = mediaKey(found)
@@ -77,8 +88,10 @@ export function createMediaList(onChange: () => void): MediaList {
       listed.url = found.url
       return null
     }
+    if (collected.some((entry) => entry.key === key && entry.tabId === page.tabId && !entry.again)) return null
     if (protectedPages.has(pageKey(page.tabId, page.url))) return null
     if (entries.length >= MAX_ENTRIES || (found.stream !== undefined && hasStream(page))) return null
+    collected = collected.filter((entry) => entry.key !== key)
     const id = nextId++
     titles.set(page.tabId, page.title)
     entries.push({
@@ -136,11 +149,21 @@ export function createMediaList(onChange: () => void): MediaList {
       onChange()
     },
     pictureOf(tabId) {
-      return entries.findLast((entry) => entry.tabId === tabId && entry.thumbnail !== null)?.thumbnail ?? null
+      return [...collected, ...entries].findLast((entry) => entry.tabId === tabId && entry.thumbnail !== null)?.thumbnail ?? null
     },
     get: find,
     all: () => [...entries],
     count: () => entries.length,
+    collect(ids) {
+      const taken = entries.filter((entry) => ids.includes(entry.id))
+      if (taken.length === 0) return
+      entries = entries.filter((entry) => !ids.includes(entry.id))
+      collected = [...collected, ...taken.map((entry) => ({ ...entry, again: false }))].slice(-MAX_ENTRIES)
+      onChange()
+    },
+    visited(tabId) {
+      for (const entry of collected) if (entry.tabId === tabId) entry.again = true
+    },
     clear() {
       entries = []
       titles = new Map()

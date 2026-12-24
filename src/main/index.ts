@@ -652,9 +652,10 @@ app.whenReady().then(async () => {
   const videosFolder = () => (videoFolders[0] === undefined ? path.join(app.getPath('videos'), BRITA_VIDEOS) : path.join(videoFolders[0], DOWNLOADS_FOLDER))
   /** The folders a collector entry's own folder can go into (Step 6e). */
   const ownRoots = (): OwnRoots => ({ music: folders[0] ?? null, videos: videoFolders[0] ?? null, windowsVideos: app.getPath('videos') })
-  /** Found files wait in the link collector until they are started from there. */
+  /** Found files leave the list and wait in the link collector until they are started from there; what does not fit stays listed. */
   const collectMedia = (entries: MediaEntry[]): void => {
-    const message = collector?.addFiles(entries.map((entry) => ({
+    if (collector === null) return
+    const message = collector.addFiles(entries.map((entry) => ({
       url: entry.url,
       name: entry.name,
       picture: entry.thumbnail,
@@ -666,6 +667,8 @@ app.whenReady().then(async () => {
         ...(entry.stream === undefined ? {} : { stream: entry.stream }),
       },
     })))
+    const held = new Set(collector.list().map((entry) => entry.link))
+    media.collect(entries.filter((entry) => held.has(entry.url)).map((entry) => entry.id))
     tellPerson(message)
   }
   /** The YouTube video the Browser shows goes into the link collector, named by its page until its title is read. */

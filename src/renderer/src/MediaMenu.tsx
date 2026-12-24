@@ -103,7 +103,7 @@ function EmptyState() {
   return (
     <div className="media-empty">
       <SearchX className="i" aria-hidden />
-      <p>No video or audio file found yet. Start the video on the page; what it loads shows up here.</p>
+      <p>No video or audio file waits here. Start the video on the page; what it loads shows up here.</p>
     </div>
   )
 }

@@ -112,6 +112,34 @@ test('the list keeps files by tab, once each, until it is cleared', () => {
   assert.deepEqual(list.groups(), [])
 })
 
+test('a collected file leaves the list and stays away while its page plays on; a new visit or another tab lists it again', () => {
+  let changes = 0
+  const list = createMediaList(() => { changes++ })
+  const page = { tabId: 1, url: 'https://a.example/watch/1', title: 'Film' }
+  const stream = (url: string): FoundMedia => ({ url, kind: 'video', ext: 'mp4', size: null, serverName: null, stream: 'hls' })
+  const one = list.add(stream('https://cdn.example/master.m3u8'), page)!
+  const two = list.add(found('https://a.example/trailer.mp4'), page)!
+  list.setThumbnail(one, 'data:image/jpeg;base64,AA')
+  list.collect([one])
+  assert.equal(changes, 4)
+  list.collect([one])
+  assert.equal(changes, 4, 'collecting it twice changes nothing')
+  assert.deepEqual(list.all().map((entry) => entry.id), [two], 'only the collected one is gone')
+  assert.equal(list.count(), 1)
+  assert.equal(list.pictureOf(1), 'data:image/jpeg;base64,AA', 'the page keeps its picture')
+  assert.equal(list.add(stream('https://cdn.example/master.m3u8'), page), null, 'the player asks for its list again')
+  assert.equal(list.add(stream('https://cdn.example/1080/index.m3u8'), page), null, 'and for the list of one quality')
+  list.clear()
+  assert.equal(list.add(stream('https://cdn.example/master.m3u8'), page), null, 'also after "Clear list"')
+  list.visited(2)
+  assert.equal(list.add(stream('https://cdn.example/master.m3u8'), page), null, 'another tab\'s visit does not count')
+  list.visited(1)
+  const again = list.add(stream('https://cdn.example/master.m3u8'), page)!
+  assert.equal(list.get(again)?.name, 'Film', 'the page loaded anew lists it under its own name')
+  list.collect([again])
+  assert.notEqual(list.add(stream('https://cdn.example/master.m3u8'), { ...page, tabId: 2 }), null, 'another tab lists it')
+})
+
 test('a late page title names the file, unless the person renamed it', () => {
   const list = createMediaList(() => undefined)
   const page = { tabId: 1, url: 'https://a.example/1', title: '' }

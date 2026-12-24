@@ -86,12 +86,15 @@ export interface OwnRoots {
 }
 
 /**
- * Where entries saved into a folder of their own go (Step 6e): a video into `<first video folder>\<name>`, without
- * one into `Videos\Brita Music\<name>`; sound into `<first music folder>\<name>`, which is then a playlist. Null for
- * sound without a music folder.
+ * Where entries saved into a folder of their own go (Step 6e): a video into `Downloads\<name>` of the first video
+ * folder (Chris, 2026-12-24), without one into `Videos\Brita Music\<name>`; sound into `<first music folder>\<name>`,
+ * which is then a playlist. Null for sound without a music folder.
  */
 export function ownFolderPlace(kind: 'audio' | 'video', name: string, roots: OwnRoots): OwnPlace | null {
-  if (kind === 'video' && roots.videos !== null) return { home: path.join(roots.videos, name), root: roots.videos, where: videoFolderWhere(roots.videos, name) }
+  if (kind === 'video' && roots.videos !== null) {
+    const inside = path.join(DOWNLOADS_FOLDER, name)
+    return { home: path.join(roots.videos, inside), root: roots.videos, where: videoFolderWhere(roots.videos, inside) }
+  }
   if (kind === 'video') return { home: path.join(roots.windowsVideos, BRITA_VIDEOS, name), root: roots.windowsVideos, where: `the folder “Videos\\${BRITA_VIDEOS}\\${name}”` }
   if (roots.music === null) return null
   return { home: path.join(roots.music, name), root: roots.music, where: `the playlist “${name}”` }
