@@ -17,7 +17,7 @@ import { startFileDownload } from './fileDownload.ts'
 import { createMediaList, type MediaEntry } from './mediaList.ts'
 import { createPageCard, type ShownPage } from './mediaPage.ts'
 import { createMediaMenu, type MediaMenu } from './mediaMenu.ts'
-import { sanitizeMediaAction } from './mediaActions.ts'
+import { sanitizeMediaAction, sanitizePlaylistAction } from './mediaActions.ts'
 import { isAllowedAddress } from '../shared/address.ts'
 import { sanitizeBookmarkAction } from './savedPagesModel.ts'
 import { sanitizeVideoCommand } from './videoModel.ts'
@@ -39,8 +39,10 @@ import { loadCache, loadCollector, loadFavorites, loadFolders, loadHistory, load
 import { createCollector, type Collector } from './collector.ts'
 import { safeFileName } from './mediaModel.ts'
 import { DEFAULT_FORMAT, isFormat, kindOf } from '../shared/formats.ts'
-import { COLLECTOR_MESSAGES, linksIn, sanitizeCollectorAction } from './collectorModel.ts'
+import { COLLECTOR_MESSAGES, linksIn, placeIn, sanitizeCollectorAction } from './collectorModel.ts'
 import { createAutoCollect } from './autoCollect.ts'
+import { createShownPlaylist, type ShownPlaylist } from './shownPlaylist.ts'
+import type { RunHelper } from './playlistReader.ts'
 import { createSources } from './sources.ts'
 import { replaceFile } from './replaceFile.ts'
 import { askedPlace, BRITA_VIDEOS, DOWNLOADS_FOLDER, nameFromPageTitle, type OwnRoots, queueDoneText, type QueueResult, SONG_MESSAGES, videoLink } from './songDownloadModel.ts'
@@ -55,7 +57,7 @@ import { createStartScreen } from './updateWindow.ts'
 import { createStartUpdate, type StartUpdate } from './updates.ts'
 import { createWatcher } from './watch.ts'
 import { DEFAULT_SIZE, loadWindowState, MIN_HEIGHT, MIN_WIDTH, saveWindowState, type WindowState } from './windowState.ts'
-import type { CreateResult, DropResult, Library, MediaKey, Progress, ThemeName } from '../shared/types.ts'
+import type { CreateResult, DownloadFormat, DropResult, Library, MediaKey, Progress, ThemeName } from '../shared/types.ts'
 import trayIcon from '../../build/icon.ico?asset'
 import { dataFolder } from './dataFolder.ts'
 
@@ -91,6 +93,8 @@ let theme: ThemeName = 'classic'
 let mediaMenu: MediaMenu | null = null
 /** Links that wait until the person starts them. */
 let collector: Collector | null = null
+/** The playlist the shown page belongs to. */
+let shownPlaylist: ShownPlaylist | null = null
 /** "Auto collect": every video the Browser opens goes into the collector while it is on. */
 const autoCollect = createAutoCollect((link) => collector?.add([link]) ?? null, tellPerson)
 
@@ -672,10 +676,10 @@ app.whenReady().then(async () => {
     tellPerson(message)
   }
   /** The YouTube video the Browser shows goes into the link collector, named by its page until its title is read. */
-  const collectShownVideo = (): void => {
+  const collectShownVideo = (format?: DownloadFormat): void => {
     const page = shownPage()
     const link = videoLink(page?.url)
-    if (page !== null && link !== null) tellPerson(collector?.add([link], nameFromPageTitle(page.title)))
+    if (page !== null && link !== null) tellPerson(collector?.add([link], nameFromPageTitle(page.title), format))
   }
   ipcMain.handle('media:list', (event) => (fromUi(event.sender) ? media.groups() : []))
   ipcMain.handle('media:page', (event) => (fromUi(event.sender) ? pageCard.card() : { title: '', picture: null }))
@@ -684,7 +688,7 @@ app.whenReady().then(async () => {
     if (!fromUi(event.sender) || action === null) return
     if (!('id' in action)) {
       if (action.type === 'clear') media.clear()
-      else if (action.type === 'collect-page') collectShownVideo()
+      else if (action.type === 'collect-page') collectShownVideo(action.format)
       else collectMedia(media.all())
     } else if (action.type === 'collect') {
       const entry = media.get(action.id)
@@ -752,7 +756,9 @@ app.whenReady().then(async () => {
     }),
     report: (state) => {
       toUi('downloader:state', state)
-      if (state.kind === 'ready') collector?.helperReady()
+      if (state.kind !== 'ready') return
+      collector?.helperReady()
+      shownPlaylist?.helperReady()
     },
   })
   // The helper keeps itself up to date: once at every start, silently, like the app's own update check.
@@ -886,16 +892,43 @@ app.whenReady().then(async () => {
     return SONG_MESSAGES.notAgain
   })
   ipcMain.handle('song:can-again', (event, file: unknown) => fromMainWindow(event.sender) && typeof file === 'string' && sources.sourceOf(file) !== null && existsSync(file))
+  /** Asks the downloader for titles and lists; nothing is saved. */
+  const readWithHelper: RunHelper = (exe, args) => new Promise((resolve) => {
+    execFile(exe, testScript === undefined ? [...args] : [testScript, ...args], { timeout: 60000, windowsHide: true, encoding: 'utf8', maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+      const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1
+      resolve({ code, stdout, stderr })
+    })
+  })
+  const playlistShown = createShownPlaylist({
+    helper: () => downloader.exePath(),
+    run: readWithHelper,
+    report: (state) => toUi('shown-playlist:state', state),
+  })
+  shownPlaylist = playlistShown
+  /** Every song of the shown playlist goes into the download queue, numbered in a folder of the playlist's name. */
+  const downloadShownPlaylist = (format: DownloadFormat): string | null => {
+    const shown = playlistShown.current()
+    if (songs === null || shown === null) return SONG_MESSAGES.noStart
+    const { link, info } = shown
+    let refusal: string | null = null
+    for (const song of info.songs) {
+      refusal ??= songs.downloadLink(song.link, format, song.title || null, placeIn(link, info.title, song.position, info.total))
+    }
+    return refusal
+  }
+  ipcMain.handle('shown-playlist:state', () => playlistShown.state())
+  ipcMain.handle('shown-playlist:action', (event, value: unknown) => {
+    const action = sanitizePlaylistAction(value)
+    if (!fromUi(event.sender) || action === null) return SONG_MESSAGES.noStart
+    if (action.type === 'download') return downloadShownPlaylist(action.format)
+    const shown = playlistShown.current()
+    return shown === null || collector === null ? SONG_MESSAGES.noStart : collector.addPlaylist(shown.link, shown.info, action.format)
+  })
   collector = createCollector({
     load: () => loadCollector(collectorFile()),
     save: (entries) => saveCollector(collectorFile(), entries),
     helper: () => downloader.exePath(),
-    run: (exe, args) => new Promise((resolve) => {
-      execFile(exe, testScript === undefined ? [...args] : [testScript, ...args], { timeout: 60000, windowsHide: true, encoding: 'utf8', maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
-        const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1
-        resolve({ code, stdout, stderr })
-      })
-    }),
+    run: readWithHelper,
     picture: fetchPicture,
     report: (entries) => toUi('collector:list', entries),
     // null from the queue means "started", so it must not fall through to a message.
@@ -1015,6 +1048,7 @@ app.whenReady().then(async () => {
       onState: (state) => {
         songs?.pageChanged()
         autoCollect.pageShown(shownAddress())
+        shownPlaylist?.pageShown(shownAddress())
         pageCard.refresh()
         if (!window.isDestroyed()) window.webContents.send('browser:state', state)
       },

@@ -137,7 +137,7 @@ export function MediaMenu() {
       <div className="media-body">
         <HelperStrip helper={helper} />
         <FfmpegStrip helper={helper} ffmpeg={ffmpeg} />
-        <SongStrip helper={helper} ffmpeg={ffmpeg} onCollect={() => window.brita.mediaAction({ type: 'collect-page' })} />
+        <SongStrip helper={helper} ffmpeg={ffmpeg} onCollect={(format) => window.brita.mediaAction({ type: 'collect-page', format })} />
         {card.protected === true && <ProtectedState />}
         {empty && card.protected !== true && <EmptyState />}
         {groups.map((group) => (

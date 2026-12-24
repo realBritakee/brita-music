@@ -1532,6 +1532,7 @@ async function checkCollector(mainPage) {
     report(fs.readFileSync(saved, 'utf8') !== 'old content' && !filesNow().some((name) => name.includes('kira-new')), 'the file has the new content under its old name, and nothing is left over')
 
     await checkCollectorPlaylist(page)
+    await checkShownPlaylist(page, showPage)
     await checkFullCollector(page, showPage)
   } finally {
     delete process.env.BRITA_TEST_VIDEO_URL
@@ -1541,7 +1542,7 @@ async function checkCollector(mainPage) {
     for (const name of filesNow().filter((file) => !filesBefore.includes(file))) fs.rmSync(path.join(downloads, name), { force: true })
     await page(clickNav('All songs'))
     // The app watches the folder it showed, so Windows may hold it for a moment.
-    fs.rmSync(path.join(fs.realpathSync.native(music), 'Fake Road trip'), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    for (const name of ['Fake Road trip', 'Fake Night drive']) fs.rmSync(path.join(fs.realpathSync.native(music), name), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
 }
 
@@ -1555,6 +1556,7 @@ async function checkFullCollector(page, showPage) {
   report(await waitFor(page, `${collectList()}.then((list) => list.length === 500)`, 15000), 'a long playlist fills the collector up to its 500 links', String(await page(`${collectList()}.then((list) => list.length)`)))
   await page(`${browserLink}.click()`)
   await showPage(ytLink('eeeeeeeeee1'))
+  report(await waitFor(page, `document.querySelector('.dl-song-collect')?.disabled === false`, 5000), 'after a playlist page, a single video offers its own Collect button again')
   await page(`document.querySelector('.dl-song-collect').click()`)
   report(await waitFor(page, fullNotice, 3000), 'collecting one more video says in the player bar that the collector is full', await page(`document.querySelector('.now-notice')?.textContent ?? 'no message'`))
   await page(`${collectList()}.then((list) => window.brita.collect({ type: 'remove', links: list.map((entry) => entry.link).filter((link) => !${JSON.stringify(before)}.includes(link)) }))`)
@@ -1593,6 +1595,39 @@ async function checkCollectorPlaylist(page) {
   // Saved songs carry no title tag, so the file name (with its number) names them.
   report(await waitFor(page, `${titles}.join('|') === '01 - Fake Tune dddddddddd1|03 - Fake Tune dddddddddd3'`, 5000), 'the playlist shows the songs in the playlist order', (await page(titles)).join(', '))
   delete process.env.BRITA_FAKE_YTDLP
+}
+
+// Step 22: a video inside a playlist offers "This song" and "Whole playlist" in the download menu.
+async function checkShownPlaylist(page, showPage) {
+  const folder = path.join(fs.realpathSync.native(music), 'Fake Night drive')
+  const choice = (name) => `document.querySelector('.dl-choice-${name}')`
+  const before = await page(`${collectList()}.then((list) => list.length)`)
+  await page(`window.brita.clearDownloads()`)
+  await page(`${browserLink}.click()`)
+  await showPage(ytLink('gggggggggg1'))
+  report((await page(`document.querySelector('.dl-choice')`)) === null, 'a video outside a playlist has no playlist choice')
+  await showPage(`${ytLink('gggggggggg1')}&list=PLggggggggggggggggdddddd&index=1`)
+  report(await waitFor(page, `${choice('whole')}?.textContent === 'Whole playlist · 2 songs of 3'`, 10000), 'inside a playlist the menu offers the whole playlist with its songs', String(await page(`${choice('whole')}?.textContent`)))
+  report((await page(`${choice('song')}.getAttribute('aria-pressed')`)) === 'true' && (await page(`${songButton}.textContent`)) === 'Download', '"This song" stays chosen at first')
+  report(!fs.existsSync(folder), 'finding the playlist saves nothing')
+
+  await page(`${choice('whole')}.click()`)
+  report(await waitFor(page, `${songText}.includes('Fake: Night drive?')`, 3000), 'choosing the playlist names it', await page(songText))
+  await page(`document.querySelector('.dl-list-collect').click()`)
+  report(await waitFor(page, `${collectList()}.then((list) => list.length === ${before + 2} && list.filter((entry) => entry.list !== undefined).length === 2)`, 5000), '"Collect all" puts its songs into the collector as a group')
+  await page(`${collectList()}.then((list) => window.brita.collect({ type: 'remove', links: list.filter((entry) => entry.list !== undefined).map((entry) => entry.link) }))`)
+
+  process.env.BRITA_FAKE_YTDLP = 'ok'
+  await page(`document.querySelector('.dl-list-start').click()`)
+  report(await waitFor(page, `document.querySelector('.dl-list-start').disabled && /download list/.test(${songText})`, 5000), '"Download all" says the playlist is in the download list', await page(songText))
+  const wanted = ['01 - Fake Tune gggggggggg1.m4a', '03 - Fake Tune gggggggggg3.m4a']
+  report(await until(() => wanted.every((name) => fs.existsSync(path.join(folder, name))), 10000), 'all its songs are saved numbered into its folder', fs.existsSync(folder) ? fs.readdirSync(folder).join(', ') : 'no folder')
+
+  await showPage('https://www.youtube.com/playlist?list=PLggggggggggggggggdddddd')
+  report(await waitFor(page, `${choice('song')}?.disabled === true && ${choice('whole')}.getAttribute('aria-pressed') === 'true'`, 5000), 'on the playlist\'s own page only the whole playlist can be chosen')
+  delete process.env.BRITA_FAKE_YTDLP
+  // Away from the Browser, as the next check expects it.
+  await page(`${collectorLink}.click()`)
 }
 
 async function checkCollectorAfterRestart(mainPage) {

@@ -25,6 +25,11 @@ async function main() {
       for (let place = 1; place <= 500; place++) process.stdout.write(`BRITA-LIST|500|Fake: Long list\nBRITA-ITEM|${place}|f${String(place).padStart(10, '0')}|60|Long ${place}\n`)
       return
     }
+    // A second playlist, so two checks never share a folder.
+    if ((args[args.length - 1] ?? '').includes('PLgggggggggggggggg')) {
+      for (const [place, video, name] of [[1, 'gggggggggg1', 'First: song'], [2, 'gggggggggg2', '[Private video]'], [3, 'gggggggggg3', 'Third song']]) process.stdout.write(`BRITA-LIST|3|Fake: Night drive?\nBRITA-ITEM|0${place}|${video}|${60 + place}|${name}\n`)
+      return
+    }
     const lines = [[1, 'dddddddddd1', 'First: song'], [2, 'dddddddddd2', '[Private video]'], [3, 'dddddddddd3', 'Third song']]
     for (const [place, video, name] of lines) process.stdout.write(`BRITA-LIST|3|Fake: Road trip?\nBRITA-ITEM|0${place}|${video}|${60 + place}|${name}\n`)
     return

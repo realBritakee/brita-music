@@ -1,10 +1,12 @@
 // The link collector: links wait here with title, length and picture until the person starts them into the queue.
 import type { CollectorEntry, DownloadFormat } from '../shared/types.ts'
-import { canTidy, COLLECTOR_MESSAGES, fileEntry, infoArgs, infoProblem, isPlaylist, listArgs, MAX_ENTRIES, newEntry, parseInfoLine, parseListOutput, pictureAddress, placeIn, tidyMessage, type PlaylistInfo } from './collectorModel.ts'
+import { canTidy, COLLECTOR_MESSAGES, fileEntry, infoArgs, infoProblem, isPlaylist, MAX_ENTRIES, newEntry, parseInfoLine, pictureAddress, placeIn, tidyMessage, type PlaylistInfo } from './collectorModel.ts'
 import { safeFileName } from './mediaModel.ts'
 import { tidyName } from '../shared/episodeName.ts'
-import { SONG_MESSAGES } from './songDownloadModel.ts'
+import { readPlaylistInfo, type RunHelper } from './playlistReader.ts'
 import { ownFolderName } from '../shared/folderName.ts'
+import { DEFAULT_FORMAT } from '../shared/formats.ts'
+import { playlistId } from './songDownloadModel.ts'
 
 /** How many links are read at the same time. */
 const READ_AT_ONCE = 2
@@ -15,7 +17,7 @@ export interface CollectorDeps {
   /** The full path of the downloader, or null while it is not ready. */
   helper(): string | null
   /** Runs the helper once and gives back what it printed. */
-  run(exe: string, args: readonly string[]): Promise<{ code: number | null; stdout: string; stderr: string }>
+  run: RunHelper
   /** Fetches a picture and gives it back as a data address, or null. */
   picture(address: string): Promise<string | null>
   report(entries: CollectorEntry[]): void
@@ -38,7 +40,9 @@ export interface Collector {
   ready: Promise<void>
   list(): CollectorEntry[]
   /** Adds links that are not there yet. `title` names a single link until its real title is read. Plain words if not all fit, else null. */
-  add(links: string[], title?: string | null): string | null
+  add(links: string[], title?: string | null, format?: DownloadFormat): string | null
+  /** Adds a playlist that is read already as a group of its songs. Plain words if not all fit, else null. */
+  addPlaylist(link: string, info: PlaylistInfo, format: DownloadFormat): string | null
   /** Adds found files that are not there yet; they need no reading. Plain words if not all fit, else null. */
   addFiles(files: FileToCollect[]): string | null
   remove(links: string[]): void
@@ -90,32 +94,14 @@ export function createCollector(deps: CollectorDeps): Collector {
     }
   }
 
-  /** Plain words for a playlist that could not be read. */
-  function listProblem(stderr: string): string {
-    const reason = infoProblem(stderr)
-    return reason === SONG_MESSAGES.ageOrLogin ? reason : COLLECTOR_MESSAGES.noList
-  }
-
-  async function readList(exe: string, link: string): Promise<PlaylistInfo | string> {
-    try {
-      const ended = await deps.run(exe, listArgs(link))
-      const info = parseListOutput(ended.stdout)
-      if (ended.code === 0 && info !== null) return info.songs.length === 0 ? COLLECTOR_MESSAGES.emptyList : info
-      console.error('Could not read a collected playlist', ended.code, ended.stderr.slice(-600))
-      return listProblem(ended.stderr)
-    } catch (error) {
-      console.error('The downloader could not read a collected playlist', error)
-      return COLLECTOR_MESSAGES.noList
-    }
-  }
-
   /**
    * The playlist's entry makes way for its songs, in its place and with its format. A song that
-   * waits on its own already joins the group; one in another playlist stays there. Songs beyond the limit are left out.
+   * waits on its own already joins the group; one in another playlist stays there. Songs beyond the limit are left out;
+   * false then.
    */
-  function expand(link: string, info: PlaylistInfo): void {
+  function expand(link: string, info: PlaylistInfo): boolean {
     const at = entries.findIndex((entry) => entry.link === link)
-    if (at < 0) return
+    if (at < 0) return true
     const format = entries[at].format
     // A folder chosen for the playlist's link goes with its songs.
     const folder = entries[at].folder === undefined ? {} : { folder: entries[at].folder }
@@ -124,14 +110,15 @@ export function createCollector(deps: CollectorDeps): Collector {
     const after = entries.slice(at + 1).filter((entry) => !joining.has(entry.link) || entry.list !== undefined)
     const taken = new Set([...before, ...after].map((entry) => entry.link))
     const room = MAX_ENTRIES - before.length - after.length
-    const group: CollectorEntry[] = info.songs
-      .filter((song) => !taken.has(song.link))
+    const missing = info.songs.filter((song) => !taken.has(song.link))
+    const group: CollectorEntry[] = missing
       .slice(0, Math.max(0, room))
       .map((song) => ({ ...newEntry(song.link, song.title === '' ? null : song.title, format), duration: song.duration, state: 'ready' as const, list: placeIn(link, info.title, song.position, info.total), ...folder }))
     entries = [...before, ...group, ...after]
     changed()
     const first = group[0]
     if (first !== undefined) void pictureOfGroup(first.link)
+    return group.length === missing.length
   }
 
   /** The group's header shows the picture of its first song. */
@@ -145,7 +132,7 @@ export function createCollector(deps: CollectorDeps): Collector {
 
   async function readPlaylist(exe: string, link: string): Promise<void> {
     reading.add(link)
-    const info = await readList(exe, link)
+    const info = await readPlaylistInfo(deps.run, exe, link)
     reading.delete(link)
     const entry = entries.find((item) => item.link === link)
     if (entry !== undefined && typeof info === 'string') {
@@ -212,7 +199,7 @@ export function createCollector(deps: CollectorDeps): Collector {
   return {
     ready,
     list,
-    add(links, title = null) {
+    add(links, title = null, format = DEFAULT_FORMAT) {
       let full = false
       let added = 0
       for (const link of links) {
@@ -221,7 +208,7 @@ export function createCollector(deps: CollectorDeps): Collector {
           full = true
           break
         }
-        entries.push(newEntry(link, links.length === 1 ? title : null))
+        entries.push(newEntry(link, links.length === 1 ? title : null, format))
         added += 1
       }
       if (added > 0) {
@@ -229,6 +216,16 @@ export function createCollector(deps: CollectorDeps): Collector {
         pumpReading()
       }
       return full ? COLLECTOR_MESSAGES.full : null
+    },
+    addPlaylist(link, info, format) {
+      const entry = newEntry(link, info.title, format)
+      const waiting = entries.findIndex((item) => item.link === link)
+      // Songs of it that wait already keep their group; the missing ones join it.
+      const id = playlistId(link)
+      const after = entries.findLastIndex((item) => item.list?.id === id)
+      if (waiting >= 0) entries[waiting] = entry
+      else entries.splice(after < 0 ? entries.length : after + 1, 0, entry)
+      return expand(link, info) ? null : COLLECTOR_MESSAGES.full
     },
     addFiles(files) {
       let full = false

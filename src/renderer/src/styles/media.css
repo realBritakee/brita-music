@@ -10,9 +10,13 @@ body { background: var(--raised); }
 .media-body { flex: 1; min-height: 0; overflow-y: auto; }
 .media .dl-helper { flex-wrap: wrap; padding: 10px 12px; background: var(--raised); }
 .media .dl-helper-text { flex-basis: 100%; font-size: 13px; line-height: 1.35; }
+.dl-choice { flex-basis: 100%; display: flex; border: 1px solid var(--border-strong); border-radius: var(--rad-sm); }
+.dl-choice-item { flex: 1; min-width: 0; padding: 7px 8px; background: var(--bg); color: var(--text-2); border: 0; font: inherit; font-size: 13px; cursor: pointer; }
+.dl-choice-item.on { background: var(--surface); color: var(--text); font-weight: 700; box-shadow: inset 0 -2px 0 var(--accent); }
+.dl-choice-item:disabled { color: var(--text-3); cursor: default; }
 .dl-song-actions { display: flex; align-items: center; gap: 6px; }
 .dl-song-actions .format-select { height: 32px; }
-.dl-song-actions .dl-song-collect { height: 32px; }
+.dl-song-actions .dl-song-collect, .dl-song-actions .dl-list-collect { height: 32px; }
 .media-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 28px 24px; color: var(--text-2); text-align: center; }
 .media-empty .i { width: 32px; height: 32px; color: var(--text-3); }
 .media-empty p { margin: 0; font-size: 13px; line-height: 1.4; }

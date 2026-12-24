@@ -5,6 +5,7 @@ import type { DownloaderState, DownloadFormat, FfmpegState, SongDownloadState } 
 import { DEFAULT_FORMAT, isFormat, needsFfmpeg } from '../../shared/formats'
 import { helperInstalled, helperStripShown } from './downloaderText'
 import { FormatSelect } from './FormatSelect'
+import { PlaylistChoice, PlaylistRows, useShownPlaylist } from './PlaylistStrip'
 import { useMainState } from './useMainState'
 
 const HELPER_NOT_READ: DownloaderState = { kind: 'missing' }
@@ -25,14 +26,18 @@ export const useSong = () => useMainState(SONG_NOT_READ, readSong, followSong, '
 
 /**
  * Saves the video on the shown page as a song or a video, in the format picked beside the button, or puts it into
- * the link collector.
+ * the link collector. Inside a playlist the person can choose the whole playlist instead.
  */
-export function SongStrip({ helper, ffmpeg, onCollect }: { helper: DownloaderState; ffmpeg: FfmpegState; onCollect(): void }) {
+export function SongStrip({ helper, ffmpeg, onCollect }: { helper: DownloaderState; ffmpeg: FfmpegState; onCollect(format: DownloadFormat): void }) {
   const song = useSong()
+  const list = useShownPlaylist()
+  const [wholePicked, pickWhole] = useState(false)
   const [format, pickFormat] = useLastFormat()
   const [collected, setCollected] = useState(false)
   // A new page or a new result of the download means a new video may be shown.
   useEffect(() => setCollected(false), [song])
+  // Outside a playlist the choice starts over.
+  useEffect(() => { if (list.kind === 'none') pickWhole(false) }, [list])
   if (!helperInstalled(helper)) return null
 
   const working = song.kind === 'working'
@@ -56,9 +61,21 @@ export function SongStrip({ helper, ffmpeg, onCollect }: { helper: DownloaderSta
   }
   const noFfmpeg = needsFfmpeg(format) && ffmpeg.kind !== 'ready'
   const blocked = listed || !onVideo || helper.kind !== 'ready' || noFfmpeg
+  const whole = list.kind !== 'none' && (wholePicked || !onVideo)
+  const choice = <PlaylistChoice list={list} whole={whole} onVideo={onVideo} onPick={pickWhole} />
+
+  if (whole) {
+    return (
+      <div className="dl-helper dl-song" role="status">
+        {choice}
+        <PlaylistRows list={list} ffmpeg={ffmpeg} helperReady={helper.kind === 'ready'} format={format} pickFormat={pickFormat} />
+      </div>
+    )
+  }
 
   return (
     <div className="dl-helper dl-song" role="status">
+      {choice}
       <p className={`dl-helper-text${song.kind === 'error' ? ' warn' : ''}`}>{text()}</p>
       {working && <div className="dl-bar" aria-hidden><div className="dl-bar-fill" style={{ width: `${percent ?? 0}%` }} /></div>}
       <div className="dl-song-actions">
@@ -72,7 +89,7 @@ export function SongStrip({ helper, ffmpeg, onCollect }: { helper: DownloaderSta
           className="btn btn-secondary dl-song-collect"
           disabled={!onVideo || collected}
           title="Put this video into the link collector; it is saved from there."
-          onClick={() => { onCollect(); setCollected(true) }}
+          onClick={() => { onCollect(format); setCollected(true) }}
         >
           {collected ? <Check className="i" aria-hidden /> : <ListPlus className="i" aria-hidden />}
           {collected ? 'Collected' : 'Collect'}

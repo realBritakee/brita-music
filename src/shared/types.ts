@@ -212,7 +212,9 @@ export interface MediaGroup {
 export type MediaAction =
   | { type: 'collect' | 'copy'; id: number }
   | { type: 'rename'; id: number; name: string }
-  | { type: 'collect-all' | 'collect-page' | 'clear' }
+  | { type: 'collect-all' | 'clear' }
+  /** `format` is what the video is saved as later. */
+  | { type: 'collect-page'; format?: DownloadFormat }
 
 /** The head of the download menu: the page the Browser shows. `picture` is a small data address, or null. */
 export interface MediaPageCard {
@@ -430,6 +432,20 @@ export type SongDownloadState =
   | { kind: 'done'; name: string; already: boolean; /** Set only for a music video. */ video?: true; /** As `DownloadItem.where`. */ where?: string }
   | { kind: 'error'; message: string }
 
+/** The YouTube playlist the shown page belongs to, for the download menu. */
+export type ShownPlaylistState =
+  | { kind: 'none' }
+  | { kind: 'reading' }
+  /** `songs` can be saved; `total` also counts private and deleted ones. */
+  | { kind: 'ready'; title: string; songs: number; total: number }
+  | { kind: 'problem'; message: string }
+
+/** What the download menu does with the whole shown playlist. */
+export interface PlaylistAction {
+  type: 'download' | 'collect'
+  format: DownloadFormat
+}
+
 export interface BritaApi {
   /** The remembered library, at once. The fresh one follows through onLibrary. */
   loadLibrary(): Promise<Library>
@@ -532,6 +548,11 @@ export interface BritaApi {
    */
   downloadSong(format?: DownloadFormat): Promise<void>
   onSongDownload(listener: (state: SongDownloadState) => void): () => void
+  /** The playlist of the page the Browser shows. Later changes arrive through onShownPlaylist. */
+  shownPlaylist(): Promise<ShownPlaylistState>
+  onShownPlaylist(listener: (state: ShownPlaylistState) => void): () => void
+  /** Puts every song of the shown playlist into the downloads or the link collector. Plain words if not all could go, else null. */
+  playlistAction(action: PlaylistAction): Promise<string | null>
   /** The entries of the Downloads page, oldest first. Later changes arrive through onDownloads. */
   downloadsList(): Promise<DownloadItem[]>
   onDownloads(listener: (items: DownloadItem[]) => void): () => void
